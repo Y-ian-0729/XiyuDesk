@@ -99,9 +99,12 @@ function miniBounds([x, y, w, h], form) {
     circle: 0.5,
     custom: (form.radius ?? 0) / 100,
   }[form.shape]
+  const style =
+    (form.opacity ? ';opacity:' + form.opacity / 100 : '') +
+    (form.level ? ';z-index:' + form.level : '')
   const radius =
     typeof round === 'number' ? `;border-radius:calc(min(${width},${height}) * ${round})` : ''
-  return `left:${anchor}%;top:${(y + h / 2) / 100}%;transform:translate(-${anchor}%,-50%);width:${width};height:${height}${radius}`
+  return `left:${anchor}%;top:${(y + h / 2) / 100}%;transform:translate(-${anchor}%,-50%);width:${width};height:${height}${radius}${style}`
 }
 export function miniature(theme, page = 'home') {
   const { profile, wallpaper } = theme

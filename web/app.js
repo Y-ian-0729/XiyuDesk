@@ -1,6 +1,7 @@
 import { paintTranslation, stopTranslation } from './tutor.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
-import { openMarket } from './market.js'
+import { openMarket, clearThemeUndo } from './market.js'
+import { displayWorkspace } from './display-layout.js'
 import { market } from './market-store.js'
 import { createStudio } from './studio.js'
 import { publish } from './work-events.js'
@@ -35,7 +36,13 @@ import {
   disconnectSessions,
 } from './mirror.js'
 import { createBackdrop } from './ambient.js'
-import { createDesktop, background, workspaceStorage } from './desktop.js'
+import {
+  createDesktop,
+  background,
+  workspaceStorage,
+  canSync,
+  request as desktopRequest,
+} from './desktop.js'
 import { openMusic, mountPlayer, configureMusic } from './music.js'
 import { workspace, slots } from './workspace.js'
 import { customize, applyAppearance, restorePhotos } from './personalize.js'
@@ -58,7 +65,9 @@ function resize() {
     ? $('#widget-library').offsetWidth + 24
     : document.body.classList.contains('inspecting-frame')
       ? $('#frame-inspector').offsetWidth + 24
-      : 0
+      : document.body.classList.contains('layers-open')
+        ? $('#board-layers').offsetWidth + 24
+        : 0
   root.style.left = (w - shelf) / 2 + 'px'
   const area = editing
     ? Math.min((w - 32 - shelf) / W, (h - 112) / 1000)
@@ -1895,6 +1904,26 @@ let canvas, studio
 async function startWorkspace() {
   root.inert = true
   prefs = await workspace(workspaceStorage, notify)
+  if (canSync && document.querySelector('meta[name="xiyu-displays"]')) {
+    prefs = displayWorkspace(prefs, {
+      request: desktopRequest,
+      notify,
+      busy: () =>
+        !!(
+          canvas?.editing ||
+          document.querySelector('dialog[open],#pop > *') ||
+          document.body.classList.contains('watching')
+        ),
+      changed: ({ name }) => {
+        if (!canvas) return
+        clearThemeUndo()
+        canvas.refresh()
+        notify('已切换到' + name + '的布局')
+      },
+    })
+    await prefs.checkDisplay()
+    prefs.start()
+  }
   await market.ready()
   focusTimer = createFocus({
     icon,

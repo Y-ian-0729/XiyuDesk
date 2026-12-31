@@ -20,6 +20,10 @@ import { miniature, highlights } from './theme-cards.js'
 
 const network = document.querySelector('meta[name="xiyu-community"]')?.content
 const rollback = new Map()
+export function clearThemeUndo() {
+  rollback.clear()
+  document.getElementById('theme-undo')?.remove()
+}
 const match = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const tabs = { featured: '精选主题', local: '我的桌面', community: '社区', extensions: '组件扩展' }
 const pages = { home: '总览', live: '会话', flow: '流程', detail: '详情', welcome: '开始页' }
@@ -417,7 +421,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     }
     if (key === 'remove-ext') {
       const target = installedKey(item)
-      if (prefs.state.profiles.some((p) => refs(p).includes(target)))
+      if ((prefs.allProfiles?.() || prefs.state.profiles).some((p) => refs(p).includes(target)))
         throw new Error('仍有桌面使用此组件。请先在相应方案和页面中移除。')
       if ([...rollback.values()].some((t) => refs(t.profile).includes(target)))
         throw new Error('撤销记录正在使用此组件，请在重启后卸载。')

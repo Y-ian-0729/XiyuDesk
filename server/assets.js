@@ -7,6 +7,10 @@ const names = [
   'canvas.js',
   'canvas.css',
   'frame-geometry.js',
+  'multi-geometry.js',
+  'layers.js',
+  'layers.css',
+  'display-layout.js',
   'frame-inspector.js',
   'frame-inspector.css',
   'widget-flow.css',
@@ -106,6 +110,7 @@ export function routes(
   links = false,
   tutorKey = null,
   studio = false,
+  displays = false,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
@@ -119,6 +124,7 @@ export function routes(
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (displays && desktopToken ? '<meta name="xiyu-displays" content="1">' : '') +
         (studio && desktopToken ? '<meta name="xiyu-studio" content="1">' : '') +
         (links && desktopToken ? '<meta name="xiyu-links" content="1">' : '') +
         (tutorKey ? '<meta name="xiyu-tutor" content="' + tutorKey + '">' : '') +

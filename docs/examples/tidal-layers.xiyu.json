@@ -1,0 +1,168 @@
+{
+  "format": "xiyu-theme",
+  "version": 1,
+  "name": "潮汐编排",
+  "author": "汐屿桌面",
+  "description": "下方三张卡片已组合，可以一同移动和缩放。上方锁定用量图，仪表使用玻璃材质。",
+  "profile": {
+    "palette": "tide",
+    "scene": "planet",
+    "shade": 0,
+    "layout": "overview",
+    "compact": false,
+    "player": true,
+    "timer": true,
+    "cost": true,
+    "dockSize": "normal",
+    "dense": false,
+    "largeText": false,
+    "period": "day",
+    "chart": "line",
+    "order": "state",
+    "opening": "last",
+    "frames": {
+      "home": {
+        "usage": [
+          2088,
+          1080,
+          4863,
+          4260
+        ],
+        "dial": [
+          7075,
+          1080,
+          2663,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      },
+      "live": {
+        "usage": [
+          2088,
+          1080,
+          4012,
+          4260
+        ],
+        "dial": [
+          6260,
+          1080,
+          3478,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      }
+    },
+    "forms": {
+      "home": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000,
+          "material": "mist",
+          "opacity": 96,
+          "group": 1
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass",
+          "opacity": 95,
+          "group": 1
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9,
+          "material": "solid",
+          "opacity": 92,
+          "zoom": 86,
+          "group": 1
+        },
+        "dial": {
+          "shape": "circle",
+          "material": "glass",
+          "opacity": 96
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7,
+          "material": "ink",
+          "opacity": 94,
+          "locked": true
+        }
+      },
+      "live": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000,
+          "material": "mist",
+          "opacity": 96,
+          "group": 1
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass",
+          "opacity": 95,
+          "group": 1
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9,
+          "material": "solid",
+          "opacity": 92,
+          "zoom": 86,
+          "group": 1
+        },
+        "dial": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass"
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7,
+          "material": "ink",
+          "opacity": 94,
+          "locked": true
+        }
+      }
+    }
+  },
+  "extensions": {},
+  "wallpaper": null
+}

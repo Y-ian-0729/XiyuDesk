@@ -1,3 +1,5 @@
+import { expandGroups, glyph, layerOrder, layerPanel, reordered } from './layers.js'
+import { selectionBounds, transformSelection } from './multi-geometry.js'
 import { createUtilities, createCatalog } from './widgets.js'
 import {
   alignBox,
@@ -264,6 +266,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       surfaces.set(item.id, face)
     }
     const [x, y, w, h] = box
+    applyPaint(face, model, item.level)
     face.style.setProperty('--tint', item.color || 'var(--mint)')
     Object.assign(face.style, {
       left: px(x),
@@ -280,11 +283,17 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         surfaces.delete(key)
       }
   }
+  function applyPaint(node, model, level) {
+    node.dataset.material = model.material
+    node.style.setProperty('--component-opacity', model.opacity)
+    node.style.setProperty('--component-level', level)
+  }
   function place(item, box) {
     const { node, id } = item
     const model = presentation(item, box, forms()[id])
     const [x, y, w, h] = box
     const { z, rect } = model
+    applyPaint(node, model, item.level)
     surface(item, box, model)
     node.dataset.fit = model.fit
     node.dataset.format = model.format
@@ -299,6 +308,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     }))
       node.style.setProperty('--' + k, v)
     if (item.hit) {
+      item.hit.style.setProperty('--component-level', item.level)
       item.hit.style.borderRadius = model.shape === 'auto' ? '' : px(model.radius)
       item.hit.toggleAttribute('data-room', y > 33 && h > 140)
       item.hit.toggleAttribute('data-narrow', w < 100 || h < 35)
@@ -308,11 +318,21 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
   function reconcile(boxes) {
     cleanSurfaces(boxes)
     pieces = catalog.filter((p) => boxes[p.id])
+    const order = layerOrder(pieces, forms())
+    for (const p of pieces) p.level = order.indexOf(p.id) + 1
     for (const p of catalog) p.node.toggleAttribute('data-widget-off', !boxes[p.id])
     utilities.sync(boxes, !!editor)
     rescue.hidden = !!editor || !!boxes.controls
     if (editor) {
       if (!byId(editor.id)) editor.id = pieces[0]?.id
+      editor.order = order
+      editor.ids = expandGroups(
+        editor.ids.includes(editor.id) ? editor.ids : [editor.id],
+        order,
+        editor.forms,
+      )
+      editor.bar.querySelector('[data-cmd=layers]').disabled = !pieces.length
+      if (!pieces.length && !editor.layers.panel.hidden) openLayers(false)
       if (!pieces.length && !editor.inspector.panel.hidden) inspect(false)
       editor.bar.querySelector('[data-cmd=inspect]').disabled = !pieces.length
       handles()
@@ -420,6 +440,13 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       boxes,
       id,
       forms: { ...forms() },
+      ids: [],
+      multi: false,
+      layers: layerPanel({
+        command: layerCommand,
+        select: (id, add) => choose(id, false, add || editor.multi),
+        describe: prefs.describe,
+      }),
       inspector: frameInspector({ icon, edit: editFrame, hide: () => inspect(false) }),
       library: createCatalog(icon, pages[current], toggle, () => library(false)),
       removed: {},
@@ -446,6 +473,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       action('library', icon('plus', 17) + '组件库', '添加或移除本页组件') +
       action('arrange', '自动排布', '自动排列本页可见组件，可撤销') +
       '<select aria-label="选择组件" id="board-select"></select>' +
+      action('layers', glyph('layers', 17) + '图层', '图层与排列 (L)') +
       action('inspect', icon('sliders', 16) + '属性', '位置与外观 (P) · 也可双击组件') +
       action('snap', icon('model', 17) + '吸附', '对齐吸附，按住 Alt 暂时停用') +
       sep +
@@ -464,7 +492,17 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       '<span class="board-size"><b></b><span></span><small></small></span><div class="board-presets"></div><span class="board-tip">双击属性 · Shift 等比缩放<span class="key-tip">　方向键微调 · Alt + 方向键缩放</span></span><span class="board-warn" role="status"></span>'
     editor.sizes = sizePicker(help.querySelector('.board-presets'), setSize)
     for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = true
-    document.body.append(bar, help, editor.library.panel, editor.inspector.panel)
+    document.body.append(
+      bar,
+      help,
+      editor.library.panel,
+      editor.inspector.panel,
+      editor.layers.panel,
+    )
+    const layerButton = bar.querySelector('[data-cmd=layers]')
+    layerButton.setAttribute('aria-controls', 'board-layers')
+    layerButton.setAttribute('aria-expanded', 'false')
+    layerButton.setAttribute('aria-keyshortcuts', 'L')
     const inspectButton = bar.querySelector('[data-cmd=inspect]')
     inspectButton.setAttribute('aria-controls', 'frame-inspector')
     inspectButton.setAttribute('aria-expanded', 'false')
@@ -527,7 +565,10 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         '</span>' +
         '<span title="移除组件 (Delete)" data-remove-widget>−</span>' +
         grips
-      layer.innerHTML = '<i class="guide line-x" hidden></i><i class="guide line-y" hidden></i>'
+      layer.innerHTML =
+        '<i class="guide line-x" hidden></i><i class="guide line-y" hidden></i><div class="marquee" hidden></div><div class="cluster" hidden>' +
+        grips +
+        '</div>'
       for (const p of pieces) {
         // Names can come from an imported extension. Only the fixed handles
         // use HTML. Labels and identifiers are assigned as plain text.
@@ -547,30 +588,157 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       p.hit.setAttribute('aria-pressed', String(id === p.id))
     })
   }
-  function choose(id, focus = false) {
+  function choose(id, focus = false, add = false, keep = false) {
     if (!editor || !byId(id)) return
     if (editor.tracking && editor.id !== id) {
       record(editor.tracking)
       editor.tracking = null
     }
+    const group = expandGroups([id], editor.order, editor.forms)
+    let ids = group
+    if (add) {
+      const rest = editor.ids.filter((key) => !group.includes(key))
+      if (editor.ids.includes(id)) {
+        ids = rest.length ? rest : group
+        if (!ids.includes(id)) id = ids.at(-1)
+      } else ids = [...rest, ...group]
+    } else if (keep && editor.ids.includes(id)) ids = editor.ids
+    editor.ids = ids
     editor.id = id
     $('#board-select').value = id
-    for (const p of pieces) p.hit.setAttribute('aria-pressed', String(id === p.id))
     if (focus) byId(id).hit.focus({ preventScroll: true })
     report()
+  }
+  const locked = (ids = editor.ids) => ids.some((id) => editor.forms[id]?.locked)
+  function openLayers(on) {
+    if (on && (!editor.id || editor.layer.inert)) return
+    if (on && !editor.inspector.panel.hidden) inspect(false)
+    if (on && !editor.library.panel.hidden) library(false)
+    editor.layers.panel.hidden = !on
+    editor.bar.querySelector('[data-cmd=layers]').setAttribute('aria-expanded', String(on))
+    document.body.classList.toggle('layers-open', on)
+    resize()
+    if (on) report()
+    else byId(editor.id)?.hit?.focus({ preventScroll: true })
+  }
+  function explain(text) {
+    if (editor.layers.panel.hidden) notify(text)
+    else editor.layers.message(text)
+  }
+  function groupProps(form = {}) {
+    return Object.fromEntries(
+      Object.entries(form).filter(([k]) => ['level', 'locked', 'group'].includes(k)),
+    )
+  }
+  function updateProperty(ids, key, value) {
+    for (const id of ids) {
+      const next = { ...editor.forms[id] }
+      if (value == null) delete next[key]
+      else next[key] = value
+      putStyle(id, next)
+    }
+  }
+  function transform(action, boxes, dx, dy, edge) {
+    return transformSelection({
+      ids: editor.ids,
+      forms: editor.forms,
+      items: pieces,
+      boxes,
+      W,
+      primary: editor.id,
+      action,
+      dx,
+      dy,
+      edge,
+    })
+  }
+  function layerCommand(action, target, source) {
+    if (!editor || editor.drag || editor.layer.inert) return
+    if (action === 'close') return openLayers(false)
+    if (action === 'multi') {
+      editor.multi = !editor.multi
+      report()
+      return
+    }
+    if (action === 'all') {
+      editor.ids = editor.order.slice()
+      report()
+      return
+    }
+    if (source && !editor.ids.includes(source)) choose(source)
+    const { order, ids, forms } = editor
+    if (!ids.length) return
+    const old = snapshot()
+    if (action === 'lock' || action === 'pin') {
+      const group = target ? expandGroups([target], order, forms) : ids
+      updateProperty(group, 'locked', locked(group) ? null : true)
+    } else if (action === 'group') {
+      if (ids.length < 2) return explain('请选择两个或更多组件。')
+      const used = new Set(
+        Object.entries(forms)
+          .filter(([id]) => !ids.includes(id))
+          .map(([, f]) => f.group),
+      )
+      let key = 1
+      while (used.has(key)) key++
+      updateProperty(ids, 'group', key)
+      if (locked(ids)) updateProperty(ids, 'locked', true)
+    } else if (action === 'ungroup') {
+      updateProperty(ids, 'group', null)
+    } else if (['front', 'back', 'up', 'down', 'above', 'below'].includes(action)) {
+      const next = reordered(order, ids, action, target)
+      if (equal(next, order)) return
+      next.forEach((id, i) => updateProperty([id], 'level', i + 1))
+    } else {
+      const result = transform(action, editor.boxes)
+      if (result.error) return explain(result.error)
+      editor.boxes = result.boxes
+    }
+    editor.reset = false
+    apply(old)
+  }
+  function showSelection() {
+    const { ids, id, layer, boxes, forms, order, multi } = editor
+    const many = ids.length > 1
+    const pinned = locked()
+    layer.toggleAttribute('data-many', many)
+    const cluster = layer.querySelector('.cluster')
+    if (cluster) {
+      cluster.hidden = !many
+      if (many) {
+        const [x, y, w, h] = selectionBounds(ids, boxes)
+        Object.assign(cluster.style, { left: px(x), top: px(y), width: px(w), height: px(h) })
+        cluster.toggleAttribute('data-locked', pinned)
+      }
+    }
+    for (const item of pieces) {
+      item.hit.toggleAttribute('data-lead', item.id === id)
+      item.hit.toggleAttribute('data-locked', !!forms[item.id]?.locked)
+      item.hit.setAttribute('aria-pressed', String(ids.includes(item.id)))
+    }
+    editor.layers.update({ ids, primary: id, order, forms, items: pieces, multi })
+    editor.help.querySelector('.board-tip').textContent = many
+      ? '拖动选区 · Ctrl + G 组合 · K 锁定'
+      : 'Ctrl 点选 · 双击属性 · Shift 等比缩放'
   }
   function report() {
     const { boxes, bar, id, help } = editor
     const [x, y, w, h] = boxes[id] || []
 
+    showSelection()
     const item = byId(id)
     const size = help.querySelector('.board-size')
-    size.querySelector('b').textContent = item?.name || '点击组件库，添加第一个组件'
+    size.querySelector('b').textContent =
+      editor.ids.length > 1
+        ? '已选 ' + editor.ids.length + ' 项'
+        : item?.name || '点击组件库，添加第一个组件'
     size.querySelector('span').textContent = item ? Math.round(w) + ' × ' + Math.round(h) : ''
     size.querySelector('small').textContent = item
       ? 'X ' + Math.round(x) + '　Y ' + Math.round(y)
       : ''
     editor.sizes.update(item, W, w, h)
+    for (const b of help.querySelectorAll('.board-presets button'))
+      b.disabled = locked() || editor.ids.length > 1
     const hit = new Set()
     for (let i = 0; i < pieces.length; i++)
       for (let j = i + 1; j < pieces.length; j++) {
@@ -582,7 +750,12 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         }
       }
     for (const p of pieces) p.hit.classList.toggle('hit', hit.has(p.id))
-    editor.inspector.update(item, boxes[id], W, editor.forms[id] || {}, hit.has(id))
+    editor.inspector.update(item, boxes[id], W, editor.forms[id] || {}, hit.has(id), {
+      count: editor.ids.length,
+      locked: locked(),
+      single: !!editor.singleFinish,
+      styles: editor.ids.map((key) => editor.forms[key] || {}),
+    })
     editor.overlaps = hit.size > 0
     help.querySelector('.board-warn').textContent = hit.size ? hit.size + ' 个组件有重叠' : ''
     bar.querySelector('[data-cmd=undo]').disabled = !editor.before.length
@@ -599,6 +772,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       forms: { ...editor.forms },
       removed: { ...editor.removed },
       id: editor.id,
+      ids: [...editor.ids],
       reset: editor.reset,
     }
   }
@@ -617,6 +791,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     report()
   }
   function inspect(on) {
+    if (on && !editor.layers.panel.hidden) openLayers(false)
     if (on && (!editor.id || editor.layer.inert)) return
     if (on && !editor.library.panel.hidden) library(false)
     editor.inspector.panel.hidden = !on
@@ -627,6 +802,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     else byId(editor.id)?.hit?.focus({ preventScroll: true })
   }
   function library(on) {
+    if (on && !editor.layers.panel.hidden) openLayers(false)
     if (on && !editor.inspector.panel.hidden) inspect(false)
     const { panel } = editor.library
     const toggle = editor.bar.querySelector('[data-cmd=library]')
@@ -684,10 +860,26 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     const { id, boxes } = editor,
       item = byId(id),
       box = boxes[id]
+    if (key === 'scope') {
+      editor.singleFinish = value === 'single'
+      report()
+      return
+    }
     const old = editor.tracking || snapshot()
     if (phase === 'preview') editor.tracking = old
     else editor.tracking = null
     const prev = editor.forms[id] || {}
+    if (key === 'material' || key === 'opacity') {
+      const targets = editor.singleFinish ? [id] : editor.ids
+      updateProperty(targets, key, value === 'auto' || value === 100 ? null : value)
+      editor.reset = false
+      editor.confirm = false
+      for (const target of targets) place(byId(target), boxes[target])
+      if (phase !== 'preview') record(old)
+      report()
+      return
+    }
+    if (locked() && !['fit', 'zoom'].includes(key)) return explain('请先解除位置锁定。')
     let next = box,
       style = prev
     if (key === 'avoid') {
@@ -703,12 +895,12 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       changed['xywh'.indexOf(key)] = value
       next = frameBounds(item, changed, W, prev, key === 'w' ? 'w' : 'h')
     } else if (key === 'reset') {
-      style = {}
+      style = groupProps(prev)
       const target = item.base || [box[0], box[1], item.mw, item.mh]
       next = frameBounds(item, target, W)
     } else {
       if (key === 'paste') {
-        style = { ...value }
+        style = { ...value, ...groupProps(prev) }
         if (item.dial) delete style.ratio
       } else {
         if (key === 'lock') {
@@ -729,7 +921,16 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     report()
   }
   function setSize(size) {
-    if (!editor || !editor.id || editor.drag || editor.layer.inert || !size) return
+    if (
+      !editor ||
+      !editor.id ||
+      editor.drag ||
+      editor.layer.inert ||
+      !size ||
+      locked() ||
+      editor.ids.length > 1
+    )
+      return
     const { id, boxes } = editor
     const [, , w, h] = boxes[id]
     if (Math.abs(w - size.w) < 0.5 && Math.abs(h - size.h) < 0.5) return
@@ -747,18 +948,37 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     place(item, boxes[id])
     record(old)
   }
+  function protectPositions(original) {
+    // Auto-layout and reviewed commands must leave locked cards and groups intact.
+    const anchors = Object.keys(original).filter(
+      (id) =>
+        original[id] && editor.boxes[id] && (editor.forms[id]?.locked || editor.forms[id]?.group),
+    )
+    if (!anchors.length) return
+    for (const id of anchors) editor.boxes[id] = original[id]
+    for (const p of catalog) {
+      const box = editor.boxes[p.id]
+      if (!box || anchors.includes(p.id) || !anchors.some((id) => collides(box, editor.boxes[id])))
+        continue
+      editor.boxes[p.id] = fitWidgetSize(p.id, { w: box[2], h: box[3] }, editor.boxes, W)
+    }
+  }
   function autoArrange() {
+    const before = editor.boxes
     const values = arrange(catalog, editor.boxes, W, current, root.classList.contains('compact'))
     editor.boxes = from(catalog, (p) => (values[p.id] ? bound(p, values[p.id]) : 0))
+    protectPositions(before)
   }
   function apply(old) {
     reconcile(editor.boxes)
     if (old) record(old)
     paint(editor.boxes)
-    choose(editor.id)
+    choose(editor.id, false, false, true)
   }
   function toggle(ids) {
     if (!editor || editor.drag || !ids.length) return
+    if (ids.some((id) => editor.boxes[id] && editor.forms[id]?.locked))
+      return explain('请先解锁选中组件再移除。')
     const old = snapshot()
     let reflow = false
     for (const id of ids) {
@@ -775,6 +995,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       }
     }
     if (reflow) autoArrange()
+    editor.ids = []
     editor.reset = false
     apply(old)
     if (reflow) notify('已自动排布，可按 Ctrl + Z 撤销')
@@ -790,6 +1011,17 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (requests.some((w) => !w.item)) {
       finish(false)
       throw new Error('组件列表已经变化，请重新预览')
+    }
+    if (
+      requests.some(
+        (r) =>
+          editor.boxes[r.id] &&
+          (editor.forms[r.id]?.locked || editor.forms[r.id]?.group) &&
+          (r.position || r.aspect || r.scale || r.shape || r.size),
+      )
+    ) {
+      finish(false)
+      throw new Error('目标组件已锁定或属于组合，请在图层中解锁或解组后调整。')
     }
     let reflow = false
     for (const req of requests) {
@@ -913,6 +1145,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       boxes[id] = adjusted
     }
     editor.reset = false
+    protectPositions(old.boxes)
     editor.id = plan[0].id
     apply(old)
     // Keep the normal overlap warning and handles available on crowded desktops.
@@ -921,6 +1154,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
   }
   function preview(on) {
     if (on) {
+      editor.restoreLayers = !editor.layers.panel.hidden
+      if (editor.restoreLayers) openLayers(false)
       editor.restorePanel = !editor.inspector.panel.hidden
       if (editor.restorePanel) inspect(false)
     }
@@ -930,6 +1165,10 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     toggle.textContent = on ? '继续编辑' : '预览'
     toggle.setAttribute('aria-pressed', String(on))
     editor.layer.inert = on
+    if (!on && editor.restoreLayers) {
+      editor.restoreLayers = false
+      openLayers(true)
+    }
     if (!on && editor.restorePanel) {
       editor.restorePanel = false
       inspect(true)
@@ -949,6 +1188,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (cmd === 'preview') return preview(!editor.layer.inert)
     preview(false)
     editor.confirm = false
+    if (cmd === 'layers') return openLayers(editor.layers.panel.hidden)
     if (cmd === 'inspect') return inspect(editor.inspector.panel.hidden)
     if (cmd === 'library') return library(editor.library.panel.hidden)
     if (cmd === 'arrange') {
@@ -984,6 +1224,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       const old = snapshot()
       editor.boxes = { ...editor.base }
       editor.forms = {}
+      editor.ids = []
       editor.removed = {}
       editor.reset = true
       apply(old)
@@ -1012,6 +1253,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         )
       if (!prefs.edit({ frames, forms: nextForms })) return
     }
+    editor.layers.panel.remove()
     editor.inspector.panel.remove()
     editor.library.panel.remove()
     editor = null
@@ -1019,7 +1261,14 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     bar.remove()
     help.remove()
     layer.remove()
-    document.body.classList.remove('arranging', 'board-preview', 'catalog-open', 'inspecting-frame')
+    document.body.classList.remove(
+      'arranging',
+      'board-preview',
+      'catalog-open',
+      'inspecting-frame',
+      'layers-open',
+    )
+    prefs.checkDisplay?.()
     for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = false
     resize()
     refresh()
@@ -1031,21 +1280,51 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
 
   function begin(e) {
     const hit = e.target.closest('[data-frame]')
-    if (!hit || !e.isPrimary || e.button !== 0 || editor.drag) return
+    const cluster = e.target.closest('.cluster')
+    if (!e.isPrimary || e.button !== 0 || editor.drag || editor.layer.inert) return
     e.preventDefault()
-    const id = hit.dataset.frame
-    if (e.target.closest('[data-remove-widget]')) return toggle([id])
-    choose(id, true)
+    const add = e.ctrlKey || e.metaKey || e.shiftKey || editor.multi
+    if (!hit && !cluster) {
+      if (!pieces.length) return
+      const bounds = root.getBoundingClientRect()
+      editor.drag = {
+        marquee: true,
+        sx: e.clientX,
+        sy: e.clientY,
+        pointer: e.pointerId,
+        handle: editor.layer,
+        old: snapshot(),
+        unit: scale(),
+        bounds,
+        add,
+      }
+      editor.layer.setPointerCapture(e.pointerId)
+      return
+    }
+    const id = hit?.dataset.frame || editor.id
+    if (e.target.closest('[data-remove-widget]'))
+      return toggle(editor.ids.includes(id) ? editor.ids : [id])
+    const edge = e.target.dataset.edge || ''
+    if (hit && add && !edge) {
+      const selected = editor.ids.includes(id)
+      choose(id, true, true)
+      if (selected || editor.multi) return
+    } else if (hit) choose(id, true, false, true)
+    if (locked()) {
+      if (!add && hit && editor.ids.length > 1) choose(id, true)
+      if (locked()) return explain('已锁定位置，按 K 解锁。')
+    }
     const stops = [[], []]
     for (const p of pieces) {
-      if (p.id === id) continue
+      if (editor.ids.includes(p.id)) continue
       const a = editor.boxes[p.id]
       for (const i of [0, 1])
         stops[i].push(a[i], a[i] + a[i + 2] / 2, a[i] + a[i + 2], a[i] - 12, a[i] + a[i + 2] + 12)
     }
     editor.drag = {
       id,
-      edge: e.target.dataset.edge || '',
+      edge,
+      collapse: !edge && !add && editor.ids.length > 1,
       sx: e.clientX,
       sy: e.clientY,
       pointer: e.pointerId,
@@ -1059,7 +1338,10 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     editor.drag.handle.setPointerCapture(e.pointerId)
   }
   function change(item, original, edge, dx, dy, stops, proportional) {
-    const [a, b, c, d] = original
+    if (locked()) return
+    const many = editor.ids.length > 1
+    const initial = editor.drag?.old.boxes || editor.boxes
+    const [a, b, c, d] = many ? selectionBounds(editor.ids, initial) : original
     const east = edge.includes('e'),
       south = edge.includes('s'),
       west = edge.includes('w'),
@@ -1082,14 +1364,22 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       gx = lineX
       gy = lineY
     }
-    const box = dragBox(item, original, W, editor.forms[item.id], edge, dx, dy, proportional)
-    editor.boxes[item.id] = box
+    let box
+    if (many) {
+      const result = transform(edge ? 'resize' : 'move', initial, dx, dy, edge)
+      if (result.error) return explain(result.error)
+      editor.boxes = result.boxes
+      box = selectionBounds(editor.ids, editor.boxes)
+    } else {
+      box = dragBox(item, original, W, editor.forms[item.id], edge, dx, dy, proportional)
+      editor.boxes[item.id] = box
+    }
     const exact = (i, g) =>
       g != null && [0, 0.5, 1].some((k) => Math.abs(box[i] + k * box[i + 2] - g) < 0.2) ? g : null
     guides(exact(0, gx), exact(1, gy))
     editor.confirm = false
     editor.reset = false
-    place(item, editor.boxes[item.id])
+    for (const key of editor.ids) place(byId(key), editor.boxes[key])
     report()
   }
   function guides(x, y) {
@@ -1106,6 +1396,30 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     const { id, sx, sy, unit, old, edge, stops } = drag
     if (!drag.moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 2) return
     drag.moved = true
+    if (drag.marquee) {
+      const { bounds, add } = drag
+      const limit = (a, max) => Math.min(max, Math.max(0, a))
+      const x1 = limit((sx - bounds.left) / unit, W),
+        x2 = limit((e.clientX - bounds.left) / unit, W)
+      const y1 = limit((sy - bounds.top) / unit, 1000),
+        y2 = limit((e.clientY - bounds.top) / unit, 1000)
+      const rect = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x1 - x2), Math.abs(y1 - y2)]
+      const mark = editor.layer.querySelector('.marquee')
+      mark.hidden = false
+      Object.assign(mark.style, {
+        left: px(rect[0]),
+        top: px(rect[1]),
+        width: px(rect[2]),
+        height: px(rect[3]),
+      })
+      const keys = editor.order.filter((key) => collides(rect, editor.boxes[key]))
+      const ids = expandGroups(add ? [...old.ids, ...keys] : keys, editor.order, editor.forms)
+      editor.ids = ids.length ? ids : old.ids
+      editor.id = editor.ids.includes(old.id) ? old.id : editor.ids.at(-1)
+      $('#board-select').value = editor.id
+      report()
+      return
+    }
     change(
       byId(id),
       old.boxes[id],
@@ -1122,7 +1436,11 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     move(e)
     editor.drag = null
     guides()
-    if (drag.moved) record(drag.old)
+    if (drag.marquee) {
+      editor.layer.querySelector('.marquee').hidden = true
+      if (!drag.moved && editor.id) choose(editor.id)
+    } else if (drag.moved) record(drag.old)
+    else if (drag.collapse) choose(drag.id, true)
     if (drag.handle.hasPointerCapture(e.pointerId)) drag.handle.releasePointerCapture(e.pointerId)
   }
   function cancelDrag() {
@@ -1130,6 +1448,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (!d) return
     editor.drag = null
     Object.assign(editor, d.old)
+    $('#board-select').value = editor.id
+    editor.layer.querySelector('.marquee').hidden = true
     guides()
     paint(editor.boxes)
     if (d.handle.hasPointerCapture(d.pointer)) d.handle.releasePointerCapture(d.pointer)
@@ -1145,6 +1465,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       e.preventDefault()
       if (editor.drag) cancelDrag()
       else if (editor.layer.inert) preview(false)
+      else if (!editor.layers.panel.hidden) openLayers(false)
       else if (!editor.inspector.panel.hidden) inspect(false)
       else if (!editor.library.panel.hidden) library(false)
       else finish(false)
@@ -1159,6 +1480,23 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         if (ctrl) command('save')
       }
       return
+    }
+    if (!editor.layer.inert && !field && !e.altKey) {
+      const key = ctrl
+        ? {
+            a: 'all',
+            g: e.shiftKey ? 'ungroup' : 'group',
+            '[': e.shiftKey ? 'back' : 'down',
+            ']': e.shiftKey ? 'front' : 'up',
+            '{': 'back',
+            '}': 'front',
+          }[k]
+        : { k: 'lock', l: 'layers' }[k]
+      if (key) {
+        e.preventDefault()
+        if (!e.repeat) key === 'layers' ? command(key) : layerCommand(key)
+        return
+      }
     }
     if (k === 'p' && !ctrl && !e.altKey && !e.repeat && !editor.layer.inert) {
       e.preventDefault()
@@ -1184,13 +1522,13 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     }
     if (k === 'delete' && editor.id && !editor.layer.inert && !e.repeat) {
       e.preventDefault()
-      toggle([editor.id])
+      toggle(editor.ids)
       return
     }
     if (k === 'tab') {
       const nodes = [
         ...document.querySelectorAll(
-          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled),#frame-inspector:not([hidden]) :is(input,button:enabled)',
+          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled),#frame-inspector:not([hidden]) :is(input:enabled,button:enabled),#board-layers:not([hidden]) button:enabled',
         ),
       ]
       e.preventDefault()
@@ -1207,6 +1545,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       e.target.tagName !== 'SELECT'
     ) {
       e.preventDefault()
+      if (locked()) return explain('已锁定位置，按 K 解锁。')
       const item = byId(editor.id),
         old = snapshot(),
         amount = e.shiftKey ? 10 : 1

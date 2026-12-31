@@ -11,6 +11,7 @@
     <Compile Include="../WidgetPorts.cs" Link="WidgetPorts.cs" />
     <Compile Include="../HostOptions.cs" Link="HostOptions.cs" />
     <Compile Include="../DesktopLayer.cs" Link="DesktopLayer.cs" />
+    <Compile Include="../DisplayLayouts.cs" Link="DisplayLayouts.cs" />
     <Compile Include="../LocalSite.cs" Link="LocalSite.cs" />
     <Compile Include="../DesktopOrganizer.cs" Link="DesktopOrganizer.cs" />
     <Compile Include="../AppCatalog.cs" Link="AppCatalog.cs" />

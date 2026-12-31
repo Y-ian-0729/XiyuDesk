@@ -21,6 +21,68 @@
     inset 0 1px #f1faff0a;
   z-index: 1;
 }
+/* Keep the frame and its live controls at the same opacity. Moving controls into
+   Peek restores full contrast without mutating the user's saved appearance. */
+#desktop.freeboard > .frame-surface[data-material],
+#desktop.freeboard [data-widget][data-material]:not(#utility-peek *) {
+  opacity: var(--component-opacity, 1);
+}
+#desktop.freeboard > .frame-surface[data-material='glass'] {
+  border-color: #def9ff44;
+  background:
+    linear-gradient(145deg, #d7f5ff1d, transparent 44%, #b8cfff0c),
+    linear-gradient(165deg, #1a354f9e, #0d182ba6);
+  box-shadow:
+    inset 0 1px 1px #ecfcff33,
+    0 10px 24px #03081924;
+  backdrop-filter: blur(12px) saturate(120%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  #desktop.freeboard > .frame-surface[data-material='glass'] {
+    background: linear-gradient(145deg, #23384d, #0e1e33);
+    backdrop-filter: none;
+  }
+}
+#desktop.freeboard > .frame-surface[data-material='solid'] {
+  background: color-mix(in srgb, var(--tint) 8%, #122338);
+  border-color: #e7f5ff14;
+  box-shadow: none;
+}
+#desktop.freeboard > .frame-surface[data-material='mist'] {
+  background:
+    radial-gradient(
+      ellipse at 3% 0%,
+      color-mix(in srgb, var(--tint) 23%, transparent),
+      transparent 76%
+    ),
+    radial-gradient(ellipse at 100% 100%, #bfa6ff24, transparent 70%),
+    linear-gradient(145deg, #1c3652f0, #102238eb);
+  border-color: #d8e8ff24;
+  box-shadow:
+    inset 0 1px 2px #ffffff13,
+    0 9px 26px #02071722;
+}
+#desktop.freeboard > .frame-surface[data-material='ink'] {
+  background: linear-gradient(160deg, #0f1622, #070a11);
+  border-color: #a5bfd321;
+  box-shadow: inset 0 1px #d5ebff08;
+}
+#desktop.freeboard > .frame-surface[data-material='clear'] {
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+/* Some components have their own decorative child instead of a root background. */
+#desktop.freeboard #foot #dock[data-face]:not([data-material='auto'])::before,
+#desktop.freeboard #right .graph[data-face][data-material='clear']::before {
+  content: none;
+}
+#desktop.freeboard #lookup[data-face]:not([data-material='auto']) > .row {
+  background: none;
+}
+#desktop.freeboard #lookup[data-face]:not([data-material='auto']) > .row:not(:focus-within) {
+  border-color: transparent;
+}
 #desktop.freeboard [data-widget][data-face]:not(#utility-peek *) {
   background: transparent !important;
   border-color: transparent !important;
@@ -60,7 +122,7 @@ body {
   top: 72px;
   bottom: 14px;
   width: var(--inspector);
-  max-height: 746px;
+  max-height: 883px;
   display: flex;
   flex-direction: column;
   z-index: 84;
@@ -162,6 +224,20 @@ body {
   color: var(--muted);
   font-weight: 400;
 }
+#frame-inspector .fr-context:not([hidden]) {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #b4c9dc;
+  padding: 9px 18px;
+  background: #5fcfde09;
+  border-bottom: 1px solid var(--edge);
+}
+#frame-inspector[data-locked] .fr-geometry :is(label, input, [data-fr='lock']) {
+  cursor: default;
+}
+#frame-inspector[data-locked] .fr-geometry label {
+  opacity: 0.5;
+}
 #frame-inspector .fr-warning:not([hidden]) {
   display: flex;
   align-items: center;
@@ -180,6 +256,7 @@ body {
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
+  scroll-padding-block: 12px;
   flex: 1;
   min-height: 0;
   padding: 0 18px;
@@ -194,6 +271,15 @@ body {
   font-weight: 550;
   font-size: 14px;
   margin: 0 0 13px;
+}
+#frame-inspector [data-scope]:not([hidden]) {
+  display: inline-flex;
+  gap: 3px;
+  margin: -4px 0;
+}
+#frame-inspector [data-scope] button {
+  min-height: 26px;
+  font-size: 12px;
 }
 #frame-inspector [data-fr='lock'] {
   margin: -4px 0;
@@ -325,6 +411,44 @@ body {
   border-radius: 50%;
   width: 15px;
 }
+#frame-inspector .fr-materials button {
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 1px;
+  font-size: 12px;
+}
+#frame-inspector .fr-materials button::before {
+  content: '';
+  height: 21px;
+  width: min(31px, 82%);
+  display: block;
+  border-radius: 6px;
+  border: 1px solid #d7f4ff33;
+}
+#frame-inspector .fr-materials [data-material='auto']::before {
+  background: linear-gradient(140deg, #1d374a, #101c30);
+  border: 1px dashed #a9c4d483;
+}
+#frame-inspector .fr-materials [data-material='glass']::before {
+  background:
+    linear-gradient(135deg, #ffffff3b 12%, transparent 35%, #e8ffff33 37%, transparent 49%),
+    linear-gradient(35deg, #19294b, #52919b);
+  box-shadow: inset 0 1px 1px #eaf7ff4f;
+}
+#frame-inspector .fr-materials [data-material='solid']::before {
+  background: #284156;
+}
+#frame-inspector .fr-materials [data-material='mist']::before {
+  background:
+    radial-gradient(ellipse at 4% 0%, var(--light), transparent 80%),
+    linear-gradient(145deg, #38577a, #9189ca);
+}
+#frame-inspector .fr-materials [data-material='ink']::before {
+  background: linear-gradient(160deg, #141825, #05070c);
+}
+#frame-inspector .fr-materials [data-material='clear']::before {
+  background: repeating-conic-gradient(#718699 0 25%, #33485b 0 50%) center/10px 10px;
+}
 #frame-inspector .fr-track {
   gap: 12px;
   margin-top: 14px;
@@ -375,7 +499,7 @@ body {
   background: #a8ccff0b;
   padding-inline: 12px;
 }
-@media (max-height: 840px) {
+@media (max-height: 960px) {
   #frame-inspector header {
     padding-block: 11px;
   }
@@ -385,8 +509,74 @@ body {
   #frame-inspector h3 {
     margin-bottom: 10px;
   }
+  #frame-inspector .fr-materials button {
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 1px;
+    font-size: 12px;
+  }
+  #frame-inspector .fr-materials button::before {
+    content: '';
+    height: 21px;
+    width: min(31px, 82%);
+    display: block;
+    border-radius: 6px;
+    border: 1px solid #d7f4ff33;
+  }
+  #frame-inspector .fr-materials [data-material='auto']::before {
+    background: linear-gradient(140deg, #1d374a, #101c30);
+    border: 1px dashed #a9c4d483;
+  }
+  #frame-inspector .fr-materials [data-material='glass']::before {
+    background:
+      linear-gradient(135deg, #ffffff3b 12%, transparent 35%, #e8ffff33 37%, transparent 49%),
+      linear-gradient(35deg, #19294b, #52919b);
+    box-shadow: inset 0 1px 1px #eaf7ff4f;
+  }
+  #frame-inspector .fr-materials [data-material='solid']::before {
+    background: #284156;
+  }
+  #frame-inspector .fr-materials [data-material='mist']::before {
+    background:
+      radial-gradient(ellipse at 4% 0%, var(--light), transparent 80%),
+      linear-gradient(145deg, #38577a, #9189ca);
+  }
+  #frame-inspector .fr-materials [data-material='ink']::before {
+    background: linear-gradient(160deg, #141825, #05070c);
+  }
+  #frame-inspector .fr-materials [data-material='clear']::before {
+    background: repeating-conic-gradient(#718699 0 25%, #33485b 0 50%) center/10px 10px;
+  }
   #frame-inspector .fr-track {
     margin-top: 10px;
+  }
+}
+@media (max-height: 850px) {
+  #frame-inspector .fr-scroll {
+    padding-inline: 14px;
+  }
+  #frame-inspector section {
+    padding-block: 10px;
+  }
+  #frame-inspector .fr-group button {
+    min-height: 26px;
+  }
+  #frame-inspector .fr-shapes button {
+    gap: 5px;
+    padding-block: 5px;
+  }
+  #frame-inspector .fr-materials button {
+    gap: 4px;
+    padding-block: 4px;
+  }
+  #frame-inspector .fr-ratios {
+    margin-block: 8px;
+  }
+  #frame-inspector .fr-track {
+    margin-top: 7px;
+  }
+  #frame-inspector footer {
+    padding-block: 6px;
   }
 }
 @media (max-width: 1280px) {

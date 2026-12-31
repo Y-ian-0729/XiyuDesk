@@ -1,0 +1,347 @@
+/* Keep each surface immediately below its live content, below dialogs and editor. */
+#desktop.freeboard [data-widget][data-material]:not(#utility-peek *) {
+  z-index: calc(2 * var(--component-level) + 1) !important;
+}
+#desktop.freeboard > .frame-surface {
+  z-index: calc(2 * var(--component-level));
+}
+#desktop.freeboard #pop:not(:empty) {
+  z-index: 112;
+}
+#desktop.freeboard #notice {
+  z-index: 135;
+}
+#desktop.freeboard #theme-undo {
+  z-index: 103;
+}
+#desktop.freeboard #widget-rescue {
+  z-index: 101;
+}
+#desktop #board-edit {
+  z-index: 120;
+}
+#board-edit .frame {
+  z-index: var(--component-level);
+}
+#board-edit .frame[aria-pressed='true'] {
+  z-index: 51;
+}
+#board-edit .frame[data-lead] {
+  z-index: 52;
+}
+#board-edit .frame[aria-pressed='true']:not([data-lead]) {
+  border: 1.5px solid var(--pin);
+  background: #5fd8ba14;
+}
+#board-edit .frame[data-locked] {
+  cursor: default;
+  border-style: dashed;
+}
+#board-edit .frame[data-locked] .tag::after {
+  content: ' · 已锁定';
+  font-size: 12px;
+}
+#board-edit .frame[data-locked] :is(.grip, [data-remove-widget]),
+#board-edit[data-many] .frame :is(.grip, [data-remove-widget]),
+#board-edit[data-many] .frame[aria-pressed='true']:not([data-lead]):not(:hover) .tag {
+  display: none;
+}
+#board-edit .guide {
+  z-index: 59;
+}
+#board-edit .cluster,
+#board-edit .marquee {
+  position: absolute;
+  pointer-events: none;
+  z-index: 55;
+  border: 1.5px solid var(--pin);
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+#board-edit .marquee {
+  background: #66ffe11f;
+  border-style: dashed;
+}
+#board-edit .cluster .grip {
+  pointer-events: auto;
+}
+#board-edit .cluster .grip::after {
+  opacity: 1;
+}
+#board-edit .cluster[data-locked] .grip {
+  display: none;
+}
+#board-tools [data-cmd='layers'][aria-expanded='true'] {
+  color: var(--sky);
+  background: color-mix(in srgb, var(--sky) 12%, transparent);
+}
+body.layers-open #board-help {
+  left: calc((100% - var(--inspector) - 24px) / 2);
+  width: calc(100% - var(--inspector) - 46px);
+}
+body.layers-open #board-help .key-tip {
+  display: none;
+}
+#board-layers:not([hidden]) {
+  --a: var(--accent, #65efd3);
+  --stroke: #b1cfee1e;
+  --muted: #9cb5cd;
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  right: 13px;
+  top: 72px;
+  bottom: 14px;
+  width: var(--inspector);
+  max-height: 1040px;
+  overflow: hidden;
+  border: 1px solid #9ed3ff29;
+  border-radius: 21px;
+  background:
+    radial-gradient(ellipse 90% 23% at 0 0, #1a465779, transparent),
+    linear-gradient(142deg, #112437, #0c192a 44%, #0a1523);
+  color: #e7f2ff;
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow:
+    0 22px 52px #0005,
+    inset 0 1px #fff1;
+  z-index: 84;
+}
+#board-layers :is(header, .ly-line, .ly-tools, b, button, [data-row]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#board-layers button {
+  justify-content: center;
+  padding: 5px 7px;
+  min-height: 30px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #c1d2e5;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 9px;
+  cursor: pointer;
+}
+#board-layers button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+#board-layers button:hover:enabled {
+  background: #8fc6ff13;
+  color: #fff;
+}
+#board-layers button:focus-visible {
+  outline: 2px solid var(--a);
+  outline-offset: -2px;
+}
+#board-layers button[aria-pressed='true'] {
+  color: var(--a);
+}
+#board-layers [data-layer-action='multi'][aria-pressed='true'] {
+  background: #69e9ca15;
+  border-color: #69e9ca44;
+}
+#board-layers small {
+  color: var(--muted);
+  font-size: 12px;
+}
+#board-layers header {
+  padding: 14px 16px 13px 19px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--stroke);
+}
+#board-layers header b {
+  font-size: 17px;
+  gap: 9px;
+  margin-bottom: 3px;
+  font-weight: 570;
+}
+#board-layers header b svg {
+  color: var(--a);
+}
+#board-layers .ly-arrange {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 10px;
+}
+#board-layers .ly-line strong,
+#board-layers .ly-line b {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 540;
+}
+#board-layers .ly-line strong {
+  color: var(--a);
+}
+#board-layers .ly-tools {
+  gap: 4px;
+}
+#board-layers .ly-tools button {
+  flex: 1;
+  white-space: nowrap;
+  padding: 6px 3px;
+  min-height: 33px;
+  background: #91c6ff0a;
+  border-color: #bedcff19;
+}
+#board-layers .ly-tools button:hover:enabled {
+  color: var(--a);
+  background: #71dccc18;
+}
+#board-layers .ly-align button:nth-child(4) {
+  margin-left: 7px;
+}
+#board-layers .ly-hint {
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+}
+#board-layers .ly-order {
+  border-block: 1px solid var(--stroke);
+  padding: 7px 17px;
+  background: #04112244;
+  gap: 2px;
+}
+#board-layers .ly-list {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8ebdec44 transparent;
+  padding: 9px 10px;
+}
+#board-layers [data-row] {
+  min-height: 38px;
+  margin: 2px 0;
+  border-radius: 10px;
+  color: #607d99;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  cursor: grab;
+  gap: 1px;
+}
+#board-layers [data-row]:hover {
+  background: #bfe1ff0c;
+}
+#board-layers [data-row][data-selected] {
+  background: color-mix(in srgb, var(--a) 8%, transparent);
+  border-color: color-mix(in srgb, var(--a) 15%, transparent);
+}
+#board-layers [data-row][data-lead] {
+  border-color: color-mix(in srgb, var(--a) 44%, transparent);
+}
+#board-layers [data-row][data-drop='above'] {
+  box-shadow: 0 -2px var(--a);
+}
+#board-layers [data-row][data-drop='below'] {
+  box-shadow: 0 2px var(--a);
+}
+#board-layers [data-row] button:hover {
+  background: transparent;
+}
+#board-layers [data-pick] {
+  flex: 1;
+  justify-content: space-between;
+  min-width: 0;
+  font-size: 14px;
+}
+#board-layers [data-pick] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#board-layers [data-pick] small {
+  white-space: nowrap;
+  font-size: 11px;
+}
+#board-layers [data-selected] small {
+  color: var(--a);
+}
+#board-layers [data-pin][aria-pressed='false']:not(:hover) {
+  opacity: 0.48;
+}
+#board-layers [data-pin][aria-pressed='true'] {
+  color: #f4c587;
+}
+#board-layers footer {
+  background: #08122088;
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--stroke);
+}
+@media (max-width: 1350px) {
+  #board-tools {
+    padding-inline: 8px;
+    gap: 4px;
+    max-width: 98vw;
+    overflow-x: auto;
+  }
+  #board-tools .board-title span,
+  body.layers-open #board-help .board-tip {
+    display: none;
+  }
+  #board-tools button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 1100px) {
+  #board-tools .board-title,
+  #board-tools .board-sep,
+  body.layers-open #board-help .board-size small {
+    display: none;
+  }
+  #board-tools button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 930px) {
+  #board-tools [data-cmd='layers'] svg,
+  #board-tools [data-cmd='snap'] svg,
+  body.layers-open #board-help .board-size b {
+    display: none;
+  }
+  #board-select {
+    max-width: 115px;
+  }
+}
+@media (max-width: 800px) {
+  body.layers-open #board-help .board-size {
+    display: none;
+  }
+  body.layers-open #board-help {
+    grid-template-columns: auto 1fr;
+  }
+}
+@media (max-width: 680px) {
+  body.layers-open #board-help {
+    display: none;
+  }
+}
+@media (max-height: 810px) {
+  #board-layers header {
+    padding-block: 10px;
+  }
+  #board-layers .ly-arrange {
+    gap: 5px;
+    padding-block: 8px;
+  }
+  #board-layers .ly-tools button {
+    min-height: 30px;
+  }
+  #board-layers footer {
+    padding-block: 8px;
+  }
+}
+@media (max-height: 565px) {
+  #board-layers:not([hidden]) {
+    overflow: auto;
+  }
+  #board-layers .ly-list {
+    min-height: 170px;
+  }
+}

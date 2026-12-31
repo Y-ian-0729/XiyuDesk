@@ -257,23 +257,48 @@ internal sealed class WindowSettings(string directory)
     internal string? LoadFolders() => ReadDocument(folders, StudioLimit, requiredVersion: 1);
     public string? LoadPersonal(JsonElement args) => ReadDocument(PersonalPath(args), PersonalLimit, requiredVersion: 1);
 
-    private string? ReadDocument(string entry, int limit, int requiredVersion = 0)
+    // DesktopService serializes observations and saves on its existing STA.
+    // An edit begun on A may finish after the user moves to B. The file must
+    // still be selected by the observed id for A, never by the latest monitor.
+    private readonly HashSet<string> displays = new(StringComparer.Ordinal);
+
+    internal DisplayLayouts.Info? ObserveDisplay(DisplayLayouts.Info? info)
+    {
+        if (info == null || !DisplayLayouts.ValidId(info.Id)) return null;
+        displays.Add(info.Id);
+        return info;
+    }
+
+    private string DisplayPath(JsonElement args)
+    {
+        var id = args.GetProperty("id").GetString();
+        if (id == null || !DisplayLayouts.ValidId(id) || !displays.Contains(id)) throw new InvalidDataException();
+        return Path.Combine(directory, $"display-{id}-v1.json");
+    }
+
+    internal string? LoadDisplay(JsonElement args) =>
+        ReadDocument(DisplayPath(args), DisplayLayouts.Limit, validate: DisplayLayouts.ValidDocument);
+
+    internal bool SaveDisplay(JsonElement args) =>
+        SaveDocument(DisplayPath(args), DisplayLayouts.Bytes(args), DisplayLayouts.Limit, validate: DisplayLayouts.ValidDocument);
+
+    private string? ReadDocument(string entry, int limit, int requiredVersion = 0, Func<byte[], bool>? validate = null)
     {
         Validate(entry);
         if (!ExistsForDocument(directory)) return null;
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
         if (!ExistsForDocument(entry)) return null;
-        return Utf8.GetString(CheckedBytes(entry, limit, requiredVersion));
+        return Utf8.GetString(CheckedBytes(entry, limit, requiredVersion, validate));
     }
 
-    private static byte[] CheckedBytes(string entry, int limit, int requiredVersion)
+    private static byte[] CheckedBytes(string entry, int limit, int requiredVersion, Func<byte[], bool>? validate)
     {
         using var handle = DesktopOrganizer.PinLocalData(entry);
         using var file = new FileStream(handle, FileAccess.Read);
         if (file.Length == 0 || file.Length > limit) throw new InvalidDataException();
         var bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
-        return IsDocument(bytes, requiredVersion) ? bytes : throw new InvalidDataException();
+        return (validate?.Invoke(bytes) ?? IsDocument(bytes, requiredVersion)) ? bytes : throw new InvalidDataException();
     }
 
     public bool SaveWidgets(JsonElement args) => SaveDocument(widgets, WidgetBytes(args));
@@ -283,7 +308,8 @@ internal sealed class WindowSettings(string directory)
     internal bool SaveFolders(byte[] data) => SaveDocument(folders,
         data.Length <= StudioLimit && IsDocument(data, 1) ? data : null, StudioLimit);
 
-    private bool SaveDocument(string entry, byte[]? bytes, int versionedLimit = 0, int requiredVersion = 1)
+    private bool SaveDocument(string entry, byte[]? bytes, int versionedLimit = 0, int requiredVersion = 1,
+        Func<byte[], bool>? validate = null)
     {
         if (bytes == null) throw new InvalidDataException();
         Validate(entry);
@@ -294,7 +320,7 @@ internal sealed class WindowSettings(string directory)
             // The user may have restored a newer or damaged document after opening the
             // workbench. Check again before replacement and never replace an unseen file.
             bool replace = ExistsForDocument(entry);
-            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, versionedLimit, requiredVersion));
+            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, versionedLimit, requiredVersion, validate));
             WriteAtomic(entry, bytes, replace);
         }
         else WriteDocument(entry, bytes);

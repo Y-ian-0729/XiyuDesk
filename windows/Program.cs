@@ -296,6 +296,8 @@ internal sealed partial class Workbench : Form
             else
             {
                 desktop ??= new DesktopService();
+                if (request.Method == "display.current")
+                    request = request with { Display = DesktopLayer.CurrentDisplay(Handle, layer) };
                 reply = await desktop.Handle(request);
             }
             if (Current()) activeWeb!.PostWebMessageAsJson(reply);

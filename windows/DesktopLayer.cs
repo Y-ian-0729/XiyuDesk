@@ -63,12 +63,37 @@ internal sealed class DesktopLayer
 
     // DISPLAY1 can refer to a different monitor after reboot. Only remember a
     // digest of the monitor interface path, never default to a different screen.
-    private static string? DisplayKey(Screen screen)
+    private static string? DisplayKey(Screen screen, bool unique = false)
     {
         var device = new DisplayDevice { Size = Marshal.SizeOf<DisplayDevice>() };
         if (!EnumDisplayDevicesW(screen.DeviceName, 0, ref device, 1) ||
             string.IsNullOrWhiteSpace(device.Id)) return null;
+        if (unique)
+        {
+            // A cloned desktop may represent two physical monitors under one
+            // device name. Do not assign it either monitor's custom layout.
+            var other = new DisplayDevice { Size = Marshal.SizeOf<DisplayDevice>() };
+            if (EnumDisplayDevicesW(screen.DeviceName, 1, ref other, 1)) return null;
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(device.Id.ToUpperInvariant())));
+    }
+
+    internal static DisplayLayouts.Info? CurrentDisplay(nint window, DesktopLayer? pinned)
+    {
+        if (window == 0 || (pinned != null && (pinned.DisplayId == null || pinned.monitor == null))) return null;
+        try
+        {
+            // While pinned use the actual desktop layer's target. Its HWND is
+            // an Explorer child and can move transiently during a DPI change.
+            var device = pinned?.monitor ?? Screen.FromHandle(window).DeviceName;
+            var screens = Screen.AllScreens.Select(s => new DisplayLayouts.Candidate(
+                s.DeviceName, DisplayKey(s, unique: true), s.Bounds.Size, s.Primary)).ToArray();
+            return DisplayLayouts.Select(screens, device, pinned?.DisplayId);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     internal static DesktopLayer AttachTo(nint window, nint view, Rectangle area, string? monitor = null)

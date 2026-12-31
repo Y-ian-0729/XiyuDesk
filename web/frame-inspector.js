@@ -26,6 +26,14 @@ const shapes = [
   ['pill', '胶囊'],
   ['circle', '圆形'],
 ]
+const materials = [
+  ['auto', '原生', '沿用组件或外框的默认底色'],
+  ['glass', '玻璃', '半透明玻璃，轻微模糊背后内容'],
+  ['solid', '实色', '纯色背景，隔开壁纸和文字'],
+  ['mist', '柔雾', '柔和的渐变光晕'],
+  ['ink', '墨色', '低反光的深色背景'],
+  ['clear', '透明', '移除背景、边框和投影，保留内部控件'],
+]
 const fits = [
   ['auto', '自适应'],
   ['contain', '等比显示'],
@@ -33,7 +41,18 @@ const fits = [
 ]
 const group = (key, rows) =>
   rows
-    .map(([v, name]) => '<button type="button" data-' + key + '="' + v + '">' + name + '</button>')
+    .map(
+      ([v, name, hint]) =>
+        '<button type="button" data-' +
+        key +
+        '="' +
+        v +
+        '"' +
+        (hint ? ' title="' + hint + '"' : '') +
+        '>' +
+        name +
+        '</button>',
+    )
     .join('')
 const field = (key, label) =>
   '<label><span>' +
@@ -67,9 +86,10 @@ export function frameInspector({ icon, edit, hide }) {
   panel.innerHTML = `
   <header><div class="fr-heading"><span>${icon('sliders', 18)}</span><div><small>位置与外观</small><b></b></div></div>
     <button type="button" data-fr="close" aria-label="关闭属性面板" title="关闭 (Esc)">${icon('x', 17)}</button></header>
+  <div class="fr-context" role="status" hidden></div>
   <div class="fr-warning" hidden><span role="status"></span><button data-fr="avoid">就近避让</button></div>
   <div class="fr-scroll">
-  <section><h3>定位与尺寸 <button data-fr="lock"></button></h3>
+  <section class="fr-geometry"><h3>定位与尺寸 <button data-fr="lock"></button></h3>
     <div class="fr-layout"><div class="fr-positions" role="group" aria-label="对齐到画布">${directions.map((name, i) => '<button title="对齐到画布 · ' + name + '" aria-label="对齐到画布' + name + '" data-align="' + i + '"></button>').join('')}</div>
     <div class="fr-numbers">${field('x', '水平位置') + field('y', '垂直位置') + field('w', '宽度') + field('h', '高度')}</div></div>
     <div class="fr-group fr-ratios" role="group" aria-label="宽高比">${group('aspect', ratios)}</div>
@@ -77,9 +97,13 @@ export function frameInspector({ icon, edit, hide }) {
     <label><input type="number" data-field="scale" aria-label="缩放百分比" min="10" max="500" value="100">%</label>
     <button data-fr="larger" title="放大 10%" aria-label="放大 10%">+</button></div>
   </section>
-  <section><h3>外框形状 <small data-format-name></small></h3>
+  <section class="fr-geometry"><h3>外框形状 <small data-format-name></small></h3>
     <div class="fr-group fr-shapes" role="group" aria-label="外框形状">${group('shape', shapes)}</div>
     ${slider('radius', '圆角大小', 0, 50)}
+  </section>
+  <section class="fr-finish"><h3>背景材质 <small data-single>当前组件</small><span data-scope role="group" aria-label="材质与不透明度的应用范围" hidden><button type="button" data-target="single">仅主项</button><button type="button" data-target="all"></button></span></h3>
+    <div class="fr-group fr-materials" role="group" aria-label="背景材质">${group('material', materials)}</div>
+    ${slider('opacity', '不透明度', 10, 100)}
   </section>
   <section><h3>内容适配 <small data-actual></small></h3>
     <div class="fr-group" role="group" aria-label="内容适配">${group('fit', fits)}</div>
@@ -94,8 +118,23 @@ export function frameInspector({ icon, edit, hide }) {
     '<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>'
   const scale = $('[data-field=scale]')
   scale.title = '按当前大小等比例缩放，回车应用'
-  let lastId, copied, current, lastLock
-  for (const btn of panel.querySelectorAll('[data-fit],[data-shape],[data-aspect],[data-align]')) {
+  const geometric = panel.querySelectorAll(
+    '.fr-geometry :is(button,input),[data-fr=reset],[data-fr=avoid]',
+  )
+  const paste = $('[data-fr=paste]')
+  const context = $('.fr-context')
+  const scroll = $('.fr-scroll')
+  const finish = $('.fr-finish')
+  const fitOptions = finish.nextElementSibling
+  const scope = $('[data-scope]')
+  const one = $('[data-target=single]'),
+    all = $('[data-target=all]')
+  one.onclick = () => edit('scope', 'single')
+  all.onclick = () => edit('scope', 'all')
+  let lastId, copied, current, lastLock, lastCount, pinned
+  for (const btn of panel.querySelectorAll(
+    '[data-fit],[data-material],[data-shape],[data-aspect],[data-align]',
+  )) {
     btn.onclick = () => {
       const [key, value] = Object.entries(btn.dataset)[0]
       edit(key, ['aspect', 'align'].includes(key) ? Number(value) : value)
@@ -106,9 +145,14 @@ export function frameInspector({ icon, edit, hide }) {
     if (!action) return
     if (action === 'close') hide()
     else if (action === 'copy') {
-      copied = { ...current }
-      $('[data-fr=paste]').disabled = false
-      $('[data-fr=paste]').title = '将外框、比例和内容适配应用到所选组件'
+      // Group membership, z-order and pinning belong to the destination.
+      copied = Object.fromEntries(
+        Object.entries(current).filter(([name]) =>
+          ['ratio', 'radius', 'zoom', 'shape', 'fit', 'material', 'opacity'].includes(name),
+        ),
+      )
+      paste.disabled = !!pinned
+      paste.title = '将外框、比例、内容适配、材质和不透明度应用到主项'
       $('[data-fr=copy]').textContent = '已复制'
     } else if (action === 'paste') edit('paste', copied)
     else if (action === 'smaller' || action === 'larger')
@@ -133,8 +177,53 @@ export function frameInspector({ icon, edit, hide }) {
     noSpace() {
       $('.fr-warning span').textContent = '没有足够空位，请先缩小'
     },
-    update(item, box, W, form, overlap) {
+    update(
+      item,
+      box,
+      W,
+      form,
+      overlap,
+      { count = 1, locked = false, single = false, styles = [] } = {},
+    ) {
       if (!item || !box || panel.hidden) return
+      if (lastCount !== count || pinned !== locked) {
+        lastCount = count
+        pinned = locked
+        for (const control of geometric) control.disabled = locked
+        paste.disabled = locked || !copied
+        panel.toggleAttribute('data-locked', locked)
+        // Keep bulk actions reachable on small displays. Moving the section
+        // also keeps keyboard order consistent with its visible position.
+        const prioritize = locked || count > 1
+        if ((scroll.firstElementChild === finish) !== prioritize) {
+          scroll.insertBefore(finish, prioritize ? scroll.firstElementChild : fitOptions)
+          scroll.scrollTop = 0
+        }
+        $('.fr-heading small').textContent =
+          count > 1 ? '已选 ' + count + ' 项 · 主项' : '位置与外观'
+        context.hidden = !locked && count < 2
+        context.textContent = locked
+          ? count > 1
+            ? '选区含锁定项。可为主项或整个选区设置材质与不透明度。'
+            : '位置和尺寸已锁定。可调整材质、不透明度和内容适配。'
+          : count > 1
+            ? '位置和尺寸只改主项。材质与不透明度可选择应用范围。'
+            : ''
+        scope.hidden = count < 2
+        $('[data-single]').hidden = count > 1
+        all.textContent = '全部 ' + count + ' 项'
+      }
+      active(one, single)
+      active(all, !single)
+      const mixed = (key, fallback) =>
+        !single &&
+        count > 1 &&
+        styles.some((style) => (style[key] ?? fallback) !== (form[key] ?? fallback))
+      const varied = mixed('material', 'auto')
+      $('.fr-materials').setAttribute(
+        'aria-label',
+        varied ? '背景材质，选区内有多种材质' : '背景材质',
+      )
       $('.fr-warning').hidden = !overlap
       if (overlap) $('.fr-warning span').textContent = '与其他组件重叠'
       if (item.id !== lastId) {
@@ -163,23 +252,28 @@ export function frameInspector({ icon, edit, hide }) {
       const label = fixed ? '固定 1:1' : ar ? '已锁比例' : '锁定比例'
       if (lastLock !== label) {
         lock.innerHTML = link + label
-        lock.disabled = !!fixed
         active(lock, !!ar)
         lastLock = label
       }
-      lock.title = fixed
-        ? '圆形和进度仪表保持正方形'
-        : ar
-          ? '解除比例锁定'
-          : '保持当前宽高比，也可以按住 Shift 拖动'
+      lock.disabled = locked || !!fixed
+      lock.title = locked
+        ? '位置和尺寸已锁定'
+        : fixed
+          ? '圆形和进度仪表保持正方形'
+          : ar
+            ? '解除比例锁定'
+            : '保持当前宽高比，也可以按住 Shift 拖动'
       for (const b of panel.querySelectorAll('[data-aspect]')) {
         const ratio = +b.dataset.aspect / 10000
-        b.disabled = !!fixed || (!!ratio && (ratio < item.minW / 1000 || ratio > W / item.minH))
-        b.title = b.disabled
-          ? fixed
-            ? lock.title
-            : '当前组件的最小尺寸不支持这个比例'
-          : '设置宽高比 · ' + b.textContent
+        b.disabled =
+          locked || !!fixed || (!!ratio && (ratio < item.minW / 1000 || ratio > W / item.minH))
+        b.title = locked
+          ? '位置和尺寸已锁定'
+          : b.disabled
+            ? fixed
+              ? lock.title
+              : '当前组件的最小尺寸不支持这个比例'
+            : '设置宽高比 · ' + b.textContent
         active(b, Math.abs(ratio - ar) < 0.0001)
       }
       for (const b of panel.querySelectorAll('[data-align]')) {
@@ -193,19 +287,30 @@ export function frameInspector({ icon, edit, hide }) {
       for (const b of panel.querySelectorAll('[data-shape]'))
         active(b, b.dataset.shape === model.shape)
       for (const b of panel.querySelectorAll('[data-fit]')) active(b, b.dataset.fit === model.fit)
+      for (const b of panel.querySelectorAll('[data-material]'))
+        active(b, !varied && b.dataset.material === model.material)
       for (const el of panel.querySelectorAll('[data-track]')) {
-        const isZoom = el.dataset.track === 'zoom'
-        const value = isZoom
-          ? (form.zoom ?? 100)
-          : Math.round((model.radius / Math.min(w, h)) * 100)
-        el.max = isZoom ? (model.fit === 'contain' ? 100 : 160) : 50
-        el.value = value
+        const track = el.dataset.track
+        if (track === 'zoom') {
+          el.max = model.fit === 'contain' ? 100 : 160
+          el.value = form.zoom ?? 100
+        } else if (track === 'opacity') {
+          el.value = Math.round(model.opacity * 100)
+        } else {
+          el.value = Math.round((model.radius / Math.min(w, h)) * 100)
+        }
         el.style.setProperty(
           '--progress',
           ((el.valueAsNumber - Number(el.min)) / (el.max - el.min)) * 100 + '%',
         )
-        el.closest('label').querySelector('output').textContent =
-          !isZoom && model.shape === 'auto' ? '自动' : el.value + '%'
+        const label =
+          track === 'opacity' && mixed('opacity', 100)
+            ? '混合'
+            : track === 'radius' && model.shape === 'auto'
+              ? '自动'
+              : el.value + '%'
+        el.closest('label').querySelector('output').textContent = label
+        el.setAttribute('aria-valuetext', label)
       }
       $('[data-format-name]').textContent =
         { wide: '横向', tall: '纵向', balanced: '均衡' }[model.format] +

@@ -253,6 +253,7 @@ export function appEditor({
           const profiles = structuredClone(prefs.state.profiles)
           for (const p of profiles) for (const page of Object.values(p.frames)) delete page[id]
           if (!prefs.update({ profiles })) throw new Error('无法更新布局')
+          prefs.removeDisplayWidget?.(id)
           await store.change((s) => {
             delete s.bindings[id]
             s.rules = s.rules.filter((r) => r.action !== 'open' || r.value !== id)

@@ -106,7 +106,7 @@ export function alignBox(box, W, position, margin = 0) {
 // cut off a control, no wrapper may change its event or container ancestry.
 export function presentation(item, box, form = {}) {
   const [x, y, w, h] = box
-  const { shape = 'auto', fit = 'auto', zoom = 100 } = form
+  const { shape = 'auto', fit = 'auto', zoom = 100, material = 'auto', opacity = 100 } = form
   const radius =
     Math.min(w, h) *
     { auto: 0, square: 0, round: 0.116, pill: 0.5, circle: 0.5, custom: (form.radius ?? 0) / 100 }[
@@ -130,7 +130,9 @@ export function presentation(item, box, form = {}) {
     radius,
     z,
     format: w / h >= 1.65 ? 'wide' : w / h <= 0.92 ? 'tall' : 'balanced',
-    surface: shape !== 'auto' || fit === 'contain',
+    material,
+    opacity: clamp(opacity, 10, 100) / 100,
+    surface: shape !== 'auto' || fit === 'contain' || material !== 'auto',
     rect: [x + (w - width) / 2, y + (h - height) / 2, width / z, height / z],
   }
 }

@@ -9,6 +9,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
     public ExportDocument? Export { get; private init; }
     // Assigned only from the native picker after validating the web request.
     internal string? ChosenFolder { get; init; }
+    // Populated by the host on the UI thread, never by the WebView.
+    internal DisplayLayouts.Info? Display { get; init; }
 
     public static bool Token(string? token) => DockLayout.IsApp(token);
 
@@ -37,7 +39,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             var args = data.GetProperty("params");
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
             if (input.Length > regular && method is not ("market.save" or "market.export" or
-                "personal.save" or "personal.export" or "studio.save" or "workspace.save")) return null;
+                "personal.save" or "personal.export" or "studio.save" or "workspace.save" or "display.save")) return null;
+            if (method == "display.save" && input.Length > DisplayLayouts.Limit * 6 + 4096) return null;
             if (method == "studio.save" && input.Length > WindowSettings.StudioLimit * 6 + 4096) return null;
             if (method == "workspace.save" && input.Length > WindowSettings.LayoutLimit * 6 + 4096) return null;
             ExportDocument? export = null;
@@ -46,6 +49,9 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
                 "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
                 "studio.load" or "player.list" or "downloads.pick" or "downloads.list" => Fields(args),
+                "display.current" => Fields(args),
+                "display.load" => Fields(args, "id") && DisplayLayouts.ValidId(args.GetProperty("id").GetString()),
+                "display.save" => DisplayLayouts.Bytes(args) != null,
                 "studio.save" => WindowSettings.StudioBytes(args) != null,
                 "player.sample" => Fields(args, "id") && SystemPlayers.ValidId(args.GetProperty("id").GetString()),
                 "player.control" => Fields(args, "id", "action") && SystemPlayers.ValidId(args.GetProperty("id").GetString()) &&

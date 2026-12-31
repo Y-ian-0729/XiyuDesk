@@ -94,4 +94,12 @@ dotnet run --project windows/XiyuDesk.csproj -c Release --no-build -- http://127
 - 若 WebView2 进程退出、初始化超时或本地服务连接失败，可在恢复窗口选择「重新打开工作台」。恢复只打开首页，不会自动重发消息、重复审批或重新执行文件操作。未保存的草稿可能丢失。已提交的任务可能仍在执行，请先核对 DSH 会话或文件状态。
 - 如果本地服务已停止，请从托盘退出后重新启动汐屿。若仍无法打开，请检查 WebView2 运行时以及当前用户对本地配置目录的写入权限。
 
+### 每块显示器的布局
+
+在普通窗口或固定状态下，工作台会按窗口所在屏幕识别布局。窗口获得焦点、调整尺寸或重新可见时会检查，前台可见时还会约每 2.2 秒核对一次。即使分辨率相同，设备标识不同的显示器也可以分别排版。请在「布局 → 图层」确认屏幕后保存。编辑器、对话框或速览打开时延后切换，避免丢失正在编辑的内容。
+
+- 本机将每屏布局写入 `%LOCALAPPDATA%\XiyuDesk\display-<64位小写十六进制标识>-v1.json`，上限为 256 KiB。文件只含三套方案的组件布局和外观，备份时请保留文件名。固定状态另存。组件数据、壁纸、音乐和 DSH 设置继续共用。
+- 首次使用当前屏幕时沿用通用布局，保存后独立。无法可靠识别时回到通用布局。未能读取屏幕文件或遇到更高版本时，保留上次可用布局并暂停布局写入。处理异常文件前请先退出并备份。
+- 工作台随一个窗口切换，不会在每个屏幕上同时新开实例。更换端口、扩展坞或显卡后，系统可能分配新的设备标识。
+
 桌面层借鉴 [dsh-desktop-mode 的窗口挂载思路](https://github.com/wellorbetter/dsh-desktop-mode/blob/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2/tools/native/dsh-desktop-input.cs)。宿主独立实现。自动化测试使用独立窗口模拟桌面与图标层，实际体验可能随 Explorer 版本和显示器设置而异。关于跨进程窗口的 DPI 限制和浏览器能力收敛，参见 [SetParent 文档](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setparent) 与 [WebView2 宿主开发指南](https://learn.microsoft.com/microsoft-edge/webview2/concepts/security)。

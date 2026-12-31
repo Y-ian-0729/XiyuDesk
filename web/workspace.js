@@ -156,6 +156,11 @@ const formRules = {
   fit: oneOf('auto', 'contain', 'flow'),
   radius: (v) => int(v, 0, 50),
   zoom: (v) => int(v, 60, 160),
+  opacity: (v) => int(v, 10, 100),
+  material: oneOf('auto', 'glass', 'solid', 'mist', 'ink', 'clear'),
+  group: (v) => int(v, 1, widgets.length),
+  locked: (v) => v === true,
+  level: (v) => int(v, 1, widgets.length),
 }
 function copyForms(value, frames, strict) {
   if (!validFields(value)) return null
@@ -179,7 +184,26 @@ function copyForms(value, frames, strict) {
       forms[page][id] = { ...form }
     }
   }
+  // Do not leave orphaned groups after removing a member or stripping local
+  // software cards from a shared theme.
+  for (const [page, group] of Object.entries(forms)) {
+    const counts = new Map()
+    for (const f of Object.values(group))
+      if (f.group) counts.set(f.group, (counts.get(f.group) || 0) + 1)
+    for (const [id, f] of Object.entries(group)) {
+      if (f.group && counts.get(f.group) === 1) delete f.group
+      if (!Object.keys(f).length) delete group[id]
+    }
+    if (!Object.keys(group).length) delete forms[page]
+  }
   return forms
+}
+export function layoutFields(value) {
+  if (!validFields(value) || Object.keys(value).some((k) => k !== 'frames' && k !== 'forms'))
+    return null
+  const frames = copyFrames(value.frames)
+  const forms = frames && copyForms(value.forms, frames, true)
+  return forms ? { frames, forms } : null
 }
 function profile(value, index, strict = false) {
   const result = { ...presets[index], frames: {}, forms: {} }
