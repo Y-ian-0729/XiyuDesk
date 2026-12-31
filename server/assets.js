@@ -4,6 +4,8 @@ const types = { css: 'text/css', js: 'text/javascript', html: 'text/html' }
 const names = [
   'index.html',
   'app.js',
+  'overview.js',
+  'project-polish.css',
   'ambient.js',
   'ambient.css',
   'desktop.js',

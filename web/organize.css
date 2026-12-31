@@ -11,10 +11,10 @@
 }
 #organizer .org-target {
   padding: 16px 18px;
-  border: 1px solid #68d7fb33;
+  border: 1px solid var(--hair);
   border-radius: 17px;
   gap: 16px;
-  background: linear-gradient(120deg, #16426288, #1a325155);
+  background: #1a2537;
 }
 #organizer .org-target > span {
   color: var(--blue);

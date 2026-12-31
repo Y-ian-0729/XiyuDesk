@@ -42,12 +42,12 @@ function request(method, params = {}) {
 }
 
 const tools = {
-  0: ['应用库', 'home', '#527294', '#273c56'],
-  1: ['项目总览', 'dsh', '#36acff', '#365ae3'],
-  2: ['导入会话', 'folder', '#ffd071', '#ec8e31'],
-  3: ['项目对话', 'chat', '#41dea0', '#0ab963'],
-  7: ['整理桌面', 'model', '#40a7b8', '#1a4758'],
-  8: ['音乐', 'music', '#ff9383', '#e92957'],
+  0: ['应用库', 'home', '#667994', '#36425c'],
+  1: ['项目总览', 'dsh', '#5275cd', '#3a4899'],
+  2: ['导入会话', 'folder', '#edbc7b', '#c48248'],
+  3: ['项目对话', 'chat', '#60c49e', '#208569'],
+  7: ['整理桌面', 'model', '#4f9eac', '#26536c'],
+  8: ['音乐', 'music', '#f47d91', '#c13d6e'],
 }
 const defaults = Object.keys(tools)
 const categories = [
@@ -143,7 +143,7 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
     return order
       .map(
         (id) =>
-          `<button type="button" class="appIcon ${id === '1' ? 'active' : ''}" data-app="${id}" data-dock-key="${id}" draggable="true" title="${esc(title(id))}" aria-label="${esc(title(id))}">${art(id)}</button>`,
+          `<button type="button" class="appIcon ${id === '1' ? 'active' : ''}" data-app="${id}" data-dock-key="${id}" draggable="true" aria-label="${esc(title(id))}">${art(id)}</button>`,
       )
       .join('')
   }

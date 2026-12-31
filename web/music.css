@@ -9,17 +9,32 @@
   gap: 18px;
   align-items: center;
   padding: 16px;
-  background: linear-gradient(125deg, #37446477, #694b9e44);
-  border-radius: 18px;
+  background: radial-gradient(ellipse at 10% 50%, #7473ca32, transparent 64%), #1a2335;
+  border: 1px solid var(--hair);
+  border-radius: 15px;
 }
 #music-player .music-art {
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #ffa181, #d92d73);
-  border-radius: 17px;
+  background:
+    radial-gradient(circle, #12172b 4%, transparent 5%),
+    radial-gradient(circle at center, #e8b1ca 8%, #b5a6f3 25%, transparent 26%),
+    conic-gradient(
+      from 178deg,
+      transparent 10%,
+      #b1cafa35 17%,
+      transparent 32%,
+      transparent 58%,
+      #c2d4ff3d 67%,
+      transparent 82%
+    ),
+    repeating-radial-gradient(circle, #191f2d 0 1.5px, #0e1320 2px 3px);
+  border: 1px solid #757b9736;
+  box-shadow: 0 5px 13px #070b1266;
+  border-radius: 50%;
   height: 72px;
   color: white;
-  font-size: 38px;
+  font-size: 0;
 }
 #music-player .music-title,
 #music-player .music-list button {
@@ -95,7 +110,7 @@
 }
 #music-player .music-list [aria-current] {
   color: var(--blue);
-  background: #17485e;
+  background: #243249;
 }
 #music-player .music-list button:focus-visible {
   outline-offset: -3px;

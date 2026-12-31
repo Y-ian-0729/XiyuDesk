@@ -18,7 +18,7 @@ body #desktop {
   height: 100%;
 }
 #mo-shade {
-  background: linear-gradient(180deg, #07121ec2, #06172977 22%, #05132693 68%, #03112236 100%);
+  background: linear-gradient(180deg, #090f1bc9, #10142199 22%, #070c18c4 68%, #07112055);
 }
 #mo-drift i {
   position: absolute;
@@ -61,9 +61,11 @@ body:not(.watching) #mo-drift i:nth-child(n + 5),
   object-fit: cover;
   object-position: 62% 42%;
   pointer-events: none;
-  opacity: 0.36;
+  opacity: 0.27;
+  filter: blur(28px) saturate(0.74);
 }
 .watching #mo-art {
+  filter: none;
   opacity: 1;
   object-fit: contain;
   object-position: center;
@@ -93,10 +95,10 @@ body:not(.watching) #mo-drift i:nth-child(n + 5),
   gap: 7px;
   align-items: center;
   padding: 7px 12px;
-  border-radius: 30px;
-  color: #bad2e0;
+  border-radius: 12px;
+  color: #d3def2;
   border: 1px solid #9bb7c935;
-  background: #0e21349c;
+  background: #162030db;
   font-size: 16px;
   white-space: nowrap;
 }
@@ -243,20 +245,20 @@ body:not(.watching) #mo-drift i:nth-child(n + 5),
   border-radius: 50%;
   aspect-ratio: 1;
   overflow: hidden;
-  border: 1.5px solid #ead4a5;
+  border: 1.5px solid #aabfec8a;
   box-shadow:
-    0 0 0 4px #0b1b2b,
-    0 0 0 5px #c9a97f62,
-    0 0 22px #6fa9ee47;
+    0 0 0 3px #0b1422,
+    0 0 0 4px #c2d5fe30,
+    0 3px 10px #06132479;
   background: #0a1730;
   z-index: 2;
 }
 #mo-mini img {
   position: absolute;
-  width: 306%;
+  width: 334%;
   height: auto;
-  left: -142%;
-  top: -7%;
+  left: -171%;
+  top: -10%;
   pointer-events: none;
 }
 #mo-mini:focus-visible,

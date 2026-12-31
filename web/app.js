@@ -1,3 +1,4 @@
+import { sampleOverview } from './overview.js'
 import { live, setup, createProject, liveComposer, sendLive, endProject, liveGraph } from './live.js'
 import { liveDashboard } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
@@ -38,6 +39,11 @@ function resize() {
 addEventListener('resize', resize)
 resize()
 const icons = {
+  calendar:
+    'M7 3v4m10-4v4M3 10h18M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z',
+  expand: 'M4 10V5a1 1 0 0 1 1-1h5m4 0h5a1 1 0 0 1 1 1v5M4 14v5a1 1 0 0 0 1 1h5m4 0h5a1 1 0 0 0 1-1v-5',
+  pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  activity: 'M3 5v14h18M6 15l4-5 4 3 6-7',
   copy: 'M9 9h11v12H9z M5 15H3V3h12v2',
   home: 'M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z',
   film: 'M5 5h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3V8q0-3 3-3z M10 9l6 3.5-6 3.5z',
@@ -92,7 +98,7 @@ const mark = (w = 45) =>
   '" height="' +
   Math.round(w * 0.87) +
   '" viewBox="0 0 46 40" fill="none" aria-hidden="true">' +
-  ['#70f2d6', '#60caff', '#a591ff']
+  ['#cddcff', '#93b6ff', '#9286fa']
     .map(
       (cl, i) =>
         '<path stroke="' +
@@ -111,9 +117,9 @@ const fmt = (n) => n.toLocaleString('en-US'),
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;'),
   dot = (c) => '<i class="dot" style="color:' + c + '"></i>',
-  hue = ['#6be3ff', '#ffbe77', '#b09bff', '#60e3bd']
+  hue = ['#91b9ff', '#f1bc8b', '#b0a0fd', '#70d6bf']
 const states = ['待处理', '执行中', '已完成'],
-  colorState = ['#ffbe77', '#6be3ff', '#60e3bd']
+  colorState = ['#f5bd81', '#93baff', '#6eddbd']
 let current = -1,
   week = false,
   filter = -1,
@@ -189,13 +195,13 @@ const steps = (d, m, c) =>
 function renderSide() {
   side.innerHTML =
     '<div class="brand row">' +
-    mark(41) +
-    '<b>汐屿</b><span>DSH 桌面工作台</span></div><button class="nav ' +
+    mark(36) +
+    '<b>汐屿</b><span>DSH 工作台</span></div><button class="nav ' +
     (current === -1 ? 'chosen' : '') +
     '" data-act="home" ' +
     (current === -1 ? 'aria-current="page"' : '') +
     '>' +
-    icon('home', 22) +
+    icon('home', 21) +
     '项目总览</button><div class="row group">我的项目 <span class="number">' +
     projects.length +
     '</span><i class="grow"></i>' +
@@ -206,7 +212,7 @@ function renderSide() {
       : '<button data-act="import" class="chip import" title="导入 DSH 导出包">' +
         icon('plus', 15) +
         '导入</button>') +
-    '<button data-act="search" class="iconBtn" aria-label="搜索项目">' +
+    '<button data-act="search" class="iconBtn" aria-label="搜索项目" title="搜索项目 (Ctrl + K)" aria-keyshortcuts="Control+k">' +
     icon(searchOn ? 'x' : 'search', 19) +
     '</button></div>' +
     (searchOn
@@ -236,7 +242,7 @@ function renderList() {
       '" ' +
       (current === i ? 'aria-current="page"' : '') +
       '><span class="projIcon">' +
-      icon(p.ico, 23) +
+      icon(p.ico, 21) +
       '</span><div><div class="projTop sb"><span class="name">' +
       esc(p.name) +
       '</span><span class="frac number">' +
@@ -307,285 +313,7 @@ function dashboard() {
     main.innerHTML = archiveDashboard(projects, esc, fmt, icon)
     return
   }
-  const days = week ? 'days' : 'day',
-    total = projects.reduce((s, p) => s + p[days], 0),
-    amount = week ? 14.76 : 2.36,
-    limit = week ? 35 : 5,
-    ratio = amount / limit
-  const input = total * 0.75,
-    output = total - input,
-    counts = states.map((s, j) => projects.filter((p) => p.state === j).length)
-  let parts = '',
-    start = -90,
-    legend = ''
-  const at = (a) =>
-    [108.5 + 85 * Math.cos((a * Math.PI) / 180), 108.5 + 85 * Math.sin((a * Math.PI) / 180)].join(' ')
-  for (let j = 0; j < 3; j++) {
-    const n = counts[j],
-      end = start + (n * 360) / projects.length,
-      cl = colorState[j]
-    if (n)
-      parts +=
-        '<path d="M' +
-        at(start + 2.3) +
-        ' A85 85 0 ' +
-        (end - start > 184.6 ? 1 : 0) +
-        ' 1 ' +
-        at(end - 2.3) +
-        '" stroke="' +
-        cl +
-        '" stroke-width="18" fill="none"/>'
-    start = end
-    legend +=
-      '<button class="seg" title="筛选左侧项目" data-filter="' +
-      j +
-      '" aria-pressed="' +
-      (filter === j) +
-      '" style="' +
-      (filter === j ? 'background:#8fbfff25;' : '') +
-      '">' +
-      dot(cl) +
-      states[j] +
-      '<b>' +
-      n +
-      '</b></button>'
-  }
-  const ticks = Array.from(
-    { length: 60 },
-    (_, i) =>
-      '<path d="M108.5 4v' +
-      (i % 5 ? 3 : 6) +
-      '" transform="rotate(' +
-      i * 6 +
-      ' 108.5 108.5)" stroke="#88afd7" stroke-width="1.2" opacity="' +
-      (i % 5 ? 0.32 : 0.7) +
-      '"/>',
-  ).join('')
-  let rows = projects
-    .map((p, i) => ({ p, i }))
-    .sort((a, b) => b.p[days] - a.p[days])
-    .map(({ p, i }) => {
-      const z = Math.round((p[days] / total) * 1000) / 10
-      return (
-        '<button class="barrow" data-proj="' +
-        i +
-        '"><span>' +
-        esc(p.name) +
-        '</span><div class="track"><div class="fill" style="background:' +
-        p.c +
-        ';width:' +
-        (p[days] / Math.max(...projects.map((e) => e[days]))) * 100 +
-        '%"></div></div><span class="number">' +
-        fmt(p[days]) +
-        '</span><span class="number muted">' +
-        z +
-        '%</span></button>'
-      )
-    })
-    .join('')
-  const meter = Array.from(
-    { length: 40 },
-    (_, i) =>
-      '<i style="' +
-      (i < Math.round(40 * ratio) ? 'background:hsl(' + (197 + 3 * i) + ' 97% 76%)' : '') +
-      '"></i>',
-  ).join('')
-  main.innerHTML =
-    '<div class="hdr sb"><div class="heading"><h1>项目总览</h1><span class="muted">' +
-    (week ? '12 月 24 日 – 30 日' : '12 月 30 日') +
-    '</span></div><div class="period"><button class="' +
-    (!week ? 'on' : '') +
-    '" data-time="0">今日</button><button class="' +
-    (week ? 'on' : '') +
-    '" data-time="1">近 7 天</button></div></div>' +
-    '<div id="dash"><section class="surface panel trend"><div class="row sb"><h2>Token 消耗</h2><span class="caption">' +
-    (week ? '按天统计' : '按小时统计') +
-    '</span></div><div class="topnums"><div class="big">' +
-    fmt(total) +
-    '</div><div class="row keys"><span class="key">' +
-    dot(hue[0]) +
-    '输入 ' +
-    fmt(input) +
-    '</span><span class="key">' +
-    dot(hue[2]) +
-    '输出 ' +
-    fmt(output) +
-    '</span></div></div><div id="plot"></div></section>' +
-    '<section class="surface panel"><div class="row sb"><h2>项目状态</h2><span class="caption">当前</span></div><div class="donut"><svg viewBox="0 0 217 217" aria-hidden="true">' +
-    ticks +
-    parts +
-    '<circle cx="108.5" cy="108.5" r="68" stroke="#90b0db33" fill="none"/></svg><div class="donutCenter"><div class="number">' +
-    projects.length +
-    '</div><div>个项目</div></div></div><div class="statRow">' +
-    legend +
-    '</div></section>' +
-    '<section class="surface panel"><div class="row sb"><h2>各项目用量</h2><span class="caption">Token  /  占比</span></div><div class="barrows">' +
-    rows +
-    '</div></section>' +
-    '<section class="surface panel cost"><div class="row sb"><h2>预估费用</h2><span class="subtag">已用 ' +
-    Math.round(100 * ratio) +
-    '%</span></div><div class="big">¥ ' +
-    amount.toFixed(2) +
-    '</div><div class="meter">' +
-    meter +
-    '</div><div class="row sb muted"><span>' +
-    (week ? '7 天预算' : '当日预算') +
-    ' ¥ ' +
-    limit.toFixed(2) +
-    '</span><span>剩余 ¥ ' +
-    (limit - amount).toFixed(2) +
-    '</span></div></section></div>'
-  plot(input, output)
-}
-function plot(iTotal, oTotal) {
-  const chart = $('#plot'),
-    w = chart.clientWidth,
-    h = chart.clientHeight,
-    bottom = h - 31,
-    m = week ? 150000 : 15000
-  const a = week
-    ? [51, 76, 60, 114, 72, 98, 96]
-    : [1.5, 0.9, 0.8, 1.1, 1, 1.3, 3, 6, 11, 8, 6, 10, 7, 14, 9, 6, 11, 8]
-  const b = week
-    ? [14, 22, 17, 34, 27, 43, 32]
-    : [0.5, 0.6, 0.1, 0.4, 0.4, 0.5, 1, 2, 3, 2, 3.8, 2, 3.5, 4.7, 2.3, 2.1, 3.8, 2.4]
-  function norm(x, t) {
-    let sum = x.reduce((r, v) => v + r, 0),
-      y = x.map((v) => Math.round((v / sum) * t))
-    y[y.length - 1] += t - y.reduce((r, v) => r + v, 0)
-    return y
-  }
-  const A = norm(a, iTotal),
-    B = norm(b, oTotal),
-    xx = (k) => 47 + (k * (w - 59)) / a.length,
-    yy = (v) => bottom - ((bottom - 9) * v) / m
-  let svg = '',
-    grid = ''
-  for (let k = 0; k <= 3; k++) {
-    let v = (k * m) / 3
-    grid +=
-      '<path d="M47 ' +
-      yy(v) +
-      'H' +
-      (w - 12) +
-      '" stroke="#98c3fc" stroke-opacity=".14" stroke-dasharray="4 5"/><text x="33" y="' +
-      (yy(v) + 5) +
-      '" text-anchor="end" fill="#a4b8d1" font-size="14">' +
-      (v ? v / 1000 + 'k' : 0) +
-      '</text>'
-  }
-  for (let j = 0; j <= (week ? 6 : 18); j += week ? 1 : 3) {
-    grid +=
-      '<text x="' +
-      xx(week ? j + 0.5 : j) +
-      '" y="' +
-      (h - 3) +
-      '" font-size="14" text-anchor="middle" fill="#a5b9d1">' +
-      (week ? '12/' + (24 + j) : String(j).padStart(2, '0') + ':00') +
-      '</text>'
-  }
-  function trace(val, cl, id) {
-    let path = 'M' + xx(0.5) + ' ' + yy(val[0])
-    for (let k = 1; k < val.length; k++)
-      path +=
-        ' C' +
-        xx(k) +
-        ' ' +
-        yy(val[k - 1]) +
-        ' ' +
-        xx(k) +
-        ' ' +
-        yy(val[k]) +
-        ' ' +
-        xx(k + 0.5) +
-        ' ' +
-        yy(val[k])
-    const end = xx(a.length - 0.5),
-      last = yy(val[val.length - 1])
-    return (
-      '<defs><linearGradient id="' +
-      id +
-      '" x1="0" y1="0" x2="0" y2="1"><stop stop-color="' +
-      cl +
-      '" stop-opacity=".32"/><stop offset="100%" stop-color="' +
-      cl +
-      '" stop-opacity=".025"/></linearGradient></defs><path d="' +
-      path +
-      ' L' +
-      end +
-      ' ' +
-      bottom +
-      'L' +
-      xx(0.5) +
-      ' ' +
-      bottom +
-      'Z" fill="url(#' +
-      id +
-      ')"/><path d="' +
-      path +
-      '" fill="none" stroke="' +
-      cl +
-      '" stroke-width="8" opacity=".055"/><path d="' +
-      path +
-      '" fill="none" stroke="' +
-      cl +
-      '" stroke-width="2.8"/><circle cx="' +
-      end +
-      '" cy="' +
-      last +
-      '" r="8" fill="' +
-      cl +
-      '" opacity=".12"/><circle cx="' +
-      end +
-      '" cy="' +
-      last +
-      '" r="4" fill="' +
-      cl +
-      '"/>'
-    )
-  }
-  svg += grid + trace(A, hue[0], 'inGrad') + trace(B, hue[2], 'outGrad')
-  chart.innerHTML =
-    '<svg viewBox="0 0 ' +
-    w +
-    ' ' +
-    h +
-    '" role="img" aria-label="输入与输出 Token 用量趋势">' +
-    svg +
-    '<path d="M0 6V' +
-    bottom +
-    '" stroke="#c3ddff" stroke-dasharray="4 4" opacity="0" id="cross"/></svg><div class="tip" hidden></div>'
-  const tip = chart.querySelector('.tip'),
-    cross = $('#cross')
-  chart.onpointermove = (e) => {
-    let r = chart.getBoundingClientRect(),
-      k = Math.max(
-        0,
-        Math.min(
-          a.length - 1,
-          Math.floor(((((e.clientX - r.left) * w) / r.width - 47) / (w - 59)) * a.length),
-        ),
-      )
-    tip.hidden = false
-    tip.style.left =
-      Math.max(5, Math.min(w - 174, xx(k + 0.5) + (k > a.length * 0.58 ? -180 : 14))) + 'px'
-    tip.innerHTML =
-      '<strong>' +
-      (week
-        ? '12 月 ' + (k + 24) + ' 日'
-        : String(k).padStart(2, '0') + ':00 – ' + String(k + 1).padStart(2, '0') + ':00') +
-      '</strong><div class="row sb">输入 <b style="color:var(--blue)">' +
-      fmt(A[k]) +
-      '</b></div><div class="row sb">输出 <b style="color:var(--lilac)">' +
-      fmt(B[k]) +
-      '</b></div>'
-    cross.setAttribute('transform', 'translate(' + xx(k + 0.5) + ' 0)')
-    cross.setAttribute('opacity', '.55')
-  }
-  chart.onpointerleave = () => {
-    tip.hidden = true
-    cross.setAttribute('opacity', 0)
-  }
+  sampleOverview(main, { projects, week, filter, states, colorState, esc, fmt, icon })
 }
 
 function nodeGraph(p, i) {
@@ -623,10 +351,11 @@ function nodeGraph(p, i) {
       to = xy[v],
       forkIn = fork && u === 1,
       join = fork && v === 4
-    let x = from[0] * 10 + (join ? 121 : 34),
-      y = from[1] * 2.14 - (join ? 0 : 23),
-      a = to[0] * 10 - (forkIn ? 126 : 39),
-      b = to[1] * 2.14 - (forkIn ? 0 : 23)
+    // Half-widths in the 1000-unit viewBox match the 14.5% and 24% cards.
+    const x = from[0] * 10 + (join ? 121 : 73),
+      y = from[1] * 2.14,
+      a = to[0] * 10 - (forkIn ? 126 : 77),
+      b = to[1] * 2.14
     let mid = (x + a) / 2,
       route = 'M' + x + ' ' + y + ' C' + mid + ' ' + y + ' ' + mid + ' ' + b + ' ' + a + ' ' + b
     let state = nodes[v][2],
@@ -1521,17 +1250,21 @@ function updateTime() {
 setInterval(updateTime, 15000)
 function dock() {
   foot.innerHTML =
-    '<span class="row demo">' +
+    '<div class="demo"><b>' +
+    (isMirror() ? 'DSH 会话' : isLive() ? '实时模式' : inLibrary() ? '本地快照' : '示例项目') +
+    '</b><span class="row">' +
     dot(isLive() || isMirror() ? 'var(--mint)' : 'var(--orange)') +
     (isMirror()
-      ? 'DSH 会话　·　' + (controlling() ? '双向交互' : '只读同步')
+      ? controlling()
+        ? '双向交互'
+        : '只读同步'
       : isLive()
-        ? '实时模式　·　仅对话'
+        ? '仅对话'
         : inLibrary()
-          ? '本地快照　·　仅本页可见'
-          : '示例项目　·　模拟交互') +
+          ? '仅本页可见'
+          : '模拟交互') +
     (!isMirror() && following() ? ' · DSH 同步中' : '') +
-    '</span><div id="dock" class="row">' +
+    '</span></div><div id="dock" class="row">' +
     desktopTools.dockHTML() +
     '</div><div class="row" style="gap:14px"><button id="mo-open" data-act="backdrop" title="壁纸与海境设置"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2 17H22M5 21H19M4 14A8 8 0 0 1 20 14"/></svg>壁纸</button><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
   updateTime()
@@ -1740,12 +1473,16 @@ root.addEventListener('click', (e) => {
   if (d.time !== undefined) {
     week = !!+d.time
     dashboard()
+    main.querySelector('[data-time="' + d.time + '"]')?.focus({ preventScroll: true })
     return
   }
   if (d.filter !== undefined) {
     filter = filter === +d.filter ? -1 : +d.filter
+    const inCard = !!el.closest('#dash')
     renderList()
     if (current < 0) dashboard()
+    const origin = inCard ? main : side
+    origin.querySelector('[data-filter="' + d.filter + '"]')?.focus({ preventScroll: true })
     return
   }
   let p = projects[current]
@@ -1786,6 +1523,17 @@ root.addEventListener('input', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    e.key.toLowerCase() === 'k' &&
+    !pop.children.length &&
+    !root.classList.contains('reading')
+  ) {
+    e.preventDefault()
+    if (!searchOn) act('search')
+    $('#find')?.select()
+    return
+  }
   if (e.key === 'Enter' && e.target.id === 'live-name') {
     e.preventDefault()
     return act('createLive')

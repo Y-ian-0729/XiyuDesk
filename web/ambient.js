@@ -303,9 +303,9 @@ export function createBackdrop({ native, save, load, jump }) {
         room = 8 * scale
       }
       if (miniature) {
-        miniature.style.left = cx + 'px'
-        miniature.style.top = cy + 'px'
-        miniature.style.width = Math.min(98 * scale, w * 0.78) + 'px'
+        miniature.style.left = a.left + 31 * scale + 'px'
+        miniature.style.top = a.top + a.height / 2 + 'px'
+        miniature.style.width = 55 * scale + 'px'
       }
       alert.style.left = clamp(cx + (w < 85 * scale ? 95 * scale : w * 0.31), 62, sceneW - 62) + 'px'
       alert.style.top = bounds.bottom - (w < 85 * scale ? 139 : 155) * scale + 'px'

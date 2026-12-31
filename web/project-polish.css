@@ -1,0 +1,361 @@
+/* Project views share header tabs, panel heights and composer controls. */
+#right .views8 {
+  gap: 3px;
+  padding: 4px;
+  border-radius: 13px;
+  border-color: var(--hair);
+  background: #101722e8;
+}
+#right .views8 button {
+  height: 38px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+#right .views8 button.on {
+  background: #293448;
+  box-shadow:
+    inset 0 0 0 1px #dce7ff13,
+    0 1px 4px #0002;
+  color: #f3f6ff;
+}
+#right .views8 button:not(.on):hover {
+  color: white;
+  background: #ffffff09;
+}
+#right .detail {
+  grid-template-rows: minmax(0, 1fr) 189px 171px;
+  gap: 16px;
+}
+#right .graph,
+#right .result,
+#right .threadPane {
+  border-radius: 18px;
+  border: 1px solid var(--hair);
+  background: #141c2af7;
+  box-shadow:
+    inset 0 1px #ffffff03,
+    0 4px 12px #0208130a;
+}
+#right .graph {
+  padding: 21px 26px 0;
+  background:
+    linear-gradient(#151e2d 14%, #141d2cb3 46%, #121b28d6),
+    radial-gradient(circle, #90abd87a 1px, transparent 1.1px) center / 19px 19px,
+    #101621;
+}
+#right .detail h2,
+#right .convoHead h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+#right .graph .caption {
+  font-size: 16px;
+}
+#right :is(.graph, .task8) .steps {
+  height: 5px;
+  gap: 5px;
+}
+#right :is(.graph, .task8) .steps:has(i:nth-child(11)) {
+  gap: 2px;
+}
+#right :is(.graph, .task8) .steps:has(i:nth-child(21)) {
+  gap: 1px;
+}
+#right :is(.graph, .task8) .steps i {
+  background: #344054;
+}
+#right :is(.graph, .task8) .steps .ok {
+  background: var(--mint);
+}
+
+/* Keep the route geometry from the diagram. Non-interactive paths sit below
+   opaque node surfaces, including when the desktop is scaled to a laptop. */
+#right .diagram {
+  top: 57px;
+  bottom: 14px;
+}
+#right .edges g {
+  stroke-width: 1.8;
+  opacity: 0.72;
+}
+#right .edges path[stroke-width='9'] {
+  display: none;
+}
+#right .edges .moving {
+  stroke-width: 2.7;
+  stroke-dasharray: 4 18;
+  animation-duration: 2.6s;
+}
+.watching #right .edges .moving {
+  animation-play-state: paused;
+}
+#right .diagram .node {
+  --soft: color-mix(in srgb, var(--n) 80%, #c7cfe9);
+  --tone: color-mix(in srgb, var(--n) 11%, #17202f);
+  color: #eff4ff;
+  background: linear-gradient(138deg, color-mix(in srgb, var(--n) 4%, #1c2737), #192434 85%);
+  border: 1px solid color-mix(in srgb, var(--n) 23%, #243041);
+  border-radius: 15px;
+  box-shadow:
+    inset 0 1px #ffffff07,
+    0 4px 10px #01051221;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s;
+}
+#right .diagram .node:not(.branch, .live-node) {
+  width: 14.5%;
+  height: 131px;
+  justify-content: center;
+  gap: 10px;
+}
+#right .diagram .node .face {
+  background: var(--tone);
+  border: 0;
+  box-shadow: none;
+  width: 43px;
+  height: 43px;
+  border-radius: 12px;
+  color: var(--soft);
+  transform: none;
+  outline: 0;
+}
+#right .diagram .face > svg {
+  width: 23px;
+  height: 23px;
+}
+#right .diagram .node .tick {
+  width: 20px;
+  height: 20px;
+  right: -7px;
+  top: -5px;
+  color: #151e2c;
+  background: var(--soft);
+  border: 2px solid #1c2737;
+}
+#right .diagram .tick svg {
+  width: 12px;
+  height: 12px;
+}
+#right .diagram .branch {
+  min-height: 80px;
+  padding-inline: 18px;
+}
+#right .diagram .branch .go {
+  color: var(--muted);
+}
+#right .diagram .branch strong {
+  margin-bottom: 0;
+}
+#right .diagram .node small {
+  color: var(--soft);
+  font-size: 15.5px;
+  line-height: 20px;
+}
+#right .diagram .node:hover {
+  border-color: var(--soft);
+  background: linear-gradient(138deg, var(--tone), #1e2a3e);
+}
+#right .diagram .node[aria-pressed='true'] {
+  outline: none;
+  border-color: var(--soft);
+  background: linear-gradient(138deg, var(--tone), #1d2b41);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--n) 11%, transparent);
+}
+#right .diagram .node:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 4px;
+}
+#right .live-chain .live-node {
+  padding: 17px;
+  height: 161px;
+}
+#right .live-link {
+  width: 5.4%;
+  background: #64758e;
+}
+#right .live-link svg {
+  color: #8495af;
+}
+#right .live-prompt {
+  font-size: 16.5px;
+  color: #dce6f8;
+}
+#right .result {
+  padding: 19px 26px;
+}
+#right .resultText,
+#right .ai8 .speech {
+  color: #d6dfef;
+  font-size: 18px;
+  line-height: 1.65;
+}
+#right .result .textbtn,
+#right .result .chip,
+#right .msgFile {
+  color: #c2cee3;
+  font-size: 16px;
+}
+#right :is(.result .chip, .msgFile) {
+  background: #d2e3ff08;
+  border: 1px solid var(--hair);
+  border-radius: 9px;
+  padding: 6px 11px;
+}
+#right :is(.result .chip, .msgFile) svg:first-child {
+  color: var(--blue);
+}
+#right :is(.result .textbtn, .result .chip, .msgFile, .streamTool, .stepLink):hover {
+  background: #d2e3ff10;
+  color: #f4f7ff;
+}
+
+/* A single surface for the prompt and its controls in either view. */
+#right .entry {
+  border: 1px solid #c7d8fa32;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #1b2535, #192333);
+  box-shadow:
+    inset 0 1px #ffffff09,
+    0 6px 14px #0001;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s;
+}
+#right .detail .entry {
+  padding: 15px 21px;
+}
+#right .entry:focus-within {
+  border-color: #96b4ffa6;
+  box-shadow: 0 0 0 3px #96b4ff12;
+}
+#right .entry .ref,
+#right .entry textarea::placeholder {
+  color: var(--muted);
+}
+#right .entry .ref {
+  font-size: 15.5px;
+}
+#right .entry textarea {
+  font-size: 18px;
+  color: #f5f8ff;
+}
+#right .entry .chip:not(.sync-stop, .sync-review) {
+  color: #d3dbed;
+  gap: 8px;
+}
+#right .entry :is([data-act='mode'], [data-act='model']) svg:last-child {
+  color: var(--dim);
+}
+#right .entry .btn {
+  border-radius: 11px;
+}
+#right .entry .cta {
+  background: var(--blue);
+  color: #10203a;
+}
+#right .entry .cta:hover:enabled {
+  background: #bfd1ff;
+}
+#right .entry .cta:disabled {
+  color: #b3c4df;
+  background: #34425a;
+}
+#right .entry .sync-light::before {
+  box-shadow: none;
+}
+
+/* Detail view keeps message text prominent and subdues process metadata. */
+#right .convoHead {
+  padding-inline: 26px 20px;
+}
+#right .convoHead .dim,
+#right .byline,
+#right .eventBtn .time8 {
+  font-size: 15px;
+  color: var(--dim);
+}
+#right .convoFilters button {
+  font-size: 16px;
+}
+#right .convoFilters button:not(.sel),
+#right .streamTool {
+  color: var(--muted);
+}
+#right .threadList {
+  padding-top: 6px;
+  scrollbar-color: #425067 transparent;
+}
+#right .threadHeadSearch,
+#right .eventDetail {
+  background: #0f1622;
+}
+#right .threadHeadSearch input {
+  background: #1c2739;
+}
+#right .threadHeadSearch input::placeholder {
+  color: var(--dim);
+}
+#right .msgbox {
+  color: #eaf0ff;
+  background: #26334b;
+  border-color: #a6beff26;
+  border-radius: 15px 15px 6px;
+}
+#right .aiMark {
+  background: #24314a;
+}
+#right .ai8 .byline b {
+  color: #e2ebfc;
+}
+#right .proc8::before {
+  border-color: #c2d2ed25;
+}
+#right .proc8 .bubble8 {
+  background: #151e2c;
+  box-shadow: 0 0 0 3px #151e2c;
+}
+#right .eventBtn {
+  min-height: 44px;
+  border-bottom-color: #c3d5f111;
+}
+#right .eventBtn b {
+  color: #d3dcef;
+}
+#right .proc8 .eventBtn:is(.open, :hover),
+#right .task8 {
+  background: #c6dbff06;
+}
+#right .proc8 .eventDetail {
+  color: #d3dcef;
+  font-size: 16px;
+  border-color: var(--hair);
+}
+#right .scrollTools button {
+  background: #233046;
+  border-color: var(--hair);
+}
+#right .scrollTools button:enabled:hover {
+  color: white;
+  background: #32425c;
+}
+#right .task8 {
+  height: 46px;
+  padding-inline: 24px;
+}
+#right .task8 .chip {
+  background: transparent;
+  color: var(--muted);
+}
+#right .task8 .chip:hover {
+  background: #ffffff0d;
+  color: white;
+}
+#right .threadPane .entry {
+  border-radius: 14px;
+}
+#right .item8.marked {
+  background: #91adff13;
+  box-shadow: 0 0 0 3px #91adff23;
+}

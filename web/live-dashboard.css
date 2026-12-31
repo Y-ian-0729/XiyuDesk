@@ -3,9 +3,6 @@
   padding: 0 5% 46px;
   display: grid;
   grid-template-rows: 1fr auto;
-  background:
-    radial-gradient(ellipse 45% 50% at 72% 34%, #11739a42, transparent),
-    linear-gradient(132deg, #112d45f2, #0e1c35ee 70%);
 }
 .live-intro {
   display: grid;
@@ -13,14 +10,14 @@
   align-items: center;
 }
 .live-intro h2 {
-  font-size: 39px;
+  font-size: 37px;
   letter-spacing: -1px;
 }
 .live-intro p {
   margin: 18px 0 32px;
   line-height: 1.95;
   font-size: 18px;
-  color: #bfd1e6;
+  color: var(--muted);
 }
 .live-intro .btn {
   padding: 14px 23px;
@@ -29,7 +26,7 @@
 .live-illustration {
   width: 100%;
   max-height: 420px;
-  background: radial-gradient(#6be3ff27 1px, transparent 1px) center / 18px 18px;
+  background: radial-gradient(#b9cfff33 1px, transparent 1px) center / 18px 18px;
   mask-image: radial-gradient(ellipse, #000 60%, transparent 86%);
 }
 .live-notes {
@@ -46,29 +43,37 @@
   color: var(--muted);
   font-size: 16px;
   line-height: 1.8;
-  margin-top: 10px;
+  margin: 10px 0 0;
 }
 .live-stats {
   display: grid;
-  height: 242px;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 22px;
-  margin-bottom: 22px;
+  height: 254px;
+  grid-template-columns: 1.18fr 1fr;
+  gap: 18px;
 }
-.live-stats .trend {
+.live-stats .panel {
   display: flex;
+  padding: 27px 30px;
+}
+.live-stats h2,
+.live-heading h2 {
+  font-size: 20px;
+  letter-spacing: -0.25px;
+}
+.live-usage {
   flex-direction: column;
   justify-content: space-between;
 }
-.live-stats .trend .row:last-child .dot:not(.blue) {
-  color: var(--lilac);
+.live-usage .number.big {
+  font-size: 48px;
+  letter-spacing: -1.85px;
 }
 .live-bar {
   display: flex;
-  border-radius: 12px;
-  background: #293e5a;
-  height: 14px;
+  height: 12px;
+  border-radius: 4px;
   overflow: hidden;
+  background: var(--hair);
 }
 .live-bar i {
   background: var(--blue);
@@ -76,19 +81,37 @@
 .live-bar i + i {
   background: var(--lilac);
 }
+.live-stats .small,
+.live-projects .small {
+  font-size: 16px;
+}
+.live-split,
+.live-rounds .row,
+.live-card-stat {
+  color: var(--muted);
+  font-size: 16px;
+}
+.live-split b,
+.live-rounds b,
+.live-card-stat strong {
+  color: #eff3fc;
+  font-size: 19px;
+  letter-spacing: -0.2px;
+  font-weight: 600;
+}
+.live-split .dot {
+  border-radius: 2px;
+  color: var(--blue);
+}
+.live-split .row + .row .dot {
+  color: var(--lilac);
+}
 .live-rounds {
-  display: flex;
-  gap: 8%;
+  gap: 7%;
   align-items: center;
 }
 .live-rounds .row {
-  color: var(--muted);
-  font-size: 16px;
   margin-top: 14px;
-}
-.live-rounds b {
-  color: #f2f7ff;
-  font-size: 19px;
 }
 .live-ring {
   position: relative;
@@ -96,11 +119,12 @@
   place-content: center;
   text-align: center;
   width: 45%;
-  max-width: 185px;
+  max-width: 193px;
   aspect-ratio: 1;
 }
 .live-ring b {
-  font-size: 34px;
+  letter-spacing: -1.1px;
+  font-size: 35px;
 }
 .live-ring svg {
   position: absolute;
@@ -108,65 +132,151 @@
   width: 100%;
 }
 .live-projects {
+  height: 428px;
   display: flex;
   flex-direction: column;
-  height: 418px;
+}
+.live-heading {
+  flex: none;
+  padding: 24px 2px 16px;
+}
+.live-heading h2 .number {
+  min-width: 25px;
+  height: 25px;
+  padding: 0 7px;
+  font-size: 16px;
+  color: #c3cde1;
+  text-align: center;
+  border-radius: 7px;
+  background: var(--hair);
+  line-height: 25px;
 }
 .live-cards {
+  --gutter: 18px;
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 147px;
-  gap: 16px;
-  margin: 14px -8px -8px;
-  padding: 8px;
+  grid-auto-rows: calc((100% - var(--gutter)) / 2);
+  gap: var(--gutter);
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #426082 transparent;
+  scrollbar-color: #7188af77 transparent;
 }
 .live-card {
-  display: grid;
-  gap: 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 22px 25px 24px;
   text-align: left;
-  padding: 19px 22px;
-  background: #18304a85;
-  border: 1px solid var(--hair);
-  border-radius: 18px;
+  transition:
+    border-color 0.16s,
+    background-color 0.16s;
+}
+.live-card:focus-visible {
+  outline-offset: -3px;
 }
 .live-card:hover {
-  background: #203d59b0;
-  border-color: color-mix(in srgb, var(--p) 53%, transparent);
+  background: #1e293c;
+  border-color: color-mix(in srgb, var(--blue) 35%, transparent);
 }
-.live-card > .row,
-.live-card .grow {
+.live-title {
+  gap: 13px;
+  width: 100%;
+}
+.live-title > svg {
+  color: var(--dim);
+}
+.live-card:hover .live-title > svg {
+  color: #fff;
+}
+.live-title .grow {
   min-width: 0;
 }
-.live-card b {
+.live-title b,
+.live-title .muted {
   display: block;
-  font-size: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.live-title b {
+  font-size: 19px;
+  margin-bottom: 5px;
+}
+.live-title .projIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--p) 9%, transparent);
+  color: color-mix(in srgb, var(--p) 70%, #dee7ff);
+}
+.live-state {
+  flex: none;
+  color: var(--muted);
+  gap: 8px;
+  font-weight: 500;
+}
+.live-state .dot {
+  height: 7px;
+  width: 7px;
+}
+.live-state.done {
+  color: var(--mint);
+}
+.live-state.running {
+  color: var(--blue);
+}
+.live-state.waiting {
+  color: var(--orange);
+}
+.live-state.error {
+  color: #ffa6a6;
+}
+.live-card-stat {
+  width: 100%;
+  margin-block: auto 12px;
+}
+.live-card-stat strong {
+  margin-right: 2px;
+  font-size: 17px;
+}
+.live-track {
+  width: 100%;
 }
 .live-card .live-bar {
   height: 6px;
 }
 .live-stats.live-few,
 .live-few + .live-projects {
-  height: 330px;
+  height: 341px;
 }
 .live-few .panel {
-  padding-block: 42px;
+  padding: 42px 36px;
 }
 .live-few .live-ring {
   max-width: 225px;
 }
 .live-few + .live-projects .live-cards {
-  grid-auto-rows: 222px;
+  grid-auto-rows: 100%;
 }
 .live-few + .live-projects .live-card {
-  padding: 28px;
-  gap: 16px;
+  padding: 30px;
+  gap: 20px;
+}
+.live-few + .live-projects .live-card-stat {
+  margin-bottom: 0;
 }
 .live-card:only-child {
   grid-column: 1 / -1;
+}
+
+@media (max-height: 790px) {
+  .live-stats .small,
+  .live-projects .small,
+  .live-split,
+  .live-rounds .row {
+    font-size: 17px;
+  }
 }

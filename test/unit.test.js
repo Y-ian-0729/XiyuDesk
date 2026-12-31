@@ -79,6 +79,8 @@ test('only allowlisted static GET and HEAD requests reach the loopback app', asy
   for (const [file, type] of [
     ['ambient.js', 'text/javascript'],
     ['ambient.css', 'text/css'],
+    ['overview.js', 'text/javascript'],
+    ['project-polish.css', 'text/css'],
   ]) {
     const asset = await fetch(base + '/' + file)
     assert.equal(asset.status, 200)
@@ -123,6 +125,7 @@ test('DSH plugin registers exact asset routes and disposes them cleanly', () => 
   })
   assert.ok(paths.has('/xiyudesk/') && paths.has('/xiyudesk/app.js'))
   assert.ok(paths.has('/xiyudesk/ambient.js') && paths.has('/xiyudesk/ambient.css'))
+  assert.ok(paths.has('/xiyudesk/overview.js') && paths.has('/xiyudesk/project-polish.css'))
   stop()
   assert.equal(paths.size, 0)
 })
