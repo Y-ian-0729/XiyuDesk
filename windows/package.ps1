@@ -1,13 +1,15 @@
-# Build a framework-dependent archive with the x64 Windows SDK apphost.
+# Ship a private .NET runtime and Node alongside the x64 Windows SDK apphost.
 # Run from any directory with Windows PowerShell 5.1+ or PowerShell 7+.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts')
+    [string]$OutputDirectory
 )
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts' }
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
+. (Join-Path $PSScriptRoot 'runtimes.ps1')
 
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $PSScriptRoot 'XiyuDesk.csproj'
@@ -62,9 +64,9 @@ try {
     $files = @{}
     foreach ($path in @(
         'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'docs/dsh-desktop-mode.LICENSE',
-        'start.cmd', 'start-live.cmd', 'install-bridge.cmd', 'windows/README.md',
+        'install.cmd', 'uninstall.cmd', 'windows/setup.ps1', 'start.cmd', 'start-live.cmd', 'install-bridge.cmd', 'windows/README.md',
         'bridge/package.json', 'bridge/cordis.patch.yml', 'bridge/LICENSE', 'bridge/index.js',
-        'bridge/channel.js', 'bridge/protocol.js', 'bridge/controller.js',
+        'bridge/catalog.js', 'bridge/compatibility.js', 'bridge/public-events.js', 'bridge/channel.js', 'bridge/protocol.js', 'bridge/controller.js',
         'server/control.js', 'server/install-bridge.js',
         'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
@@ -85,6 +87,10 @@ try {
     foreach ($name in @('LICENSE.txt', 'NOTICE.txt')) {
         $files["licenses/WebView2/$name"] = Join-Path $package $name
     }
+
+    Add-XiyuRuntime $root $stage $files
+    Add-XiyuLauncher $root $stage $files
+    Add-XiyuHashes $stage $files
 
     # Normalize entry order and timestamps, including files extracted by NuGet.
     $partial = Join-Path $stage $filename
@@ -116,6 +122,13 @@ try {
         [System.IO.File]::Replace($partial, $destination, (Join-Path $stage 'prior.zip'))
     }
     else { [System.IO.File]::Move($partial, $destination) }
+    $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksum = "$destination.sha256"
+    if ((Test-Path -LiteralPath $checksum) -and
+        (Get-Item -LiteralPath $checksum -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw 'Refusing to replace a linked checksum.'
+    }
+    [IO.File]::WriteAllText($checksum, "$hash  $filename" + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     Write-Output $destination
 }
 finally {

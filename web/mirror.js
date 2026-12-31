@@ -119,11 +119,14 @@ export function controlBadge(p) {
   if (channel.canContinue) return { state: 0, status: '可继续' }
 }
 export function canSubmitSync(p) {
-  return !controlling() || !!ready(p)
+  return !controlling() || (!!ready(p) && supports('prompt'))
 }
 
-function update({ items, detail, skipped, remaining, control }) {
-  const next = JSON.stringify([items, skipped, remaining])
+function supports(kind) {
+  return channel?.info?.features?.[kind] === true
+}
+function update({ items, detail, skipped, remaining, control, source, fallback }) {
+  const next = JSON.stringify([items, skipped, remaining, source, fallback])
   const reconnect = !!state.issue
   const changed = next !== stamp || reconnect || !state.updated
   const current = selected()
@@ -131,6 +134,8 @@ function update({ items, detail, skipped, remaining, control }) {
   Object.assign(state, {
     skipped,
     remaining,
+    source,
+    fallback,
     issue: '',
     updated: Date.now(),
     label: remaining ? '同步中' : '已同步',
@@ -266,6 +271,8 @@ export function disconnectSessions() {
     enabled: false,
     dual: false,
     updated: 0,
+    source: null,
+    fallback: null,
     label: '准备同步',
     issue: '',
     skipped: 0,
@@ -289,16 +296,68 @@ function controlStatus(p) {
   if (pending.has(p)) return '正在提交…'
   if (state.issue) return '等待重连'
   if (!channel) return '连接 DSH 中'
+  if (channel.code === 'INCOMPATIBLE') return '桥接版本不兼容'
+  if (channel.code === 'MISMATCH') return '会话目录不一致'
+  if (channel.code === 'DENIED') return 'DSH 未授权'
+  if (channel.code === 'UNSUPPORTED') return '当前仅可读取'
   if (!p) return channel.online ? '双向在线' : '交互离线'
-  if (channel.code === 'UNSUPPORTED') return '此会话不支持交互'
   if (channel.code === 'BUSY') return 'DSH 正忙'
-  if (channel.code === 'DENIED') return '此会话未授权'
   if (channel.code === 'NOT_FOUND') return '请在 DSH 中打开此会话'
   if (!channel.online || channel.code === 'OFFLINE') return '交互离线'
   if (!ready(p)) return '请在 DSH 中打开此会话'
   if (channel.pendingInput && !channel.approvals?.length) return '有请求需在 DSH 中处理'
+  if (!supports('prompt') && !channel.running) return '当前无法发送'
   const label = channel.running ? '执行中' : channel.canContinue ? '可继续' : '双向在线'
   return label + (channel.queued ? ' · 排队 ' + Number(channel.queued) : '')
+}
+export function connectionDialog(modal, esc) {
+  const info = channel?.info
+  const code = channel?.code || (state.fallback !== 'UNSUPPORTED' && state.fallback)
+  const source =
+    state.source === 'host' ? 'DSH 会话接口' : state.source === 'disk' ? '本机日志' : '尚未读取'
+  const linked = controlling() && channel?.online && info
+  const version = linked
+    ? 'v' + esc(info.version) + ' · 协议 ' + Number(info.protocol)
+    : controlling()
+      ? '未连接'
+      : '未启用'
+  const capabilities = [
+    ['prompt', '追问'],
+    ['continue', '继续执行'],
+    ['resumeQueue', '恢复队列'],
+    ['stop', '停止本轮'],
+    ['approval', '单次审批'],
+    ['catalog', '会话接口'],
+  ]
+  const note =
+    state.issue ||
+    (controlling() && failure[code]) ||
+    (!controlling()
+      ? '只读模式下可以查看记录和复制草稿。开启双向交互后可检查操作权限。'
+      : !linked
+        ? '正在检查本机桥接。请确认 DSH 已启动并加载汐屿插件。'
+        : info.legacy
+          ? '旧版桥接依赖本机日志。请运行 install-bridge.cmd 更新，然后重启 DSH。'
+          : capabilities.some(([key]) => !supports(key))
+            ? '当前 DSH 未提供部分功能。可继续使用其余操作，缺少的功能请在 DSH 中处理。'
+            : '操作是否可用还取决于会话状态和 DSH 授权。断线后自动恢复读取，已提交的请求不会自动重发。')
+  const updated = state.updated ? dateFormat.format(state.updated) : '等待首次同步'
+  const count =
+    mirror.projects.length +
+    ' 个会话' +
+    (state.remaining ? ' · 待读取 ' + state.remaining : '') +
+    (state.skipped ? ' · 跳过 ' + state.skipped : '')
+  modal(
+    '连接检查',
+    `<div class="sync-diagnosis">
+    <div class="row sb">读取来源<strong>${source}</strong></div>
+    <div class="row sb">桥接插件<strong>${version}</strong></div>
+    <div class="row sb">最近同步<strong>${updated}</strong></div>
+    <div class="row sb">本次读取<strong>${count}</strong></div>
+    ${linked ? `<div class="sync-features">${capabilities.map(([key, label]) => `<div>${label}<span class="${supports(key) ? 'ok' : ''}">${supports(key) ? (info.legacy ? '旧版' : '支持') : '不可用'}</span></div>`).join('')}</div>` : ''}
+    <p>${esc(note)}</p></div>`,
+    '<div class="row sync-actions"><button class="btn" data-act="refreshConnection">重新检查</button><i class="grow"></i><button class="btn cta" data-act="close">完成</button></div>',
+  )
 }
 export function mirrorDashboard(esc, fmt, icon) {
   const offline = controlling() && channel && !channel.online
@@ -309,7 +368,7 @@ export function mirrorDashboard(esc, fmt, icon) {
     (pendingCount ? ' · ' + pendingCount + ' 个会话待审批' : '')
   const header = `<div class="hdr sb"><div class="heading"><h1>DSH 会话</h1>
     <span class="sync-light ${state.issue || offline ? 'offline' : ''}" role="status">${label}</span></div>
-    <div class="row">${modeButton('chip')}<button class="chip" data-act="syncNow" title="${offline ? bridgeHelp : '刷新'}">${icon('reset', 16)}${offline ? '重试' : '刷新'}</button>
+    <div class="row"><button class="chip" data-act="checkConnection">连接检查</button>${modeButton('chip')}<button class="chip" data-act="syncNow" title="${offline ? bridgeHelp : '刷新'}">${icon('reset', 16)}${offline ? '重试' : '刷新'}</button>
     <button class="chip" data-act="stopSync">断开同步</button></div></div>`
   if (mirror.projects.length) {
     return liveDashboard(mirror.projects, esc, fmt, icon, header)
@@ -332,46 +391,56 @@ export function mirrorDashboard(esc, fmt, icon) {
 function controlComposer(p, compact, icon, step) {
   const online = ready(p)
   const queued = online && (channel.running || channel.queued > 0)
-  const approvals = online && channel.approvals?.length
+  const approvals = online && supports('approval') && channel.approvals?.length
+  const resume = online && !channel.running && !!channel.queueId && supports('resumeQueue')
+  const proceed =
+    online &&
+    !channel.running &&
+    (resume || (channel.canContinue ? supports('continue') : !queued && supports('prompt')))
   const retry = !online && !pending.has(p) && !!(state.issue || channel)
-  const status = controlStatus(p)
-  const placeholder = retry
-    ? channel?.code === 'OFFLINE'
-      ? bridgeHelp
-      : '可以先写草稿，连接此会话后再发送…'
-    : queued
-      ? '补充要求，加入原会话的执行队列…'
-      : '向原会话发送消息…'
+  const status = controlStatus(p) + (p.truncated ? ' · 记录已截取' : '')
+  const placeholder =
+    online && !supports('prompt')
+      ? '当前版本不支持追问，可保留草稿或切回只读复制…'
+      : retry
+        ? channel?.code === 'OFFLINE'
+          ? bridgeHelp
+          : '可以先写草稿，连接此会话后再发送…'
+        : queued
+          ? '补充要求，加入原会话的执行队列…'
+          : '向原会话发送消息…'
   return `<section class="entry sync-entry sync-control">
     ${compact ? '' : '<div class="row ref">' + icon('chat', 16) + (step ? '针对' + step + '追问' : '向原会话追问') + ' · Ctrl + Enter 发送</div>'}
     <textarea id="draft" aria-label="向 DSH 发送消息" placeholder="${placeholder}" maxlength="4000" rows="2"></textarea>
     <div class="row">
-    <span class="sync-light ${retry ? 'offline' : ''}" role="status">${status}</span>
+    <button class="sync-light ${retry ? 'offline' : ''}" title="连接检查" data-act="checkConnection">${status}</button>
     ${compact && step ? '<button class="chip" data-act="backResult" title="取消引用">' + step + icon('x', 14) + '</button>' : ''}
     ${approvals ? `<button class="chip sync-review" data-act="reviewApproval">待审批 · ${approvals}</button>` : ''}
     <i class="grow"></i>
     <button class="textbtn" data-act="syncNow" title="${retry ? '重试' : '刷新'}">${icon('reset', 16)}${retry ? '重试' : ''}</button>
     ${modeButton('textbtn')}
     <button class="textbtn" data-act="stopSync">断开同步</button>
-    ${online && channel.running && channel.runId ? '<button class="chip sync-stop" data-act="stopTurn">停止本轮</button>' : ''}
-    ${online && !channel.running ? '<button class="chip" data-act="continueSync">' + icon('play', 15) + '继续执行</button>' : ''}
-    <button class="btn cta" data-act="send" id="send" ${online ? '' : 'disabled'}>${queued ? '加入队列' : '发送'}${icon('send', 17)}</button>
+    ${online && supports('stop') && channel.running && channel.runId ? '<button class="chip sync-stop" data-act="stopTurn">停止本轮</button>' : ''}
+    ${proceed ? '<button class="chip" data-act="continueSync">' + icon('play', 15) + (resume ? '恢复队列' : '继续执行') + '</button>' : ''}
+    <button class="btn cta" data-act="send" id="send" ${online && supports('prompt') ? '' : 'disabled'}>${queued ? '加入队列' : '发送'}${icon('send', 17)}</button>
     </div></section>`
 }
 export function mirrorComposer(p, compact, icon, esc) {
   const status = state.issue
     ? '等待重连 · 显示上次记录'
-    : p.partial
-      ? '等待 DSH 完成写入'
-      : p.detailVersion
-        ? '跟随 DSH 更新'
-        : '正在读取记录'
+    : p.truncated
+      ? '长会话 · 记录已截取'
+      : p.partial
+        ? '等待 DSH 完成写入'
+        : p.detailVersion
+          ? '跟随 DSH 更新'
+          : '正在读取记录'
   const step = esc(p.nodes[p.focus]?.[0] ?? '')
   if (controlling()) return controlComposer(p, compact, icon, step)
   return `<section class="entry sync-entry">
     ${compact ? '' : '<div class="row ref">' + icon('chat', 16) + (step ? '针对' + step + '起草 · 复制后可粘贴到原会话' : '本地草稿 · 复制后可粘贴到原会话') + '</div>'}
     <textarea id="draft" aria-label="本地草稿" placeholder="写下后续问题，复制到 DSH 继续对话…" maxlength="4000" rows="2"></textarea>
-    <div class="row"><span class="sync-light ${state.issue ? 'offline' : ''}">${status}</span><span class="muted small">只读同步</span>
+    <div class="row"><button data-act="checkConnection" title="连接检查" class="sync-light ${state.issue ? 'offline' : ''}">${status}</button><span class="muted small">只读同步</span>
     ${compact && step ? '<button class="chip" data-act="backResult">' + step + icon('x', 14) + '</button>' : ''}
     <i class="grow"></i>${modeButton('textbtn')}<button class="textbtn" data-act="syncNow">${icon('reset', 16)}刷新</button>
     <button class="textbtn" data-act="stopSync">断开同步</button>
@@ -381,6 +450,8 @@ export function mirrorComposer(p, compact, icon, esc) {
 
 const bridgeHelp = '首次使用请运行一次 install-bridge.cmd，然后重启 DSH。'
 const failure = {
+  INCOMPATIBLE: '当前桥接协议不兼容，已关闭双向操作。请使用同一发行包重新安装插件并重启 DSH。',
+  MISMATCH: '工作台与 DSH 的会话目录不一致。请检查 DSH_HOME 和 XIYU_DSH_SESSIONS 设置。',
   OFFLINE: '交互桥接离线，请启动 DSH 后重试，或切回只读。',
   NOT_FOUND: '未连接此会话，请在 DSH 中打开它。',
   UNSUPPORTED: '当前 DSH 不支持此操作，请在 DSH 中处理。',
@@ -419,6 +490,7 @@ async function submit(p, command, notify) {
     const success = {
       prompt: queued ? '已提交至 DSH 队列' : '已发送至 DSH',
       continue: '已请求 DSH 继续任务',
+      resumeQueue: '已请求 DSH 恢复队列',
       stop: '已请求停止本轮，队列保留',
       approval: command.decision === 'allow-once' ? '已允许本次请求' : '已拒绝本次请求',
     }
@@ -446,6 +518,7 @@ export function controlAction(action, p, { modal, esc, dismiss, notify }) {
   }
   const { grant, runId, running, canContinue, approvals } = channel
   if (action === 'send') {
+    if (!supports('prompt')) return notify(failure.UNSUPPORTED)
     if (!p.draft.trim()) return
     const step = p.nodes[p.focus]?.[0]
     const text = (step ? '关于' + step + '，' : '') + p.draft.trim()
@@ -454,7 +527,15 @@ export function controlAction(action, p, { modal, esc, dismiss, notify }) {
   const approval = approvals?.[0]
   const session = `<div class="sync-target">${esc(p.name)}</div>`
   let matches, title, body, options
-  if (action === 'continueSync' && !running) {
+  if (action === 'continueSync' && !running && channel.queueId && supports('resumeQueue')) {
+    const { queueId, queued } = channel
+    title = '恢复执行队列？'
+    body = 'DSH 将按顺序处理排队中的 ' + Number(queued) + ' 条消息。请先核对原会话中的任务和权限。'
+    matches = (c) => !c.running && c.queueId === queueId && c.queued === queued
+    options = [['confirmQueue', '恢复队列', { kind: 'resumeQueue', queueId }]]
+  } else if (action === 'continueSync' && !running) {
+    if (channel.queued || !supports(canContinue ? 'continue' : 'prompt'))
+      return notify(failure.UNSUPPORTED)
     if (!canContinue) {
       const draft = document.getElementById('draft')
       if (!p.draft.trim()) {
@@ -468,12 +549,12 @@ export function controlAction(action, p, { modal, esc, dismiss, notify }) {
     body = 'DSH 将从上次暂停的位置继续执行。输入框里的草稿会保留。'
     matches = (c) => !c.running && c.canContinue
     options = [['confirmContinue', '继续执行', { kind: 'continue', requestId: crypto.randomUUID() }]]
-  } else if (action === 'stopTurn' && running && runId) {
+  } else if (action === 'stopTurn' && supports('stop') && running && runId) {
     title = '停止本轮执行？'
     body = '仅停止当前一轮，保留队列中的消息。后续排队任务仍可能执行。'
     matches = (c) => c.running && c.runId === runId
     options = [['confirmStopTurn', '停止本轮', { kind: 'stop', runId }]]
-  } else if (action === 'reviewApproval' && approval?.id) {
+  } else if (action === 'reviewApproval' && supports('approval') && approval?.id) {
     title = '审核 DSH 请求'
     body = `<strong>${esc(approval.title)}</strong><pre class="sync-request">${esc(approval.detail)}</pre>只对上面的这一次请求生效。`
     matches = (c) => c.runId === runId && JSON.stringify(c.approvals?.[0]) === JSON.stringify(approval)

@@ -1,6 +1,7 @@
 {
   "name": "dsh-plugin-xiyudesk-bridge",
-  "version": "0.5.0",
+  "version": "0.6.0",
+  "files": ["LICENSE", "package.json", "index.js", "channel.js", "protocol.js", "controller.js", "catalog.js", "public-events.js", "compatibility.js", "cordis.patch.yml"],
   "description": "汐屿桌面 · 在本机控制 DeepSeek Harness 原会话",
   "license": "MIT",
   "type": "module",

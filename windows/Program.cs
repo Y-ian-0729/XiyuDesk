@@ -10,6 +10,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--check"])
+        {
+            // No WebView, profile, local server or wake-up signal during package checks.
+            try { return string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()) ? 4 : 0; }
+            catch (WebView2RuntimeNotFoundException) { return 4; }
+            catch (Exception) { return 5; }
+        }
         ApplicationConfiguration.Initialize();
         if (LocalSite.Parse(args) is not { } site)
         {
@@ -22,15 +29,57 @@ internal static class Program
         var syncToken = Environment.GetEnvironmentVariable("XIYU_SYNC_TOKEN");
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_TOKEN", null);
         Environment.SetEnvironmentVariable("XIYU_SYNC_TOKEN", null);
-        using var window = new Workbench(site, token, syncToken);
-        Application.Run(window);
-        return 0;
+        var live = Environment.GetEnvironmentVariable("XIYU_DESKTOP_MODE") == "live";
+        var automatic = Environment.GetEnvironmentVariable("XIYU_AUTOSTART") == "1";
+        Environment.SetEnvironmentVariable("XIYU_DESKTOP_MODE", null);
+        Environment.SetEnvironmentVariable("XIYU_AUTOSTART", null);
+        var mode = !DesktopRequest.Token(token) ? "preview" : live ? "live" : "desktop";
+        SessionInstance instance;
+        try { instance = new SessionInstance(mode, automatic); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            MessageBox.Show("无法确认当前登录会话是否已打开工作台。请检查用户权限后重试。", "汐屿桌面",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return 1;
+        }
+        using (instance)
+        {
+            if (!instance.Primary)
+            {
+                bool mismatch = !instance.SameMode && !automatic;
+                instance.Dispose();
+                if (mismatch) MessageBox.Show("已有工作台正在运行，仍使用原来的模式。若要切换模式，请从托盘退出后再启动。",
+                    "汐屿桌面 · 模式未切换", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 0;
+            }
+
+            // A dying Explorer may destroy the child HWND itself. Fall back once,
+            // never loop, never replay a click or reconnect an existing session.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                using var window = new Workbench(site, token, syncToken);
+                window.ConfigureHost(instance, attempt != 0);
+                Application.Run(window);
+                if (!window.DesktopWindowLost) break;
+            }
+            return 0;
+        }
     }
 }
 
-internal sealed class Workbench : Form
+internal sealed partial class Workbench : Form
 {
-    private readonly WebView2 browser = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
+    private static Icon LoadIcon(Size size)
+    {
+        using var data = typeof(Workbench).Assembly.GetManifestResourceStream("XiyuDesk.ico");
+        return data == null ? new Icon(SystemIcons.Application, size) : new Icon(data, size);
+    }
+
+    private readonly Icon windowIcon = LoadIcon(SystemInformation.IconSize);
+    private readonly Icon trayIcon = LoadIcon(SystemInformation.SmallIconSize);
+    private static WebView2 NewBrowser() => new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
+    private WebView2 browser = NewBrowser();
+    private CoreWebView2? activeWeb;
     private readonly ToolStripMenuItem attach = new("固定到桌面并交互") { Enabled = false };
     private readonly ToolStripMenuItem pause = new("暂时显示桌面图标") { Visible = false };
     private readonly System.Windows.Forms.Timer layoutTimer = new() { Interval = 2000 };
@@ -51,6 +100,7 @@ internal sealed class Workbench : Form
         ticket = DesktopRequest.Token(token) ? token : null;
         sessionKey = DesktopRequest.Token(syncToken) ? syncToken : null;
         Text = "汐屿桌面";
+        Icon = windowIcon;
         BackColor = Color.FromArgb(10, 23, 43);
         StartPosition = FormStartPosition.CenterScreen;
         var area = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1280, 800);
@@ -65,31 +115,60 @@ internal sealed class Workbench : Form
         menu.Items.Add(attach);
         menu.Items.Add(pause);
         menu.Items.Add(detach);
-        menu.Items.Add("重新加载", null, (_, _) => browser.CoreWebView2?.Navigate(site.Root.AbsoluteUri));
+        menu.Items.Add(remember);
+        menu.Items.Add(startAtLogin);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(reload);
+        remember.Click += (_, _) => ToggleRemember();
+        startAtLogin.Click += (_, _) => ToggleLogin();
+        reload.Click += (_, _) => Reload();
+        loading.Tick += (_, _) => BrowserFailed("连接工作台超时，请确认本地服务仍在运行。");
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出汐屿", null, (_, _) => Close());
         tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = trayIcon,
             ContextMenuStrip = menu,
             Text = "汐屿桌面 · 右键管理桌面，双击还原窗口",
             Visible = true
         };
         tray.DoubleClick += (_, _) => Unpin();
-        Shown += InitializeBrowser;
+        Shown += (_, _) =>
+        {
+            if (recoverOnLaunch) BrowserFailed("桌面进程已中断，已还原普通窗口。");
+            else InitializeBrowser(this, EventArgs.Empty);
+        };
     }
 
     private async void InitializeBrowser(object? sender, EventArgs e)
     {
+        var target = browser;
+        bool Current() => !IsDisposed && !Disposing && !target.IsDisposed && target == browser && !failed;
+        reload.Enabled = false;
+        loading.Start();
         try
         {
             var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "XiyuDesk", "WebView2");
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
-            if (IsDisposed) return;
-            await browser.EnsureCoreWebView2Async(env);
-            if (IsDisposed) return;
-            var web = browser.CoreWebView2;
+            if (!Current()) return;
+            await target.EnsureCoreWebView2Async(env);
+            if (!Current()) return;
+            var web = activeWeb = target.CoreWebView2;
+            web.ProcessFailed += (_, args) =>
+            {
+                if (!Current()) return;
+                if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or
+                    CoreWebView2ProcessFailedKind.RenderProcessExited)
+                    BrowserFailed("WebView2 进程已中断，请重新打开工作台。");
+                else if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive &&
+                    Environment.TickCount64 >= nextWarning)
+                {
+                    nextWarning = Environment.TickCount64 + 60000;
+                    Warn("工作台暂时没有响应", "请先等待恢复。若仍无响应，可从托盘重新加载。");
+                }
+            };
+            web.Settings.AreBrowserAcceleratorKeysEnabled = false;
             web.Settings.AreHostObjectsAllowed = false;
             web.Settings.IsWebMessageEnabled = ticket != null;
             if (ticket != null) web.WebMessageReceived += OnRequest;
@@ -99,7 +178,7 @@ internal sealed class Workbench : Form
             web.Settings.IsGeneralAutofillEnabled = false;
             web.NavigationStarting += (_, args) =>
             {
-                args.Cancel = args.Uri != site.Root.AbsoluteUri;
+                args.Cancel = !Current() || args.Uri != site.Root.AbsoluteUri;
                 if (!args.Cancel) navigation = args.NavigationId;
             };
             web.FrameNavigationStarting += (_, args) => args.Cancel = true;
@@ -116,24 +195,35 @@ internal sealed class Workbench : Form
             };
             web.NavigationCompleted += (_, args) =>
             {
-                if (IsDisposed) return;
-                attach.Enabled = args.IsSuccess && layer is null;
-                Text = args.IsSuccess ? "汐屿桌面" : "本地服务未连接 · 请在托盘菜单重新加载";
+                if (!Current() || args.NavigationId != navigation) return;
+                if (!args.IsSuccess || args.HttpStatusCode >= 400)
+                {
+                    BrowserFailed("本地服务未连接。若服务已停止，请退出后重新启动汐屿。");
+                    return;
+                }
+                loading.Stop();
+                reload.Enabled = true;
+                attach.Enabled = layer is null;
+                Text = "汐屿桌面";
+                if (restoreDisplay != null)
+                {
+                    var display = restoreDisplay;
+                    restoreDisplay = null;
+                    BeginInvoke(() => { if (Current() && layer == null) Mount(display); });
+                }
             };
             web.Navigate(site.Root.AbsoluteUri);
         }
-        catch (Exception) when (IsDisposed || Disposing) { }
-        catch (Exception ex)
+        catch (Exception) when (!Current()) { }
+        catch (Exception)
         {
-            MessageBox.Show(this, "无法初始化工作台。请检查 WebView2 运行时。\n" + ex.Message,
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
+            BrowserFailed("无法初始化工作台，请检查 WebView2 运行时和本地目录的写入权限。");
         }
     }
 
     private async void OnRequest(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (IsDisposed || Disposing) return;
+        if (IsDisposed || Disposing || activeWeb == null || !ReferenceEquals(sender, activeWeb)) return;
         var page = navigation;
         try
         {
@@ -150,8 +240,9 @@ internal sealed class Workbench : Form
                 desktop ??= new DesktopService();
                 reply = await desktop.Handle(request);
             }
-            if (!IsDisposed && !Disposing && navigation == page && browser.CoreWebView2?.Source == site.Root.AbsoluteUri)
-                browser.CoreWebView2.PostWebMessageAsJson(reply);
+            if (!IsDisposed && !Disposing && navigation == page && activeWeb != null &&
+                ReferenceEquals(sender, activeWeb) && activeWeb.Source == site.Root.AbsoluteUri)
+                activeWeb.PostWebMessageAsJson(reply);
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or
             System.Runtime.InteropServices.COMException) { }
@@ -168,6 +259,13 @@ internal sealed class Workbench : Form
             return;
         }
         base.WndProc(ref m);
+        const int DisplayChanged = 0x007E, DpiChanged = 0x02E0, SettingChanged = 0x001A;
+        if (m.Msg is DisplayChanged or DpiChanged or SettingChanged && layer != null && !layoutQueued &&
+            IsHandleCreated && !Disposing)
+        {
+            layoutQueued = true;
+            BeginInvoke(() => { layoutQueued = false; RefreshLayer(); });
+        }
     }
 
     protected override void OnGotFocus(EventArgs e)
@@ -183,9 +281,8 @@ internal sealed class Workbench : Form
         catch (Win32Exception)
         {
             layoutTimer.Stop();
-            Unpin();
-            if (layer == null)
-                tray.ShowBalloonTip(4000, "桌面布局已变化", "已还原普通窗口，可重新固定。", ToolTipIcon.Info);
+            if (RestoreWindow())
+                Warn("桌面布局已变化", "已还原普通窗口，可重新固定。");
         }
     }
 
@@ -194,13 +291,14 @@ internal sealed class Workbench : Form
         if (layer == null) return;
         try
         {
+            layer.Refresh();
             layer.SetPaused(!layer.Paused);
             pause.Text = layer.Paused ? "显示固定工作台" : "暂时显示桌面图标";
             if (!layer.Paused) RefreshLayer();
         }
         catch (Win32Exception ex)
         {
-            tray.ShowBalloonTip(4000, "无法切换显示状态", ex.Message, ToolTipIcon.Warning);
+            if (RestoreWindow()) Warn("已还原普通窗口", ex.Message);
         }
     }
 
@@ -210,38 +308,63 @@ internal sealed class Workbench : Form
         if (MessageBox.Show(this, "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             != DialogResult.Yes) return;
+        Mount(null);
+    }
+
+    private void Mount(string? display)
+    {
+        if (!attach.Enabled || layer != null || IsDisposed || Disposing) return;
+        wasMaximized = WindowState == FormWindowState.Maximized;
         try
         {
             WindowState = FormWindowState.Normal;
-            layer = DesktopLayer.Attach(Handle);
+            layer = DesktopLayer.Attach(Handle, display);
             attach.Enabled = false;
             detach.Enabled = true;
             pause.Text = "暂时显示桌面图标";
             pause.Visible = true;
             layoutTimer.Start();
+            if (display == null && remember.Checked) SavePreference(true);
         }
         catch (Win32Exception ex)
         {
-            tray.ShowBalloonTip(4000, "固定失败，请使用普通窗口", ex.Message, ToolTipIcon.Warning);
+            if (wasMaximized) WindowState = FormWindowState.Maximized;
+            Warn("固定失败，请使用普通窗口", ex.Message);
         }
     }
 
     private void Unpin()
     {
-        if (layer == null) return;
+        if (RestoreWindow() && remember.Checked) SavePreference(true);
+    }
+
+    private bool RestoreWindow()
+    {
+        restoreDisplay = null;
+        if (layer == null)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+            return true;
+        }
         try
         {
             layer.Restore();
             layer = null;
             layoutTimer.Stop();
-            attach.Enabled = true;
+            attach.Enabled = !failed && activeWeb != null;
             detach.Enabled = false;
             pause.Visible = false;
+            if (wasMaximized) WindowState = FormWindowState.Maximized;
             Activate();
+            return true;
         }
         catch (Win32Exception ex)
         {
-            tray.ShowBalloonTip(4000, "还原失败，可重试或退出汐屿", ex.Message, ToolTipIcon.Warning);
+            layoutTimer.Stop();
+            Warn("还原失败，可从托盘重试", ex.Message);
+            return false;
         }
     }
 
@@ -249,9 +372,14 @@ internal sealed class Workbench : Form
     {
         if (disposing)
         {
+            activeWeb = null;
+            loading.Dispose();
+            wakeTimer.Dispose();
             layoutTimer.Dispose();
             desktop?.Dispose();
             tray.Dispose();
+            trayIcon.Dispose();
+            windowIcon.Dispose();
             menu.Dispose();
         }
         base.Dispose(disposing);

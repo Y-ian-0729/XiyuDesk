@@ -1,5 +1,12 @@
 using XiyuDesk;
 
+if (args is ["--wake-check", var key] && Guid.TryParseExact(key, "N", out _))
+{
+    using var second = new SessionInstance("desktop", false, "Test-" + key);
+    if (second.Primary || !second.SameMode) throw new InvalidOperationException("secondary host");
+    return;
+}
+
 int count = 0;
 void Check(bool actual, string name)
 {
@@ -37,3 +44,4 @@ DesktopChecks.Run(site);
 CatalogChecks.Run();
 OrganizerChecks.Run();
 LayerChecks.Run();
+HostChecks.Run();

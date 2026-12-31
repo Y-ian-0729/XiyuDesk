@@ -11,6 +11,7 @@ import {
   controlBadge,
   canSubmitSync,
   syncDialog,
+  connectionDialog,
   syncSelectionChanged,
   syncNow,
   connectSessions,
@@ -1579,6 +1580,12 @@ function act(key) {
     case 'continueSync':
     case 'stopTurn':
       return controlAction(key, p, { modal, esc, dismiss, notify })
+    case 'checkConnection':
+      if (isMirror()) return connectionDialog(modal, esc)
+      return
+    case 'refreshConnection':
+      dismiss()
+      return syncNow()
     case 'syncNow':
       return syncNow()
     case 'stopSync':

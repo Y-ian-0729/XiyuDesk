@@ -30,14 +30,28 @@ jobs:
       - run: npm test
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - run: dotnet restore windows/XiyuDesk.csproj --locked-mode
       - run: dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
       - run: dotnet run --project windows/tests/EndpointTests.csproj -c Release
       - run: ./windows/package.ps1
+      - name: Verify the shipped Windows package and exercise rollback
+        shell: pwsh
+        run: |
+          $archive = Get-Item artifacts/XiyuDesk-*-win-x64.zip
+          $package = Join-Path $env:RUNNER_TEMP 'XiyuDesk portable'
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive.FullName, $package)
+          $check = Start-Process -FilePath "$package\XiyuDesk.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode -eq 4) { Write-Warning 'This image lacks WebView2. Bundled runtimes started.' }
+          elseif ($check.ExitCode -ne 0) { throw "Portable launcher failed ($($check.ExitCode))" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/SetupChecks.ps1 -Package $package
+          if ($LASTEXITCODE) { throw 'Installation tests failed' }
+          ./windows/tests/SetupChecks.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: XiyuDesk-windows-x64
-          path: artifacts/XiyuDesk-*-win-x64.zip
+          path: |
+            artifacts/XiyuDesk-*-win-x64.zip
+            artifacts/XiyuDesk-*-win-x64.zip.sha256
           if-no-files-found: error
           compression-level: 0

@@ -1,18 +1,36 @@
 # 汐屿桌面 Windows 宿主
 
-宿主使用 .NET 8 WinForms 和 Microsoft Edge WebView2。默认打开可缩放的普通窗口。需要 Windows 10 22H2 或 Windows 11、.NET 8 桌面运行时（源码构建使用 .NET 8 SDK）和 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。使用普通用户账户运行。
+宿主使用 .NET 10 WinForms 和 Microsoft Edge WebView2。Windows x64 完整发行包附带 Node.js 与 .NET 桌面运行时。请使用普通用户账户运行，确保已安装 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
+
+## 便携使用与安装
+
+- **便携使用**　完整解压可信来源的发行包，双击根目录的 `XiyuDesk.exe`。`windows\XiyuDesk.exe` 是宿主组件，由启动器传入本地服务地址。
+- **安装**　双击解压目录内的 `install.cmd`，阅读提示并输入 `Y`。安装程序会按 `SHA256SUMS.txt` 逐个校验文件，将应用安装到 `%LOCALAPPDATA%\Programs\XiyuDesk`，并在当前用户的开始菜单创建「汐屿桌面」及「卸载汐屿桌面」。不需要管理员权限。安装后由你决定何时启动、是否安装 DSH 插件。
+- **更新**　先从托盘退出汐屿，备份设置与重要文件，再从解压好的新发行包运行 `install.cmd`。新文件全部通过校验后才会切换版本。若替换应用或创建快捷方式失败，安装程序会尝试回退到原版本。
+- **卸载**　从托盘退出汐屿，选择开始菜单里的「卸载汐屿桌面」，也可运行 `uninstall.cmd`。仅移除应用、配套快捷方式及匹配的登录启动项。若需同时移除独立安装的 DSH 插件，请先退出 DSH，再从安装目录执行 `.\install-bridge.cmd --remove`。
+
+本地设置、WebView2 配置和整理记录保存在 `%LOCALAPPDATA%\XiyuDesk`。更新和卸载都会保留这个目录与 DSH 会话。安装目录中额外添加或修改过的文件会保留在 `%LOCALAPPDATA%\Programs\.xiyu-old-<随机标识>` 下，请按提示检查。安装程序遇到未识别的同名目录、目录链接或已更改的管理记录时会停止。包内清单用于核对文件完整性，请另行确认发行包的来源。
+
+## 登录与重复启动
+
+安装版可在系统托盘菜单选择「登录时启动汐屿」，确认后仅为当前用户启用，默认关闭。它以普通桌面模式启动，可随时取消勾选。启动项位于 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `XiyuDesk` 值。其他命令占用同名启动项时不会覆盖。
+
+同一用户的同一 Windows 登录会话只运行一个工作台。再次手动启动会唤起原有窗口，保留当前内容和模式。若要切换预览、普通桌面或实时模式，请先退出原工作台再启动。登录启动遇到已有窗口时会静默退出。
 
 ## 构建与测试
 
-在仓库根目录执行以下命令。测试覆盖地址规则、桌面消息、应用库、Dock 存储、文件整理和桌面窗口层级。真实的文件操作仅发生在专用测试目录，启动应用使用模拟入口。
+从源码构建宿主需要 .NET 10 SDK。请在仓库根目录执行以下命令。测试使用独立目录、模拟窗口和虚拟快捷方式，覆盖消息校验、应用库、Dock、文件整理、固定与还原、跨进程唤起、偏好、安装更新与卸载回退。测试不会挂载真实桌面，也不会写入真实的登录启动项。
 
 ```powershell
 dotnet restore windows/XiyuDesk.csproj --locked-mode
 dotnet build windows/XiyuDesk.csproj -c Release --no-restore
 dotnet run --project windows/tests/EndpointTests.csproj -c Release
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/SetupChecks.ps1
 ```
 
-## 启动
+安装测试可选传入 `-Package <已解压的发行包目录>`，使用隔离目录额外演练一次完整安装和卸载。
+
+## 源码预览
 
 按仓库首页的说明启动汐屿本地服务。将下方示例端口替换为本次启动时输出的端口，保留结尾的斜杠。
 
@@ -20,13 +38,13 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 dotnet run --project windows/XiyuDesk.csproj -c Release --no-build -- http://127.0.0.1:51632/
 ```
 
-- 仅接受一个参数，格式为 `http://127.0.0.1:<端口>/`。请只传入本机汐屿服务的地址。服务更换端口后需要重新启动宿主。
+- 预览时传入一个参数，格式为 `http://127.0.0.1:<端口>/`。请只传入本机汐屿服务的地址。服务更换端口后需要重新启动宿主。单独传入 `--check` 可检查宿主是否找到 WebView2 运行时，此时不会打开窗口。
 - WebView2 仅允许同源网页导航，禁止新窗口、外部协议、下载和外部拖入。媒体请求可使用同源的本地 Blob。服务停止后，托盘菜单中的「重新加载」可重试原地址。
 - WebView2 配置位于 `%LOCALAPPDATA%\XiyuDesk\WebView2`。宿主不管理 Node 进程，退出时不会终止独立启动的服务。
 
 ## 应用库和桌面操作
 
-通过 `start.cmd` 或 `start-live.cmd` 启动时，本地服务和宿主使用同一次启动的随机值校验 WebView2 消息，限定在工作台根页面。手工传入一个 URL 启动宿主只提供预览。浏览器和 DSH 静态插件没有原生操作通道。启动应用和移动文件均由宿主处理。
+通过根目录的 `XiyuDesk.exe`、`start.cmd` 或 `start-live.cmd` 启动时，本地服务和宿主使用同一次启动的随机值校验 WebView2 消息，限定在工作台根页面。手工传入一个 URL 启动宿主只提供预览。浏览器和 DSH 静态插件没有原生操作通道。启动应用和移动文件均由宿主处理。
 
 - 工作台从 Windows 应用文件夹读取应用名称和标识，按需提取图标。只接受当前应用列表中已有的标识，启动由 Windows 处理。窗口是否真正打开还取决于目标应用。
 - 桌面文件由宿主从当前用户的桌面目录生成清单。页面只回传本次清单的标识和勾选项。移动前核对文件信息，按文件句柄执行同盘重命名，禁止覆盖目标。每次整理前先写入恢复记录。
@@ -39,6 +57,13 @@ dotnet run --project windows/XiyuDesk.csproj -c Release --no-build -- http://127
 1. 把工作台拖到目标显示器，右键单击托盘里的「汐屿桌面」，选择「固定到桌面并交互」并确认。
 2. 工作台位于 Explorer 的桌面图标上方、普通窗口下方。可直接点击、拖动和输入，桌面图标的原位置不会改变。宿主会定期检查显示器工作区，尽量跟随屏幕和任务栏布局调整。
 3. 选择「暂时显示桌面图标」可隐藏工作台，选择「显示固定工作台」继续操作。双击托盘图标或选择「还原普通窗口」可解除固定。选择「退出汐屿」关闭宿主。
-4. 宿主只调整自身窗口，不注册开机启动或全局键盘钩子。桌面视图不可用或 DPI 模式不兼容时会保留普通窗口。若 Explorer 重启后显示异常，可退出后重新启动。
+4. 可在托盘选择「记住固定状态」并确认。下次启动只尝试一次，在原显示器上恢复固定。暂时显示图标不会清除这一偏好。若要取消自动固定，取消勾选或手动还原普通窗口。宿主只把偏好和显示器标识的摘要写入 `%LOCALAPPDATA%\XiyuDesk\window-v1.json`。固定偏好不会开启会话同步或双向交互。
+
+## 异常恢复
+
+- 显示器断开、桌面视图变化或 DPI 模式不兼容时，工作台会尝试保留当前网页并还原至可见窗口。若 Explorer 重启时销毁了窗口，宿主会尝试打开一次普通恢复窗口。宿主只调整自身窗口，不使用全局键盘钩子。
+- 暂时无响应时请先等待。如果需要，可在托盘选择「重新加载」。手动重新加载会清除当前页面的临时草稿。
+- 若 WebView2 进程退出、初始化超时或本地服务连接失败，可在恢复窗口选择「重新打开工作台」。恢复只打开首页，不会自动重发消息、重复审批或重新执行文件操作。未保存的草稿可能丢失。已提交的任务可能仍在执行，请先核对 DSH 会话或文件状态。
+- 如果本地服务已停止，请从托盘退出后重新启动汐屿。若仍无法打开，请检查 WebView2 运行时以及当前用户对本地配置目录的写入权限。
 
 桌面层借鉴 [dsh-desktop-mode 的窗口挂载思路](https://github.com/wellorbetter/dsh-desktop-mode/blob/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2/tools/native/dsh-desktop-input.cs)。宿主独立实现。自动化测试使用独立窗口模拟桌面与图标层，实际体验可能随 Explorer 版本和显示器设置而异。关于跨进程窗口的 DPI 限制和浏览器能力收敛，参见 [SetParent 文档](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setparent) 与 [WebView2 宿主开发指南](https://learn.microsoft.com/microsoft-edge/webview2/concepts/security)。

@@ -47,7 +47,13 @@ app.listen(port, '127.0.0.1', () => {
     {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
       stdio: 'inherit',
-      env: { ...process.env, XIYU_DESKTOP_TOKEN: desktopToken, XIYU_SYNC_TOKEN: syncToken },
+      env: {
+        ...process.env,
+        XIYU_DESKTOP_TOKEN: desktopToken,
+        XIYU_SYNC_TOKEN: syncToken,
+        XIYU_DESKTOP_MODE: live ? 'live' : 'desktop',
+        XIYU_AUTOSTART: process.argv.includes('--autostart') ? '1' : '0',
+      },
       // The packaged child is the interactive WinForms window. Hide only the SDK console.
       windowsHide: !packaged,
     },

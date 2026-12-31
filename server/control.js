@@ -37,7 +37,11 @@ export function controlSession(root, bridge = localBridge({ root })) {
   }
   return {
     revoke,
-    async inspect(selected, cache, items) {
+    async inspect(selected, cache, items, fallback = null) {
+      if (fallback && fallback !== 'UNSUPPORTED') {
+        revoke()
+        return offline(selected, fallback)
+      }
       if (binding?.id !== selected) revoke()
       const now = epoch
       const match = selected && [...cache].find(([, r]) => r.id === selected && r.meta && !r.retryOnce)
@@ -47,8 +51,14 @@ export function controlSession(root, bridge = localBridge({ root })) {
       }
       const source = match ? match[1].source : null
       try {
-        const { instance, state, waiting = [] } = await bridge.inspect(source)
+        const { instance, state, info, waiting = [] } = await bridge.inspect(source)
         if (now !== epoch) return offline(selected, 'STALE')
+        // A host that advertised its own directory but failed to authorize or
+        // decode it must not grant writes against an independent log snapshot.
+        if (fallback && info?.features?.catalog) {
+          revoke()
+          return offline(selected, fallback)
+        }
         if (waiting.length) {
           const pending = new Set(waiting)
           const ids = new Set([...cache.values()].filter((r) => pending.has(r.source)).map((r) => r.id))
@@ -58,17 +68,31 @@ export function controlSession(root, bridge = localBridge({ root })) {
               item.state = 0
             }
         }
-        if (!source) return { online: true, selected: null, grant: null }
+        if (!source) return { online: true, selected: null, grant: null, info }
+        if (match[1].instance && match[1].instance !== instance) {
+          revoke()
+          return offline(selected, 'STALE')
+        }
         if (
           binding?.instance !== instance ||
           binding?.source !== source ||
+          binding.path !== match[0] ||
+          JSON.stringify(binding.info) !== JSON.stringify(info) ||
           binding?.expires < Date.now()
         ) {
-          binding = { id: selected, instance, source, path: match[0], grant: randomUUID() }
+          binding = {
+            id: selected,
+            instance,
+            source,
+            info,
+            api: !!match[1].instance,
+            path: match[0],
+            grant: randomUUID(),
+          }
         }
         binding.expires = Date.now() + 30000
         binding.state = state
-        return { ...state, online: true, selected, grant: binding.grant }
+        return { ...state, online: true, selected, grant: binding.grant, info }
       } catch (e) {
         if (now === epoch) revoke()
         return offline(selected, safeCode(e, 'OFFLINE'))
@@ -79,18 +103,27 @@ export function controlSession(root, bridge = localBridge({ root })) {
       if (!target || target.id !== selected || target.grant !== grant || target.expires < Date.now())
         throw problem('STALE')
       if (acting) throw problem('BUSY')
+      if (target.info && !target.info.features[command.kind]) throw problem('UNSUPPORTED')
       const { state } = target
       if (
         (command.kind === 'stop' && (!state.running || command.runId !== state.runId)) ||
+        (command.kind === 'resumeQueue' && (state.running || state.queueId !== command.queueId)) ||
         (command.kind === 'continue' && !state.canContinue) ||
         (command.kind === 'approval' && !state.approvals.some((p) => p.id === command.approvalId))
       )
         throw problem('STALE')
       acting = true
       try {
-        const found = await findSessions(root).catch(() => null)
-        if (target !== binding || cancelled() || !found?.files.some((f) => f.path === target.path))
-          throw problem('STALE')
+        const stillPresent = target.api
+          ? await bridge.catalog().then(
+              (r) => r.instance === target.instance && r.items.some((p) => p.id === target.source),
+              () => false,
+            )
+          : await findSessions(root).then(
+              (r) => r.files.some((f) => f.path === target.path),
+              () => false,
+            )
+        if (target !== binding || cancelled() || !stillPresent) throw problem('STALE')
         // A host restart invalidates all run IDs, approvals and selection grants.
         // No automatic retry, even when the result transport disconnects.
         return await bridge.perform(target.source, command, target.instance)

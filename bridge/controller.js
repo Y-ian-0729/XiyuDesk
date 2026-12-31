@@ -1,6 +1,6 @@
-// DSH Desktop / web-app 0.3.0-rc.4. Keep the host's event transport private
+// DSH Desktop / web-app 0.3.0-rc.4 and 0.4.0-rc.2. Keep the host transport private
 // to this plugin. Only typed user actions can reach the original session.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { problem as failed, uuid, validCommand } from './protocol.js'
 
 export const inject = [
@@ -14,6 +14,7 @@ export const inject = [
 const accepted = { accepted: true }
 const approval = 'approval/request'
 const resultMethod = '$events/result'
+const userInput = (item) => item?.placement === 'queued' || item?.placement === 'steering'
 async function* emptyUplink() {}
 const errors = new Map([
   ['session/not-found', 'NOT_FOUND'],
@@ -30,6 +31,54 @@ async function host(action) {
   } catch (error) {
     // Host failures can contain private paths, content or physical Session IDs.
     throw failed(errors.get(error?.code) ?? 'UNSUPPORTED')
+  }
+}
+
+// state.queue is null on a cold Agent. Only an exact projection at the same
+// cursor can describe that inbox. Cached migration hints are never actionable.
+function coldQueue(state, snapshot) {
+  if (
+    state.active !== false ||
+    !Number.isSafeInteger(state.cursor) ||
+    snapshot?.kind !== 'sequenced' ||
+    snapshot.asOfSeq !== state.cursor
+  )
+    return []
+  const inbox = snapshot.values?.inbox
+  const turns = inbox?.['next-turn']
+  const steps = inbox?.['next-step']
+  if (!Array.isArray(turns) || !Array.isArray(steps)) return []
+  const item = (message, placement) => ({
+    id: message?.id,
+    placement,
+    content: message?.content,
+    rpcId: message?.source?.rpcId,
+  })
+  return [
+    ...turns.map((message) => item(message, 'queued')),
+    ...steps.map((message) => item(message, message?.source?.kind === 'user' ? 'steering' : 'context')),
+  ]
+}
+
+// Bind the entire ordered queue, including context and edits in place. Neither
+// message IDs nor queued content are returned to the renderer or retained here.
+function queueStamp(queue, cursor) {
+  if (queue.length > 1024 || !Number.isSafeInteger(cursor)) return null
+  const hash = createHash('sha256').update(String(cursor))
+  try {
+    for (const item of queue) {
+      if (
+        typeof item?.id !== 'string' ||
+        !item.id ||
+        !['queued', 'steering', 'context'].includes(item.placement) ||
+        !Array.isArray(item.content)
+      )
+        return null
+      hash.update(JSON.stringify([item.id, item.placement, item.rpcId, item.content]))
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
   }
 }
 
@@ -172,12 +221,19 @@ export function createController(ctx) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const runs = new Map()
+  const queues = new Map()
   const busy = new Set()
   const receipts = new Map()
+  const invalidate = ({ agent }) => {
+    runs.delete(agent.id)
+    queues.delete(agent.id)
+  }
   const off = [
-    ctx.on('agent/disposed', ({ agent }) => runs.delete(agent.id)),
-    ctx.on('agent/status', ({ agent }) => runs.delete(agent.id)),
+    ctx.on('agent/created', invalidate),
+    ctx.on('agent/disposed', invalidate),
+    ctx.on('agent/status', invalidate),
     ctx.on('session/event', (session, event) => {
+      queues.delete(session.id)
       // A single 'running' interval may cover several consecutive queued turns.
       if (event.type === 'turn/start' || event.type === 'turn/end') runs.delete(session.id)
       if (event.type === 'approval/decided') {
@@ -190,6 +246,9 @@ export function createController(ctx) {
   function check(sessionId) {
     if (signal.aborted) throw failed('STALE')
     if (typeof sessionId !== 'string' || !sessionId) throw failed('INVALID')
+    const policy = ctx.remoteAccess
+    if (policy !== undefined && policy?.allows?.({ kind: 'session', id: sessionId }) !== true)
+      throw failed('DENIED')
     const agent = ctx.agents.get(sessionId)
     const header = agent?.session.header
     if (
@@ -242,12 +301,40 @@ export function createController(ctx) {
   async function inspect(sessionId) {
     check(sessionId)
     const state = await host(() => controller.state({ sessionId }, signal))
-    const queued = state.queue?.filter((item) => item.placement !== 'context').length ?? 0
+    if (
+      typeof state?.running !== 'boolean' ||
+      !Array.isArray(state.pendingInput) ||
+      (state.queue != null && !Array.isArray(state.queue))
+    )
+      throw failed('UNSUPPORTED')
     const pendingInput = state.pendingInput.length > 0
+    const idle = !state.running && !pendingInput
+    let snapshot
+    if (idle && !state.queue?.some(userInput) && typeof controller.projections === 'function')
+      snapshot = await host(() => controller.projections({ sessionId }, signal)).catch(() => null)
+    const queue = state.queue ?? coldQueue(state, snapshot)
+    const queued = queue.filter(userInput).length
     let runId = null,
+      queueId = null,
       canContinue = false,
       approvals = []
     const agent = check(sessionId)
+    const resumable =
+      idle &&
+      queued > 0 &&
+      typeof controller.resumeQueue === 'function' &&
+      (agent ? agent.status === 'idle' && state.active === true : state.active === false)
+    const stamp = resumable && queueStamp(queue, state.cursor)
+    if (stamp) {
+      const now = Date.now()
+      for (const [key, token] of queues) if (token.expires <= now) queues.delete(key)
+      const previous = queues.get(sessionId)
+      if (previous?.stamp === stamp && previous.agent === agent) queueId = previous.id
+      else {
+        queueId = randomUUID()
+        queues.set(sessionId, { agent, id: queueId, stamp, expires: now + 30000 })
+      }
+    } else queues.delete(sessionId)
     if (state.running && agent?.status === 'running') {
       let run = runs.get(sessionId)
       if (run?.agent !== agent) {
@@ -264,12 +351,29 @@ export function createController(ctx) {
         }
       } else run.cards.clear()
       current(sessionId, run)
-    } else if (!state.running && !queued && !pendingInput) {
-      const snapshot = await host(() => controller.projections({ sessionId }, signal))
+    } else if (idle && !queued) {
       const ending = snapshot?.values?.conversationContinuation
       canContinue = snapshot?.kind === 'sequenced' && Number.isSafeInteger(ending) && ending >= 0
     }
-    return { running: state.running, queued, pendingInput, canContinue, approvals, runId }
+    return { running: state.running, queued, pendingInput, canContinue, approvals, runId, queueId }
+  }
+
+  async function resumeQueue(sessionId, queueId) {
+    if (typeof controller.resumeQueue !== 'function') throw failed('UNSUPPORTED')
+    const token = queues.get(sessionId)
+    if (!token || token.id !== queueId || token.expires <= Date.now()) throw failed('STALE')
+    const latest = await inspect(sessionId)
+    if (
+      latest.queueId !== queueId ||
+      queues.get(sessionId) !== token ||
+      token.expires <= Date.now() ||
+      check(sessionId) !== token.agent
+    )
+      throw failed('STALE')
+    queues.delete(sessionId)
+    const receipt = await host(() => controller.resumeQueue({ sessionId }))
+    if (receipt?.accepted !== true) throw failed('UNSUPPORTED')
+    return accepted
   }
 
   async function answer(sessionId, run, command) {
@@ -325,6 +429,8 @@ export function createController(ctx) {
     try {
       const run = runs.get(sessionId)
       switch (command?.kind) {
+        case 'resumeQueue':
+          return await resumeQueue(sessionId, command.queueId)
         case 'stop':
           current(sessionId, run)
           if (run.id !== command.runId) throw failed('STALE')
@@ -359,8 +465,14 @@ export function createController(ctx) {
     // Project only membership for sidebar badges. Opening a card still requires
     // full event replay and correlation in the selected session.
     waiting() {
-      const pending = ctx.typertGateway.getPendingRemoteEvents()
-      return [...new Set(pending.filter((p) => p.event === approval).map((p) => p.agentId))].slice(
+      let pending
+      try {
+        pending = ctx.typertGateway?.getPendingRemoteEvents?.()
+      } catch {
+        return []
+      }
+      if (!Array.isArray(pending)) return []
+      return [...new Set(pending.filter((p) => p?.event === approval).map((p) => p.agentId))].slice(
         0,
         256,
       )
@@ -369,6 +481,7 @@ export function createController(ctx) {
       lifetime.abort()
       for (const remove of off.splice(0)) remove()
       runs.clear()
+      queues.clear()
     },
   }
 }

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { localBridge } from '../bridge/channel.js'
 import { controlSession, validAction } from './control.js'
 import { fields, safeCode, uuid } from '../bridge/protocol.js'
 import { defaultSessionRoot, findSessions, readSession } from './session-reader.js'
-import { publicEvent } from './public-events.js'
+import { publicEvent, hidden, visible as publicRow } from '../bridge/public-events.js'
 import { projectEvents } from '../web/sessions.js'
 
 const send = (res, status, data) => {
@@ -38,11 +39,14 @@ async function selection(req) {
 // context, request headers, streams and private reasoning never enter the response.
 function project(log) {
   const { header, events, partial } = log
-  if (['subagent', 'side'].includes(header.origin) || header.delegationDepth > 0) return null
-  let model = ''
+  if (hidden(header) || ['subagent', 'side'].includes(header.origin) || header.delegationDepth > 0)
+    return null
+  let model =
+    typeof header.model === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(header.model) ? header.model : ''
   const safe = []
   for (const row of events) {
     if (row?.type === 'request/context') {
+      if (!publicRow(row)) continue
       const value = row.data?.model
       if (typeof value === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(value)) model = value
       continue
@@ -66,22 +70,100 @@ function project(log) {
 // snapshot, so retries and partial writes cannot double count tokens.
 export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, bridge }) {
   if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid session channel')
+  bridge ??= localBridge({ root })
   const control = controlSession(root, bridge)
+  // A successful host read replaces the projection cache. Remember failed
+  // disk fingerprints separately so the next poll doesn't switch straight back.
+  const unreadable = new Map()
   let cache = new Map(),
     generation = 0,
+    retryCatalog = null,
     expires,
     busy = false
   const clear = () => {
     control.revoke()
     generation++
     cache.clear()
+    unreadable.clear()
+    retryCatalog = null
     clearTimeout(expires)
   }
-  async function poll({ selected, version }, cancelled) {
+  // DSH's session controller is the stable read boundary when available.
+  // Never interpret a different log schema as v4. A legacy host still works
+  // with the local reader. Read-only mode prefers the disk without contacting
+  // the host unless that source is missing or cannot be decoded.
+  async function discover(dual) {
+    let fallback = null
+    const local = async () => ({ ...(await findSessions(root)), source: 'disk', fallback })
+    const official = async () => {
+      const { items, instance } = await bridge.catalog()
+      const files = items.map((p) => {
+        if (
+          typeof p.id !== 'string' ||
+          !p.id ||
+          p.id.length > 256 ||
+          typeof p.stamp !== 'string' ||
+          !Number.isSafeInteger(p.modified) ||
+          p.modified < 0 ||
+          p.modified > 8640000000000000
+        )
+          throw new Error()
+        return {
+          path: 'host:' + p.id,
+          sessionId: p.id,
+          stamp: instance + ':' + p.stamp,
+          instance,
+          modified: p.modified,
+          pinned: !!p.pinned,
+        }
+      })
+      return { files, skipped: 0, source: 'host', fallback: null }
+    }
+    if (retryCatalog && retryCatalog.until > Date.now()) {
+      const disk = await local().catch(() => null)
+      if (disk?.files.length) return { ...disk, fallback: retryCatalog.code }
+    }
+    if (dual) {
+      try {
+        return await official()
+      } catch (error) {
+        fallback = safeCode(error, 'UNSUPPORTED')
+      }
+      return local()
+    }
+    let disk
+    try {
+      disk = await local()
+    } catch (error) {
+      try {
+        return await official()
+      } catch {
+        throw error
+      }
+    }
+    if (
+      !disk.files.length ||
+      disk.skipped ||
+      disk.files.some((f) => unreadable.get(f.path) === f.stamp)
+    ) {
+      try {
+        const remote = await official()
+        if (remote.files.length) return remote
+      } catch {}
+    }
+    return disk
+  }
+  async function poll({ selected, version, control: dual }, cancelled, alternate) {
     const epoch = generation
-    const found = await findSessions(root)
+    const found = alternate ?? (await discover(dual))
+    const previous = new Map(
+      [...cache.values()].filter((r) => r.source && r.meta).map((r) => [r.source, r]),
+    )
+    const byPath = new Map([...cache].filter(([, r]) => r.source).map(([k, v]) => [k, v]))
     const files = found.files.slice()
-    const active = files.findIndex((f) => cache.get(f.path)?.id === selected)
+    const active = files.findIndex(
+      (f) => (byPath.get(f.path) ?? previous.get(f.sessionId))?.id === selected,
+    )
     if (active > 0) files.unshift(files.splice(active, 1)[0])
     const next = new Map(),
       items = []
@@ -90,6 +172,8 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
       loaded = 0,
       detail = null
     const seen = new Set()
+    let historyFailure = null
+    const started = Date.now()
     for (const file of files) {
       if (epoch !== generation || cancelled()) return null
       let record = cache.get(file.path)
@@ -99,20 +183,36 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
         (record?.failed && Date.now() > record.retry)
       const needsDetail = record?.id === selected && record?.version !== version
       if (changed || needsDetail) {
-        if (loaded >= batch) {
+        if (loaded >= batch || (loaded > 0 && Date.now() - started > 700)) {
           remaining++
           if (record) next.set(file.path, record)
           continue
         }
         loaded++
         try {
-          const log = await readSession(root, file)
+          const log = file.instance
+            ? await bridge.history(file.sessionId, file.instance)
+            : await readSession(root, file)
           const value = project(log)
-          const id = record?.source === log.header.id ? record.id : randomUUID()
+          if (value && file.instance && log.partial) {
+            value.meta.truncated = true
+            value.meta.partial = false
+          }
+          const id = previous.get(log.header.id)?.id ?? randomUUID()
           const rev = changed ? randomUUID() : record.version
-          record = { source: log.header.id, id, stamp: file.stamp, version: rev, meta: value?.meta }
+          record = {
+            source: log.header.id,
+            id,
+            stamp: file.stamp,
+            instance: file.instance,
+            version: rev,
+            meta: value?.meta,
+          }
           if (value && selected === id) detail = { id, version: rev, ...value.detail }
-        } catch {
+        } catch (error) {
+          if (file.instance && (!historyFailure || previous.get(file.sessionId)?.id === selected)) {
+            historyFailure = { code: safeCode(error, 'UNSUPPORTED'), id: file.sessionId }
+          }
           // An append can race the read after enumeration. Keep the last
           // good snapshot for one poll so an active draft does not disappear.
           if (record?.meta && !record.retryOnce) {
@@ -145,10 +245,27 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
       })
     }
     if (epoch !== generation || cancelled()) return null
+    if (historyFailure && (!items.length || previous.get(historyFailure.id)?.id === selected)) {
+      const disk = await findSessions(root).catch(() => null)
+      if (epoch !== generation || cancelled()) return null
+      if (disk?.files.some((file) => file.sessionId === historyFailure.id)) {
+        control.revoke()
+        retryCatalog = { until: Date.now() + 15000, code: historyFailure.code }
+        return poll({ selected, version, control: dual }, cancelled, {
+          ...disk,
+          source: 'disk',
+          fallback: historyFailure.code,
+        })
+      }
+    }
     if (detail && !items.some((p) => p.id === detail.id)) detail = null
+    if (found.source === 'disk') {
+      unreadable.clear()
+      for (const [path, record] of next) if (record.failed) unreadable.set(path, record.stamp)
+    }
     cache = next
     items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.modified - a.modified)
-    return { items, skipped, remaining, detail }
+    return { items, skipped, remaining, detail, source: found.source, fallback: found.fallback }
   }
   return {
     clear,
@@ -190,6 +307,7 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
             selected,
             tracked ? cache : new Map(),
             snapshot.items,
+            snapshot.fallback,
           )
           if (before !== generation) return send(res, 409, { code: 'STALE' })
         }

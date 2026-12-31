@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace XiyuDesk;
 
@@ -26,6 +28,7 @@ internal sealed class DesktopLayer
     private Rectangle lastArea;
 
     public bool Paused { get; private set; }
+    public string? DisplayId { get; private set; }
 
     private DesktopLayer(nint window, nint view, string? monitor)
     {
@@ -39,12 +42,33 @@ internal sealed class DesktopLayer
             throw new Win32Exception("工作台已挂载，请先还原窗口。");
     }
 
-    public static DesktopLayer Attach(nint window)
+    public static DesktopLayer Attach(nint window) => Attach(window, null);
+
+    public static DesktopLayer Attach(nint window, string? restoreDisplay)
     {
         var view = FindDesktopView();
         if (view == 0) throw new Win32Exception("未找到 Explorer 的桌面视图。");
         var screen = Screen.FromHandle(window);
-        return AttachTo(window, view, screen.WorkingArea, screen.DeviceName);
+        if (restoreDisplay != null)
+        {
+            var matches = Screen.AllScreens.Where(s => DisplayKey(s) == restoreDisplay).ToArray();
+            if (matches.Length != 1) throw new Win32Exception("上次固定的显示器不可用。");
+            screen = matches[0];
+        }
+        var key = DisplayKey(screen);
+        var layer = AttachTo(window, view, screen.WorkingArea, screen.DeviceName);
+        layer.DisplayId = key;
+        return layer;
+    }
+
+    // DISPLAY1 can refer to a different monitor after reboot. Only remember a
+    // digest of the monitor interface path, never default to a different screen.
+    private static string? DisplayKey(Screen screen)
+    {
+        var device = new DisplayDevice { Size = Marshal.SizeOf<DisplayDevice>() };
+        if (!EnumDisplayDevicesW(screen.DeviceName, 0, ref device, 1) ||
+            string.IsNullOrWhiteSpace(device.Id)) return null;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(device.Id.ToUpperInvariant())));
     }
 
     internal static DesktopLayer AttachTo(nint window, nint view, Rectangle area, string? monitor = null)
@@ -84,15 +108,21 @@ internal sealed class DesktopLayer
     {
         // A monitor to the left can change the virtual desktop origin without
         // changing the target screen's work area. Retain the selected monitor.
-        var area = monitor == null ? lastArea :
-            (Screen.AllScreens.FirstOrDefault(s => s.DeviceName == monitor) ?? Screen.FromHandle(window)).WorkingArea;
-        Refresh(area);
+        if (monitor == null) { Refresh(lastArea); return; }
+        var screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == monitor);
+        if (screen == null || (DisplayId != null && DisplayKey(screen) != DisplayId))
+            throw new Win32Exception("目标显示器已断开或更换。");
+        if (FindDesktopView() != view ||
+            !AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(view), GetWindowDpiAwarenessContext(window)))
+            throw new Win32Exception("桌面视图或 DPI 模式已变化。");
+        Refresh(screen.WorkingArea);
     }
 
     internal void Refresh(Rectangle area)
     {
         if (GetParent(window) != view) throw new Win32Exception("桌面视图已更改。");
-        if (Paused) return;
+        if (area.Width <= 0 || area.Height <= 0) throw new Win32Exception("显示器工作区不可用。");
+        if (Paused) { lastArea = area; return; }
         if (!GetWindowRect(window, out var actual)) throw new Win32Exception();
         if (area != lastArea || area != Rectangle.FromLTRB(actual.Left, actual.Top, actual.Right, actual.Bottom))
             Place(area, 0);
@@ -123,10 +153,20 @@ internal sealed class DesktopLayer
         // the desktop HWND until this style change has completed.
         SetStyle(originalStyle & ~Visible);
         if (GetParent(window) != 0) throw new Win32Exception("未能还原普通窗口。");
-        var b = originalBounds;
+        var b = Rectangle.FromLTRB(originalBounds.Left, originalBounds.Top, originalBounds.Right, originalBounds.Bottom);
+        if (monitor != null) b = Fit(b, Screen.FromRectangle(b).WorkingArea);
         var visibility = (originalStyle & Visible) != 0 ? Show : Hide;
-        if (!SetWindowPos(window, Top, b.Left, b.Top, b.Right - b.Left, b.Bottom - b.Top,
+        if (!SetWindowPos(window, Top, b.Left, b.Top, b.Width, b.Height,
                 FrameChanged | NoActivate | NoZOrder | visibility)) throw new Win32Exception();
+    }
+
+    internal static Rectangle Fit(Rectangle bounds, Rectangle area)
+    {
+        if (area.Width <= 0 || area.Height <= 0) return bounds;
+        int width = Math.Clamp(bounds.Width, 1, area.Width);
+        int height = Math.Clamp(bounds.Height, 1, area.Height);
+        return new(Math.Clamp(bounds.Left, area.Left, area.Right - width),
+            Math.Clamp(bounds.Top, area.Top, area.Bottom - height), width, height);
     }
 
     private void Reparent(nint parent)
@@ -172,6 +212,19 @@ internal sealed class DesktopLayer
         public int Left, Top, Right, Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+        public uint State;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool EnumDisplayDevicesW(string screen, int index, ref DisplayDevice device, uint flags);
     [DllImport("user32.dll")] private static extern nint GetShellWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]

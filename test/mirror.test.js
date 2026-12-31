@@ -260,7 +260,15 @@ test('a DSH restart prevents an old workbench grant being used against a new hos
   const focus = { selected, version: null, control: true }
   assert.equal((await read(focus)).control.code, 'OFFLINE')
   const options = { directory, root }
-  const old = await startChannel({ inspect: idle }, options)
+  const old = await startChannel(
+    {
+      inspect: idle,
+      perform() {
+        throw Error('Do not deliver to stopped host')
+      },
+    },
+    options,
+  )
   t.after(() => old.close())
   const { grant } = (await read(focus)).control
   const live = await startChannel(

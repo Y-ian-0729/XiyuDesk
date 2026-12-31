@@ -111,3 +111,50 @@
 .sync-entry .textbtn[data-act='controlMode'] {
   color: var(--blue);
 }
+
+button.sync-light {
+  padding: 4px 0;
+}
+button.sync-light:hover {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.sync-diagnosis {
+  white-space: normal;
+}
+.sync-diagnosis .row {
+  padding: 6px 0;
+  color: var(--muted);
+}
+.sync-diagnosis strong {
+  font-weight: 500;
+  color: #f0f6ff;
+}
+.sync-diagnosis p {
+  margin: 15px 0;
+  color: var(--muted);
+  font-size: 16px;
+}
+.sync-features {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.sync-features div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #06162966;
+  border: 1px solid #83b4fc24;
+  border-radius: 12px;
+  padding: 7px 15px;
+  font-size: 16px;
+}
+.sync-features span {
+  color: var(--orange);
+  font-size: 15px;
+}
+.sync-features .ok {
+  color: var(--mint);
+}

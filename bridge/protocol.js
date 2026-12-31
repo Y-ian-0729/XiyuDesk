@@ -21,6 +21,8 @@ export function validCommand(c) {
       )
     case 'continue':
       return fields(c, ['kind', 'requestId']) && uuid(c.requestId)
+    case 'resumeQueue':
+      return fields(c, ['kind', 'queueId']) && uuid(c.queueId)
     case 'stop':
       return fields(c, ['kind', 'runId']) && uuid(c.runId)
     case 'approval':
@@ -35,7 +37,17 @@ export function validCommand(c) {
 }
 export const problem = (code) => Object.assign(new Error(code), { code })
 export const safeCode = (error, fallback = 'UNKNOWN') =>
-  ['NOT_FOUND', 'STALE', 'UNSUPPORTED', 'BUSY', 'INVALID', 'DENIED', 'OFFLINE'].includes(error?.code)
+  [
+    'NOT_FOUND',
+    'STALE',
+    'UNSUPPORTED',
+    'BUSY',
+    'INVALID',
+    'DENIED',
+    'OFFLINE',
+    'INCOMPATIBLE',
+    'MISMATCH',
+  ].includes(error?.code)
     ? error.code
     : fallback
 export function stateOf(value) {
@@ -66,6 +78,7 @@ export function stateOf(value) {
     running: value.running,
     runId: value.runId,
     queued: value.queued,
+    queueId: uuid(value.queueId) ? value.queueId : null,
     canContinue: value.canContinue,
     pendingInput: value.pendingInput === true,
     approvals,

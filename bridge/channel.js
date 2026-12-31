@@ -8,6 +8,8 @@ import { join, relative, resolve } from 'node:path'
 import { lstat, readFile, mkdir, rename, unlink, writeFile, realpath } from 'node:fs/promises'
 import { fields, problem, safeCode, stateOf, uuid, validCommand } from './protocol.js'
 
+import { advertised, compatible, protocol } from './compatibility.js'
+
 const secret = () => randomBytes(32).toString('hex')
 const home = () => join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'XiyuDesk')
 const descriptor = (dir) => join(dir, 'dsh-bridge-v1.json')
@@ -56,10 +58,11 @@ async function readEndpoint(dir, root) {
     data.port < 1 ||
     data.port > 65535 ||
     ![data.greeting, data.key].every((v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) ||
-    typeof data.root !== 'string' ||
-    relative(data.root, resolve(root)) !== ''
+    typeof data.root !== 'string'
   )
     throw problem('OFFLINE')
+  if (relative(data.root, resolve(root)) !== '') throw problem('MISMATCH')
+  if (data.protocol !== undefined && data.protocol !== protocol) throw problem('INCOMPATIBLE')
   return data
 }
 const validSession = (id) =>
@@ -67,15 +70,26 @@ const validSession = (id) =>
 async function dispatch(api, request, key) {
   if (request?.key !== key) throw problem('DENIED')
   if (request.sessionId !== null && !validSession(request.sessionId)) throw problem('INVALID')
+  const info = advertised(api)
+  if (fields(request, ['key', 'sessionId', 'read'])) {
+    if (!info.features.catalog) throw problem('UNSUPPORTED')
+    if (request.read === 'catalog' && request.sessionId === null)
+      return { items: await api.list(), info }
+    if (request.read === 'history' && request.sessionId)
+      return { log: await api.history(request.sessionId), info }
+    throw problem('INVALID')
+  }
   if (fields(request, ['key', 'sessionId'])) {
     const state =
       request.sessionId === null ? { ready: true } : stateOf(await api.inspect(request.sessionId))
-    const waiting = api.waiting?.() ?? []
-    return { ...state, waiting: waiting.filter(validSession).slice(0, 256) }
+    if (!info.features.approval && state.approvals) state.approvals = []
+    const waiting = info.features.approval ? (api.waiting?.() ?? []) : []
+    return { ...state, info, waiting: waiting.filter(validSession).slice(0, 256) }
   }
   if (!request.sessionId) throw problem('INVALID')
   if (!fields(request, ['key', 'sessionId', 'command']) || !validCommand(request.command))
     throw problem('INVALID')
+  if (!info.features[request.command.kind]) throw problem('UNSUPPORTED')
   const response = await api.perform(request.sessionId, request.command)
   if (response?.accepted !== true) throw problem('UNKNOWN')
   return { accepted: true }
@@ -120,7 +134,7 @@ export async function startChannel(api, { directory = home(), root = hostRoot() 
     if (relative(directory, await realpath(directory)) !== '') throw problem('DENIED')
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const info = { instance, root: resolve(root), port: server.address().port, greeting, key }
+    const info = { instance, protocol, root: resolve(root), port: server.address().port, greeting, key }
     await writeFile(temporary, JSON.stringify(info), { flag: 'wx', mode: 0o600 })
     await rename(temporary, descriptor(directory))
     return { close }
@@ -132,26 +146,30 @@ export async function startChannel(api, { directory = home(), root = hostRoot() 
 }
 
 export function localBridge({ root = hostRoot(), directory = home() } = {}) {
-  async function call(sessionId, command, instance) {
-    const meta = await readEndpoint(directory, root).catch(() => {
-      throw problem('OFFLINE')
+  async function call(sessionId, command, instance, read) {
+    const meta = await readEndpoint(directory, root).catch((e) => {
+      throw problem(safeCode(e, 'OFFLINE'))
     })
+    if (read && meta.protocol === undefined) throw problem('UNSUPPORTED')
     if (instance && instance !== meta.instance) throw problem('STALE')
     return new Promise((resolve, reject) => {
       let sent = false
       const socket = createConnection(meta.port, '127.0.0.1')
-      const timer = setTimeout(() => socket.destroy(), command ? 15000 : 3500)
+      const timer = setTimeout(
+        () => socket.destroy(),
+        command ? 15000 : read === 'history' ? 10000 : 3500,
+      )
       socket.on('error', () => socket.destroy())
       socket.once('close', () => {
         clearTimeout(timer)
         reject(problem(command && sent ? 'UNKNOWN' : 'OFFLINE'))
       })
-      frames(socket, 1024 * 1024, (message) => {
+      frames(socket, (read === 'history' ? 10 : 1) * 1024 * 1024, (message) => {
         if (!sent) {
           // Stale descriptor or reused port: never disclose a key, message or session ID.
           if (message?.greeting !== meta.greeting) return socket.destroy()
           sent = true
-          send(socket, { key: meta.key, sessionId, command })
+          send(socket, { key: meta.key, sessionId, command: command ?? undefined, read })
           return
         }
         socket.destroy()
@@ -161,17 +179,41 @@ export function localBridge({ root = hostRoot(), directory = home() } = {}) {
           if (result?.accepted !== true) return reject(problem('UNKNOWN'))
           return resolve({ accepted: true })
         }
+        if (meta.protocol !== undefined && result?.info === undefined)
+          return reject(problem('INCOMPATIBLE'))
+        const info = compatible(result?.info)
+        if (!info) return reject(problem('INCOMPATIBLE'))
+        if (read === 'catalog') {
+          if (!info.features.catalog || !Array.isArray(result?.items) || result.items.length > 512)
+            return reject(problem('UNSUPPORTED'))
+          return resolve({ instance: meta.instance, info, items: result.items })
+        }
+        if (read === 'history') {
+          if (
+            result?.log?.header?.id !== sessionId ||
+            !Array.isArray(result.log.events) ||
+            result.log.events.length > 20000
+          )
+            return reject(problem('UNSUPPORTED'))
+          return resolve(result.log)
+        }
         if (sessionId === null && result?.ready !== true) return reject(problem('OFFLINE'))
         const waiting = Array.isArray(result?.waiting)
           ? result.waiting.filter(validSession).slice(0, 256)
           : []
         resolve({
           instance: meta.instance,
+          info,
           waiting,
           state: sessionId === null ? null : stateOf(result),
         })
       })
     })
   }
-  return { inspect: (id) => call(id), perform: (id, command, instance) => call(id, command, instance) }
+  return {
+    catalog: () => call(null, null, undefined, 'catalog'),
+    history: (id, instance) => call(id, null, instance, 'history'),
+    inspect: (id) => call(id),
+    perform: (id, command, instance) => call(id, command, instance),
+  }
 }

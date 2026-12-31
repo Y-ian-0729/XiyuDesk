@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -9,10 +9,13 @@
     <RootNamespace>XiyuDesk</RootNamespace>
     <AssemblyName>XiyuDesk</AssemblyName>
     <Product>汐屿桌面</Product>
+    <ApplicationIcon>XiyuDesk.ico</ApplicationIcon>
+    <Version>0.6.0</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <EmbeddedResource Include="XiyuDesk.ico" LogicalName="XiyuDesk.ico" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
   </ItemGroup>
   <!-- The WebView2 package also injects a WPF reference into WinForms builds. -->

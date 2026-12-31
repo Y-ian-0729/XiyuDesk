@@ -177,22 +177,52 @@ async function run() {
       calls.map((c) => c.kind),
       ['prompt', 'prompt', 'approval', 'approval', 'stop', 'continue'],
     )
+    // 0.4 can resume an idle queue. Mutating its identity must invalidate
+    // the confirmation, even if a replacement queue has the same length.
+    Object.assign(state, { running: false, runId: null, queued: 2, queueId: randomUUID() })
+    host.features = () => ({
+      prompt: false,
+      stop: true,
+      resumeQueue: true,
+      approval: true,
+      continue: true,
+    })
+    await action('syncNow')
     await $('#draft').fill('未发送的内容')
+    await $('.sync-control').getByText('恢复队列').waitFor()
+    assert.equal(await $('#send').isDisabled(), true)
+    await $('#draft').press('Control+Enter')
+    await action('checkConnection')
+    await $('.sync-diagnosis').getByText('本机日志').waitFor()
+    assert.match(await $('.sync-features').innerText(), /追问\s*不可用/)
+    assert.match(await $('.sync-features').innerText(), /恢复队列\s*支持/)
+    if (process.env.XIYU_CAPTURE) await $('#notice').waitFor({ state: 'hidden' })
+    await capture('connection')
+    await action('close')
+    await action('continueSync')
+    state.queueId = randomUUID()
+    await $('.sync-expired').waitFor()
+    assert.equal(calls.length, 6)
+    await action('close')
+    await action('continueSync')
+    await action('confirmQueue')
+    await $('[data-act="stopTurn"]').waitFor()
+    assert.deepEqual(calls[6], { kind: 'resumeQueue', queueId: state.queueId })
     await action('readOnlySync')
     await $('#send').getByText('复制草稿').waitFor()
     assert.equal(await $('#draft').inputValue(), '未发送的内容')
     await action('send')
     assert.equal(await page.evaluate(() => window.copied), '未发送的内容')
-    assert.equal(calls.length, 6)
+    assert.equal(calls.length, 7)
     await action('stopSync')
     await action('confirmDisconnect')
     await $('#plot').waitFor()
     assert.equal(await readFile(file, 'utf8'), original)
     assert.deepEqual(errors, [])
     assert.ok(syncRequests.some((s) => s.control === true))
-    assert.equal(posts.filter((n) => n === 'api/sessions/act').length, 6)
+    assert.equal(posts.filter((n) => n === 'api/sessions/act').length, 7)
     console.log(
-      'Control browser passed: offline recovery, follow-up, queue, stale dialogs, approval, rejection, stop, continuation, read-only fallback.',
+      'Control browser passed: offline recovery, follow-up, queue, stale dialogs, approval, rejection, stop, continuation, diagnostics, guarded queue resume, read-only fallback.',
     )
   } finally {
     await channel?.close()

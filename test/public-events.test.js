@@ -110,3 +110,25 @@ test('malformed events, bad tool arguments and oversized text fail safely', () =
     reason: { kind: 'unknown' },
   })
 })
+
+test('log and live projections reject private visibility annotations even on text blocks', () => {
+  const response = () => append('assistant/message', { message: { content: [block('secret')] } })
+  for (const field of [
+    { role: 'private' },
+    { hidden: true },
+    { private: true },
+    { visibility: 'future-format' },
+  ]) {
+    for (const target of [
+      (e) => e,
+      (e) => e.data,
+      (e) => e.data.message,
+      (e) => e.data.message.content[0],
+    ]) {
+      const e = response()
+      Object.assign(target(e), field)
+      assert.equal(publicEvent(e), null)
+    }
+  }
+  assert.ok(publicEvent({ ...response(), visibility: 'public' }))
+})

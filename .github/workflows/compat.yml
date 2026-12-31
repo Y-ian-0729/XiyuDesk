@@ -1,0 +1,42 @@
+name: DSH host compatibility
+on:
+  schedule:
+    - cron: '27 4 * * 2'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest, alpha]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          check-latest: true
+          package-manager-cache: false
+      - name: Install matching upstream packages and test the isolated host
+        shell: pwsh
+        env:
+          DSH_CHANNEL: ${{ matrix.channel }}
+          npm_config_registry: https://registry.npmjs.org/
+          npm_config_ignore_scripts: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:RUNNER_TEMP 'dsh-compat'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          Set-Content -LiteralPath (Join-Path $prefix 'package.json') -Encoding utf8NoBOM -Value '{"name":"compatibility-check","private":true,"type":"module"}'
+          $version = npm view "@deepseek-ai/dsh@$env:DSH_CHANNEL" version --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $version -isnot [string] -or $version -notmatch '^\d+\.\d+\.\d+(-[a-z0-9.-]+)?$') {
+            throw 'Unable to resolve the current DSH version'
+          }
+          npm install --prefix $prefix --ignore-scripts --no-audit --no-fund --save-exact "@deepseek-ai/dsh@$version" "@deepseek-ai/dsh-base@$version" "@deepseek-ai/dsh-web-app@$version"
+          if ($LASTEXITCODE -ne 0) { throw 'DSH installation failed' }
+          node .\test\compat\run.mjs $prefix

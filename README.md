@@ -5,7 +5,7 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.5.0 开发版** 固定到 Windows 桌面后，可向 DSH 已有会话追问、继续任务、处理工具审批和停止本轮。双向交互需安装随附的本机插件并在工作台内开启，原有只读同步仍可单独使用。
+**0.6.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
 
 ![实时项目总览，使用本地模拟数据](docs/live.png)
 
@@ -13,9 +13,14 @@
 
 ### Windows x64 免编译版
 
-从 [GitHub Actions](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/check.yml) 中选择该版本成功的运行记录，在页面下方下载 `XiyuDesk-windows-x64` 构建产物。解压到能看到 `start.cmd` 的目录。需要 Windows 10 22H2 或 Windows 11、[Node.js](https://nodejs.org/) 22.15 或更高版本、[.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) 和 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+从 [GitHub Actions](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/check.yml) 选择成功的运行记录，下载 `XiyuDesk-windows-x64`。解压外层构建产物，检查内部 ZIP 和同名 `.sha256`，再完整解压 ZIP。目标系统为 Windows 10 22H2 / 11 x64，需系统自带的 .NET Framework 4.x 和 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。包内已附 Node.js 24.24.0 和 .NET 10.0.16 桌面运行时。
 
-双击 [`start.cmd`](start.cmd) 即可使用应用库、桌面整理和离线工作台。首次使用无需提供 API 密钥。双击 [`start-live.cmd`](start-live.cmd) 可另外启用 DSH 实时对话。请使用启动脚本打开工作台，`windows/XiyuDesk.exe` 需要启动脚本提供本地服务。
+- **便携使用**　双击根目录的 `XiyuDesk.exe`。默认模式无需提供 API 密钥。`windows\XiyuDesk.exe` 由根目录启动器调用。
+- **安装和升级**　退出旧工作台，双击 `install.cmd`。逐文件校验成功后，应用会安装到 `%LOCALAPPDATA%\Programs\XiyuDesk` 并加入开始菜单。卸载可运行 `uninstall.cmd`。安装器保留设置和整理记录。详见 [Windows 宿主说明](windows/README.md)。
+- **独立实时项目**　`start-live.cmd` 可额外启用需要自己提供 API 密钥的独立对话。操作 DSH 原会话只需下文的桥接插件。
+- **无窗口自检**　在解压目录中用 PowerShell 执行 `(Start-Process .\XiyuDesk.exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru).ExitCode`。返回 0 表示私有运行环境、服务模块和 WebView2 检查通过，4 表示缺少 WebView2。检查不会打开 DSH。
+
+此版未做发布者代码签名。包内 `SHA256SUMS.txt` 可检出文件损坏。部署前还应核对可信来源的 ZIP 摘要和对应提交。随包运行时独立于系统安装，请通过升级发行包或重新构建应用来更新。
 
 ### 从源码启动
 
@@ -29,7 +34,7 @@ npm start
 
 打开 [本地工作台](http://127.0.0.1:47185/)。按 Ctrl+C 停止服务。端口冲突时可先设置环境变量 `XIYU_PORT`。
 
-Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
+Windows 10/11 另需 .NET 10 SDK 和 WebView2 Runtime。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
 
 ## 固定到桌面并交互
 
@@ -37,13 +42,13 @@ Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`star
 2. 直接在桌面点击项目、切换流程图和详情、输入草稿、使用音乐播放器、拖动 Dock 或打开应用库。文件整理仍需预览和确认。
 3. 要使用被遮住的 Windows 桌面图标，在托盘菜单选择「暂时显示桌面图标」，用完选「显示固定工作台」。双击托盘图标可退出固定模式。
 
-固定层仍属实验功能。若无法找到 Explorer 桌面视图或 DPI 模式不兼容，会保留普通窗口。详见 [Windows 宿主](windows/README.md)。
+可选「记住固定状态」和安装版的「登录时启动汐屿」，均默认关闭。重复启动会唤起已有窗口。固定层依赖 Explorer 的窗口结构。若无法找到 Explorer 桌面视图或 DPI 模式不兼容，会保留普通窗口。详见 [Windows 宿主](windows/README.md)。
 
 ## 直接操作 DSH 原会话
 
 1. 在官方 DeepSeek Harness 桌面版完成初始化，等任务结束后从系统托盘完全退出 DSH。
-2. 将解压目录放在固定位置，双击 [install-bridge.cmd](install-bridge.cmd)。脚本调用 DSH 自带的插件管理器，离线安装 [dsh-plugin-xiyudesk-bridge](bridge) 到 `desktop` 配置。只在首次安装或更新时需要这一步。自定义 DSH 安装位置可用 `XIYU_DSH_DIR` 指定包含 `DeepSeek Harness.exe` 的目录。
-3. 重新启动 DSH，在后台保持运行。双击 [start.cmd](start.cmd)，左下角选择「同步 DSH」→「开启双向交互」，确认首页显示「双向在线」。可以先固定到桌面，再直接操作。
+2. 双击 [install-bridge.cmd](install-bridge.cmd)。脚本调用 DSH 自带的插件管理器，离线安装 [dsh-plugin-xiyudesk-bridge](bridge) 到 `desktop` 配置。插件会独立保存在 `%LOCALAPPDATA%\XiyuDesk\plugins`，之后可以移动解压目录。安装器会备份桌面配置并核对安装文件。自定义 DSH 安装位置可用 `XIYU_DSH_DIR` 指定包含 `DeepSeek Harness.exe` 的目录。
+3. 重新启动 DSH，在后台保持运行。启动汐屿桌面，左下角选择「同步 DSH」→「开启双向交互」，确认首页显示「双向在线」。可以先固定到桌面，再直接操作。
 4. 在左侧点选会话。下方输入框和操作按钮在流程图、详情及放大详情中均可使用。
 
 | 操作 | 效果 |
@@ -51,6 +56,7 @@ Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`star
 | 发送追问 | 按 Ctrl + Enter 或点击「发送」。使用原会话的模型、工具和权限。历史会话由 DSH 恢复。选中流程节点时会带上轮次引用。 |
 | 加入队列 | 执行中提交的文字进入 DSH 原队列。收到提交回执只表示 DSH 已受理。 |
 | 继续执行 | DSH 确认最近失败可续跑时，确认后调用原生重试。其他空闲会话会填入一条可编辑的继续指令，已有草稿会保留，由你确认发送。 |
+| 恢复队列 | 宿主支持时，空闲且有待执行消息的会话会出现该入口。确认前请核对排队消息数量。若队列变更，旧确认立即过期。 |
 | 审批 | 主页和项目栏提示待审批会话。点击「待审批」，检查工具、申请理由和完整参数，选择「仅允许本次」或「拒绝」。多个请求逐项处理。 |
 | 停止本轮 | 确认后请求 DSH 取消当前轮次。已完成的文件操作不会回滚。排队消息仍然保留，继续或发送新消息时可能一并执行。 |
 
@@ -62,21 +68,39 @@ Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`star
 - 显示「交互离线」时，确认 DSH 已运行、已重新启动以载入插件，且两端使用同一会话目录。可点「重试」或「切回只读」。断开同步只停止本页跟随，不会取消已交给 DSH 的任务。
 - 插件随 DSH 启动，仅监听本机回环地址。每次启动生成新的本地凭据，保存在 `%LOCALAPPDATA%\XiyuDesk\dsh-bridge-v1.json`。不要共享该文件、本机端口或把它们提交到仓库。当前 Windows 用户下能够读取该文件的其他进程也具有相应的本地访问能力。
 - 要卸载，请完全退出 DSH，在解压目录中运行 `.\install-bridge.cmd --remove`，然后重新启动 DSH。
+- 更新后异常时，请先退出 DSH，运行 `.\install-bridge.cmd --rollback` 撤销上次插件变更，再重新启动。完整配置备份位于 `%LOCALAPPDATA%\XiyuDesk\plugins\backups` 下，可能包含敏感信息。回滚命令只变更汐屿插件，保留你后来安装的其他插件。
+
+## DSH 更新后如何检查
+
+首页点「连接检查」，或点击会话输入区左下方的状态。可以查看读取来源、插件与协议版本、最后同步时间、跳过数量和功能支持情况。诊断内容留在本机。下图演示部分接口缺失时的显示。
+
+![连接检查与功能可用性，使用模拟缺失接口](docs/connection.png)
+
+| 当前情况 | 工作台行为 |
+| --- | --- |
+| 双向模式、插件接口正常 | 优先用 DSH 的会话目录和历史接口。按宿主实际提供的能力显示按钮。 |
+| 只读模式 | 优先从本机日志读取。日志缺失或格式变化且已加载插件时，尝试 DSH 接口。不会请求写入授权。 |
+| 插件不在线、协议不兼容或宿主拒绝访问 | 若有受支持的本地日志，可继续只读查看。原交互授权失效。确认版本、会话目录和 DSH 状态，再重新检查。 |
+| 旧版 0.5.x 桥接 | 沿用本机 v4 日志和原有操作。建议更新插件以使用会话接口和新功能。 |
+| 两种读取方式都不可用 | 检查 DSH 服务和本地权限。应用库、Dock、文件整理、音乐及支持的离线导入可独立使用。 |
+
+检查依据是协议和可用方法。宿主接口、权限结构和日志都可能变化，未来版本仍需回归验证。恢复读取不会自动批准、重发或恢复任务。`start-live.cmd` 的独立 SDK 模式另有密钥传入前检查，遇到无法验证的 DSH 配置时会停止启动。
 
 ## 跟随已有 DSH 会话
 
 ![同步会话的流程图、最近回复与草稿，使用合成数据](docs/sync.png)
 
-1. 用 `start.cmd` 或 `start-live.cmd` 启动 Windows 桌面版。在左下角点「同步 DSH」，阅读隐私提示后选择「开启只读同步」。浏览器预览和静态插件没有这个入口。
+1. 启动汐屿桌面 Windows 版。在左下角点「同步 DSH」，阅读隐私提示后选择「开启只读同步」。浏览器预览和静态插件没有这个入口。
 2. 首页显示未归档的本机会话、已完成轮次、输入和输出 Token。已置顶会话优先，其余按最近写入时间排列。缺少用量时显示横线。「近期未结束」指最近十分钟内写入过且未记录结束的会话，无法据此确认模型仍在运行。
 3. 点击左侧会话查看详情，可搜索对话、展开工具输出。流程图展示最近四轮和最近的助手回复。选中节点可查看该轮记录或起草追问。点「复制草稿」后到 DSH 原会话粘贴发送。汐屿不会代发消息、审批工具或改写原会话。
-4. 工作台通常每 1.5 秒检查一次文件变化。DSH 写入完整记录后才会显示，未写入磁盘的流式文本不会出现。首次加载按批次进行。可以手动刷新，目录暂时不可用时会自动重试。
+4. 工作台通常每 1.5 秒检查一次变化。日志模式只展示已写入的完整记录。首次加载按批次进行。可以手动刷新，目录暂时不可用时会自动重试。
 5. 切换工作区后仍会跟随更新。点「断开同步」并确认可清空本页同步记录和草稿。重新加载或退出后也会清空，下一次打开需要重新开启。
 
 **数据位置和兼容性**
 
 - 默认使用 `%USERPROFILE%\.dsh\sessions`。若已设置 `DSH_HOME`，则使用它下面的 `sessions` 目录。自定义位置可在启动前设置 `XIYU_DSH_SESSIONS`，值为会话根目录的绝对路径。
 - 支持 [DSH 本地持久化](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/persistence.md) 中的 v4 文件 `session.v4.jsonl` 和 `session.v4.jsonl.zstd`。还会读取同一配置下的 `storages\workspace.json` 判断归档和置顶状态。跳过子任务、空记录、链接和无法核验的文件。单份文件及解压后的内容各限 32 MiB，最多 20,000 个事件。
+- DSH 接口每次最多收录 512 个普通会话。长会话最多保留最近 20,000 个公开事件或约 8 MiB 的可见数据，截取过的会话会显示提示，统计仅覆盖已读取部分。
 - 仅在本机处理。服务只保留会话目录摘要，按需返回当前会话的可见消息。系统消息、隐藏推理和请求上下文不会作为消息展示，单条文本最多约 8,000 个字符。用户文本和工具输出仍可能含路径或敏感内容，固定到桌面或共享屏幕前请留意。
 
 ## 应用库与 Dock
@@ -168,10 +192,20 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 ./windows/package.ps1
 ```
 
-Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 8 SDK 环境下生成 `artifacts/XiyuDesk-0.5.0-win-x64.zip`。
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.6.0-win-x64.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
+
+[上游兼容测试](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/compat.yml) 每周二检查 npm 的 `latest` 和 `alpha` 两个发布通道，也可手动触发。它在 Windows 临时配置中安装同版本的官方 `dsh`、`dsh-base` 和 `dsh-web-app`，验证真实插件的会话读取、上下文追问、审批、停止和队列恢复。只使用本机模拟模型，不访问用户账号。测试环境对临时存储的刷盘做了模拟，结果仅代表运行时接口。上游检查失败不会自动更改用户的 DSH 安装。
+
+| DSH 版本 | 本地隔离验证 | 使用边界 |
+| --- | --- | --- |
+| 0.3.0-rc.4 | 桌面版随附的宿主与插件管理器，模拟桌面上的 WebView2 操作 | 使用独立配置验证允许、拒绝、停止及上下文追问。 |
+| 0.4.0-rc.2 | 官方 npm 宿主，标准服务依赖 | 已验证会话列表和历史、追问、审批、停止及恢复队列。 |
+| 0.4.1-alpha.1 | 官方 npm 宿主，需要在测试配置中明确声明审批服务依赖 | 默认测试配置下审批服务未完成启动。显式声明依赖后通过接口检查，尚不建议在生产环境使用该预发布版。 |
+
+真实桌面配置只由用户明确运行的插件安装器修改。上述兼容测试不会给个人配置加补丁，结果不覆盖其他第三方插件的组合或真实计费。
 
 ## 开源许可
 
 本项目由社区独立开发，采用 [MIT 许可证](LICENSE)，允许商业使用、修改和再分发。复制或分发软件及其实质性部分时，请保留版权与许可声明。
 
-插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。WebView2、DSH 等外部组件遵循各自的许可。
+插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。Windows 包保留 WebView2 和 Node.js 的许可文件，位于 `licenses/`。随附的 .NET 许可和第三方声明在 `runtime/dotnet/` 中。DSH 由用户单独安装。各外部组件遵循自身许可。

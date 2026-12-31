@@ -18,6 +18,13 @@ internal static class LayerChecks
             count++;
         }
 
+        var primary = new Rectangle(0, 0, 1280, 680);
+        var oldArea = new Rectangle(-2560, 0, 2200, 1200);
+        Check(DesktopLayer.Fit(oldArea, primary) == primary, "restore after larger display removed");
+        var small = new Rectangle(-2300, 160, 900, 580);
+        Check(DesktopLayer.Fit(small, oldArea) == small, "negative monitor coordinates preserved");
+        Check(DesktopLayer.Fit(small, primary) == new Rectangle(0, 100, 900, 580), "visible title and footer");
+
         var view = Create(0, 0x80000000, new(-6400, -4700, 1400, 900));
         nint surface = 0;
         try
@@ -49,6 +56,12 @@ internal static class LayerChecks
             layer.Refresh(resized);
             Check(Bounds(surface) == resized, "restore target after origin shift");
             layer.SetPaused(true);
+            layer.Refresh(area);
+            Check(layer.Paused && (GetWindowLongW(surface, Style) & Visible) == 0,
+                "hidden during display change");
+            layer.SetPaused(false);
+            Check(Bounds(surface) == area, "resume on changed area");
+            layer.SetPaused(true);
             layer.Restore();
             Check(GetParent(surface) == 0 && GetTopWindow(view) == icons, "parent restored");
             Check(GetWindowLongW(surface, Style) == originalStyle, "window style restored");
@@ -62,6 +75,18 @@ internal static class LayerChecks
             {
                 Check(GetParent(surface) == 0 && GetWindowLongW(surface, Style) == originalStyle &&
                     Bounds(surface) == initial, "failed placement rolls back");
+            }
+            layer = DesktopLayer.AttachTo(surface, view, area);
+            Check(SetParent(surface, 0) == view, "simulate desktop parent loss");
+            try
+            {
+                layer.Refresh();
+                throw new InvalidOperationException("lost parent ignored");
+            }
+            catch (Win32Exception)
+            {
+                layer.Restore();
+                Check(GetParent(surface) == 0 && Bounds(surface) == initial, "recover orphaned window");
             }
             Console.WriteLine($"Passed {count} interactive desktop checks.");
         }
@@ -97,6 +122,7 @@ internal static class LayerChecks
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y,
         int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern nint GetParent(nint handle);
+    [DllImport("user32.dll")] private static extern nint SetParent(nint handle, nint parent);
     [DllImport("user32.dll")] private static extern nint GetTopWindow(nint handle);
     [DllImport("user32.dll")] private static extern nint ChildWindowFromPointEx(nint handle, Point pt, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(nint handle, out Rect rect);

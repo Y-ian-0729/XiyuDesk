@@ -161,6 +161,7 @@ export async function findSessions(root) {
         try {
           await directory(folder)
           const entry = await latest(folder)
+          entry.sessionId = id
           if (pinned.has(id)) entry.pinned = true
           files.push(entry)
         } catch {

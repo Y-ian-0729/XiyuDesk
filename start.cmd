@@ -1,6 +1,11 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
+if exist "%~dp0XiyuDesk.exe" (
+    start "" "%~dp0XiyuDesk.exe"
+    popd
+    exit /b 0
+)
 where.exe node.exe >nul 2>nul
 if errorlevel 1 (
     echo XiyuDesk requires Node.js 22.15 or later.
@@ -8,7 +13,7 @@ if errorlevel 1 (
 )
 where.exe dotnet.exe >nul 2>nul
 if errorlevel 1 (
-    echo Install the .NET 8 Desktop Runtime for the ZIP, or the .NET 8 SDK for source.
+    echo Install the .NET 10 SDK to run the source.
     goto fail
 )
 echo Starting XiyuDesk. Close the workbench to stop the local server.

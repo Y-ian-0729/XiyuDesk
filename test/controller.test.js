@@ -8,6 +8,12 @@ const id = 'synthetic-session'
 const prompt = (text) => ({ kind: 'prompt', requestId: randomUUID(), text })
 const retry = () => ({ kind: 'continue', requestId: randomUUID() })
 const answer = (card, decision = 'allow-once') => ({ kind: 'approval', approvalId: card.id, decision })
+const resume = (queueId) => ({ kind: 'resumeQueue', queueId })
+const input = (id, placement = 'queued') => ({
+  id,
+  placement,
+  content: [{ type: 'text', text: 'private-' + id }],
+})
 
 // An isolated stand-in for the Host's public service interfaces. No DSH profile,
 // filesystem, real peer, network listener or provider is used by these tests.
@@ -55,6 +61,7 @@ function setup(t) {
         signal.throwIfAborted()
         if (sessionId !== id) throw Object.assign(new Error('private'), { code: 'session/not-found' })
         return {
+          cursor: session.seq - 1,
           running: agents.get(id)?.status === 'running',
           active: agents.has(id),
           queue: agents.has(id) ? ctx.queue : null,
@@ -166,6 +173,7 @@ test('passive inspection, historical admission and queued followups all keep the
     running: false,
     canContinue: false,
     runId: null,
+    queueId: null,
     queued: 0,
     approvals: [],
     pendingInput: false,
@@ -206,6 +214,115 @@ test('empty continuation is sent only when an exact DSH projection allows it', a
     values: { conversationContinuation: 9 },
   })
   await assert.rejects(api.perform(id, retry()), { code: 'BUSY' })
+})
+
+test('DSH 0.4 resumes an idle queue exactly once without adding or exposing prompts', async (t) => {
+  const { api, ctx, agent, sent } = setup(t)
+  const woken = []
+  ctx.sessionController.resumeQueue = async (request) => {
+    woken.push(request)
+    return { accepted: true }
+  }
+  ctx.queue = [input('one'), input('two', 'steering'), input('context', 'context')]
+  assert.equal((await api.inspect(id)).queueId, null)
+  agent.status = 'idle'
+  const state = await api.inspect(id)
+  assert.equal(state.queued, 2)
+  assert.match(state.queueId, /^[a-f0-9-]{36}$/)
+  assert.doesNotMatch(JSON.stringify(state), /private|steering|context/)
+  assert.equal((await api.inspect(id)).queueId, state.queueId)
+  await assert.rejects(api.perform(id, resume(randomUUID())), { code: 'STALE' })
+  assert.deepEqual(await api.perform(id, resume(state.queueId)), { accepted: true })
+  await assert.rejects(api.perform(id, resume(state.queueId)), { code: 'STALE' })
+  assert.deepEqual(woken, [{ sessionId: id }])
+  assert.deepEqual(sent, [])
+})
+
+test('queue edits, reordered items, approvals, replacements and timeout invalidate the reviewed action', async (t) => {
+  const { api, ctx, agent, agents, pending, session } = setup(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  let calls = 0
+  ctx.sessionController.resumeQueue = async () => {
+    calls++
+    return { accepted: true }
+  }
+  agent.status = 'idle'
+  ctx.queue = [input('a'), input('b')]
+  const changed = async (change) => {
+    const { queueId } = await api.inspect(id)
+    assert.ok(queueId)
+    change()
+    await assert.rejects(api.perform(id, resume(queueId)), { code: 'STALE' })
+  }
+  await changed(() => {
+    ctx.queue[1].content[0].text = 'changed'
+  })
+  await changed(() => ctx.queue.reverse())
+  await changed(() => ctx.queue.push(input('new-context', 'context')))
+  await changed(() => session.append('approval/decided', { id: 'previous' }))
+  await changed(() => pending.push({ agentId: id, event: 'approval/request' }))
+  assert.equal((await api.inspect(id)).queueId, null)
+  pending.length = 0
+  await changed(() => {
+    now += 30000
+  })
+  await changed(() => agents.set(id, { ...agent }))
+  await changed(() => {
+    ctx.queue = []
+  })
+  assert.equal(calls, 0)
+})
+
+test('cold queue resumption requires an exact inbox at the state cursor', async (t) => {
+  const { api, ctx, agents } = setup(t)
+  agents.delete(id)
+  let calls = 0
+  ctx.sessionController.resumeQueue = async () => {
+    calls++
+    return { accepted: true }
+  }
+  const snapshot = {
+    kind: 'migration-required',
+    asOfSeq: -1,
+    values: {
+      inbox: {
+        'next-turn': [input('first')],
+        'next-step': [{ ...input('second'), source: { kind: 'user' } }, input('extra')],
+      },
+    },
+  }
+  ctx.sessionController.projections = async () => snapshot
+  assert.equal((await api.inspect(id)).queueId, null)
+  snapshot.kind = 'sequenced'
+  snapshot.asOfSeq = 20
+  assert.equal((await api.inspect(id)).queueId, null)
+  snapshot.asOfSeq = -1
+  const ready = await api.inspect(id)
+  assert.equal(ready.queued, 2)
+  assert.equal(ready.canContinue, false)
+  assert.ok(ready.queueId)
+  assert.equal(calls, 0)
+  await api.perform(id, resume(ready.queueId))
+  assert.equal(calls, 1)
+})
+
+test('legacy hosts and invalid queue receipts never fabricate successful resumption', async (t) => {
+  const { api, ctx, agent } = setup(t)
+  agent.status = 'idle'
+  ctx.queue = [input('one')]
+  const legacy = await api.inspect(id)
+  assert.equal(legacy.queued, 1)
+  assert.equal(legacy.queueId, null)
+  await assert.rejects(api.perform(id, resume(randomUUID())), { code: 'UNSUPPORTED' })
+  ctx.sessionController.resumeQueue = async () => ({ accepted: 'yes' })
+  const { queueId } = await api.inspect(id)
+  await assert.rejects(api.perform(id, resume(queueId)), { code: 'UNSUPPORTED' })
+  await assert.rejects(api.perform(id, resume(queueId)), { code: 'STALE' })
+  ctx.queue = [{ placement: 'queued' }]
+  assert.equal((await api.inspect(id)).queueId, null)
+  ctx.queue = [input('context', 'context')]
+  assert.equal((await api.inspect(id)).queueId, null)
 })
 
 test('stop tokens expire across consecutive turns, agent replacements and repeated stops', async (t) => {
