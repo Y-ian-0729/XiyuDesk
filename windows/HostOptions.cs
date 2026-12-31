@@ -80,7 +80,9 @@ internal sealed class WindowSettings(string directory)
     private readonly string path = Path.Combine(directory, "window-v1.json");
     private readonly string background = Path.Combine(directory, "background-v1.json");
     private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
+    private readonly string widgets = Path.Combine(directory, "widgets-v1.json");
     private const int WorkspaceLimit = 16 * 1024;
+    private const int WidgetLimit = 64 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     private void Validate(string file)
@@ -141,20 +143,23 @@ internal sealed class WindowSettings(string directory)
 
     // The page owns this document's schema. The host only transports a bounded
     // JSON object, without interpreting any field as a command or file path.
-    private static bool IsWorkspace(byte[] bytes)
+    private static bool IsDocument(byte[] bytes)
     {
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
         return doc.RootElement.ValueKind == JsonValueKind.Object;
     }
 
-    public static byte[]? WorkspaceBytes(JsonElement args)
+    public static byte[]? WorkspaceBytes(JsonElement args) => DocumentBytes(args, WorkspaceLimit);
+    public static byte[]? WidgetBytes(JsonElement args) => DocumentBytes(args, WidgetLimit);
+
+    private static byte[]? DocumentBytes(JsonElement args, int limit)
     {
         if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != 1 ||
             !args.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.String ||
-            value.GetString() is not { Length: > 0 and <= WorkspaceLimit } text ||
-            Utf8.GetByteCount(text) > WorkspaceLimit) return null;
+            value.GetString() is not { Length: > 0 } text || text.Length > limit ||
+            Utf8.GetByteCount(text) > limit) return null;
         var bytes = Utf8.GetBytes(text);
-        return IsWorkspace(bytes) ? bytes : null;
+        return IsDocument(bytes) ? bytes : null;
     }
 
     public string? LoadWorkspace()
@@ -167,7 +172,7 @@ internal sealed class WindowSettings(string directory)
             if (file.Length is 0 or > WorkspaceLimit) return null;
             var bytes = new byte[(int)file.Length];
             file.ReadExactly(bytes);
-            return IsWorkspace(bytes) ? Utf8.GetString(bytes) : null;
+            return IsDocument(bytes) ? Utf8.GetString(bytes) : null;
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException or
             DecoderFallbackException or IOException or UnauthorizedAccessException)
@@ -179,6 +184,43 @@ internal sealed class WindowSettings(string directory)
     public bool SaveWorkspace(JsonElement args)
     {
         SaveFile(workspace, WorkspaceBytes(args) ?? throw new InvalidDataException());
+        return true;
+    }
+
+    // File.Exists also returns false for access errors. Only a genuinely missing
+    // file may be treated as a new, writable store.
+    private static bool ExistsForWidgets(string entry)
+    {
+        try { _ = File.GetAttributes(entry); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    // A missing file is an empty collection. Parse or access errors are surfaced
+    // separately so the page can keep the previous notes and tasks intact.
+    public string? LoadWidgets()
+    {
+        Validate(widgets);
+        if (!ExistsForWidgets(directory)) return null;
+        using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
+        if (!ExistsForWidgets(widgets)) return null;
+        using var handle = DesktopOrganizer.PinLocalData(widgets);
+        using var file = new FileStream(handle, FileAccess.Read);
+        if (file.Length is 0 or > WidgetLimit) throw new InvalidDataException();
+        var bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        return IsDocument(bytes) ? Utf8.GetString(bytes) : throw new InvalidDataException();
+    }
+
+    public bool SaveWidgets(JsonElement args)
+    {
+        var bytes = WidgetBytes(args) ?? throw new InvalidDataException();
+        Validate(widgets);
+        Directory.CreateDirectory(directory);
+        using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
+        if (ExistsForWidgets(widgets))
+            DesktopOrganizer.PinLocalData(widgets).Dispose();
+        SaveFile(widgets, bytes);
         return true;
     }
 

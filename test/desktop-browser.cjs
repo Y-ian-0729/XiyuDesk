@@ -52,12 +52,26 @@ async function run() {
       if (!r.url().startsWith(url) || r.method() !== 'GET') errors.push(r.url())
     })
     let workspace = null
+    let widgets = null
     let stored = null,
       plan = fixture
     await page.exposeFunction('nativeFixture', ({ ticket, method, params }) => {
       assert.equal(ticket, token)
       calls.push({ method, params })
       switch (method) {
+        case 'widgets.load':
+          return widgets
+        case 'widgets.save':
+          widgets = params.value
+          return true
+        case 'system.sample':
+          return {
+            cpu: 43,
+            memoryTotal: 2 ** 34,
+            memoryUsed: 2 ** 33,
+            diskTotal: 2 ** 38,
+            diskFree: 2 ** 37,
+          }
         case 'workspace.load':
           return workspace
         case 'workspace.save':
@@ -218,6 +232,23 @@ async function run() {
     assert.equal(await $('#dock button').count(), 6)
     await page.keyboard.press('Escape')
     assert.equal(await $('#pop .modal').count(), 0)
+    assert.deepEqual(errors, [])
+    assert.ok(!calls.some((c) => ['system.sample', 'widgets.load'].includes(c.method)))
+    await $('#widgets-open').click()
+    await $('[data-toggle=notes]').click()
+    await $('[data-toggle=resources]').click()
+    await $('[data-cmd=save]').click()
+    await $('#widget-notes textarea').fill('模拟原生持久化')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#widget-resources').textContent.includes('43%') &&
+        document.querySelector('.memo-foot').textContent.includes('已保存'),
+    )
+    assert.equal(JSON.parse(widgets).notes.pages[0], '模拟原生持久化')
+    assert.doesNotMatch(workspace, /模拟原生持久化/)
+    await page.reload()
+    await $('#widget-notes textarea').waitFor()
+    assert.equal(await $('#widget-notes textarea').inputValue(), '模拟原生持久化')
     assert.deepEqual(errors, [])
     const web = await browser.newPage()
     await web.goto(url)

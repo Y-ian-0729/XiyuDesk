@@ -271,6 +271,10 @@ internal sealed class DesktopOrganizer(string desktopPath, string stateDirectory
         }
     }
 
+    // Reuse the same no-follow, single-link file checks for the separate widget store.
+    internal static SafeFileHandle PinLocalData(string path, bool directory = false) =>
+        Open(path, directory: directory, read: !directory);
+
     private static SafeFileHandle Open(string path, bool directory = false, bool moving = false,
         bool exclusive = false, bool read = false)
     {

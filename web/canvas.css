@@ -33,6 +33,7 @@
 #desktop.freeboard #work::before {
   display: none;
 }
+#utilities [data-widget],
 #desktop.freeboard [data-widget] {
   position: fixed !important;
   margin: 0 !important;

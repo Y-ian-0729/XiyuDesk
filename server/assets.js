@@ -6,6 +6,16 @@ const names = [
   'app.js',
   'canvas.js',
   'canvas.css',
+  'widgets.js',
+  'widgets.css',
+  'widget-layout.js',
+  'widget-store.js',
+  'planner.js',
+  'planner.css',
+  'weather.js',
+  'weather.css',
+  'resources.js',
+  'resources.css',
   'media.js',
   'media-schema.js',
   'overview.js',
@@ -44,11 +54,19 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'"
 
 // Only these public assets can be served. Never resolve URLs against the filesystem.
-export function routes(base, nonce, desktopToken, syncEnabled = false, enableMedia = false) {
+export function routes(
+  base,
+  nonce,
+  desktopToken,
+  syncEnabled = false,
+  enableMedia = false,
+  enableWeather = false,
+) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
+  const weather = !!(enableWeather && desktopToken)
   const csp =
-    nonce || syncEnabled || media
+    nonce || syncEnabled || media || weather
       ? policy.replace("connect-src 'none'", "connect-src 'self'")
       : policy
   const entries = new Map()
@@ -56,6 +74,7 @@ export function routes(base, nonce, desktopToken, syncEnabled = false, enableMed
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (weather ? '<meta name="xiyu-weather" content="1">' : '') +
         (media ? '<meta name="xiyu-media" content="1">' : '') +
         (nonce ? '<meta name="xiyu-live" content="' + nonce + '">' : '') +
         (desktopToken ? '<meta name="xiyu-desktop" content="' + desktopToken + '">' : '')

@@ -377,7 +377,14 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       if (setting === 'scene') changePhoto(prefs.state.active)
       target = `[data-setting="${setting}"][data-choice="${choice}"]`
     } else if (flag) {
-      prefs.edit({ [flag]: !prefs.current()[flag] })
+      const patch = { [flag]: !prefs.current()[flag] }
+      if (flag === 'timer' || flag === 'player') {
+        // An explicit profile-wide switch clears per-page visibility overrides.
+        const id = flag === 'timer' ? 'focus' : 'music'
+        patch.frames = structuredClone(prefs.current().frames)
+        for (const boxes of Object.values(patch.frames)) delete boxes[id]
+      }
+      prefs.edit(patch)
       target = `[data-switch="${flag}"]`
     } else if (btn.id === 'restoreProfile') {
       if (!btn.dataset.armed) {

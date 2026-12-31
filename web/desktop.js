@@ -12,6 +12,16 @@ export const workspaceStorage = {
     return true
   },
 }
+const widgetKey = 'xiyu.widgets.v1'
+export const widgetStorage = {
+  read: () => (host ? request('widgets.load') : localStorage.getItem(widgetKey)),
+  write(value) {
+    if (host) return request('widgets.save', { value })
+    localStorage.setItem(widgetKey, value)
+    return true
+  },
+}
+export const sampleResources = host ? () => request('system.sample') : null
 export const background = {
   native: !!host,
   load: () => request('background.load'),

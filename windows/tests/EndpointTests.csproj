@@ -13,6 +13,7 @@
     <Compile Include="../DesktopOrganizer.cs" Link="DesktopOrganizer.cs" />
     <Compile Include="../AppCatalog.cs" Link="AppCatalog.cs" />
     <Compile Include="../DockSettings.cs" Link="DockSettings.cs" />
+    <Compile Include="../SystemResources.cs" Link="SystemResources.cs" />
     <Compile Include="../DesktopService.cs" Link="DesktopService.cs" />
     <Compile Include="../DesktopRequest.cs" Link="DesktopRequest.cs" />
   </ItemGroup>

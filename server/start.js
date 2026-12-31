@@ -14,19 +14,21 @@ if (live && !process.env.DEEPSEEK_API_KEY?.trim()) {
 const native = process.argv.includes('--desktop')
 const desktopToken = native ? randomBytes(32).toString('hex') : null
 const syncToken = native ? randomBytes(32).toString('hex') : null
+const privateFolder = (name) =>
+  native && process.platform === 'win32'
+    ? {
+        token: syncToken,
+        root: join(
+          process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+          'XiyuDesk',
+          name,
+        ),
+      }
+    : null
 const app = createWorkbench({
   desktopToken,
-  media:
-    native && process.platform === 'win32'
-      ? {
-          token: syncToken,
-          root: join(
-            process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
-            'XiyuDesk',
-            'media-v1',
-          ),
-        }
-      : null,
+  media: privateFolder('media-v1'),
+  weather: privateFolder('weather-v1'),
   sync: native ? { token: syncToken, root: process.env.XIYU_DSH_SESSIONS } : null,
   live: live
     ? { apiKey: process.env.DEEPSEEK_API_KEY.trim(), installDir: process.env.XIYU_DSH_DIR }
@@ -44,7 +46,9 @@ process.once('SIGTERM', stop)
 const port = Number(process.env.XIYU_PORT ?? (native ? 0 : 47185))
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid XIYU_PORT')
 app.on('error', (err) => {
-  console.error(err.code === 'EADDRINUSE' ? '端口已占用，可通过 XIYU_PORT 指定其他端口。' : err.message)
+  console.error(
+    err.code === 'EADDRINUSE' ? '端口已占用，可通过 XIYU_PORT 指定其他端口。' : err.message,
+  )
   process.exitCode = 1
 })
 app.listen(port, '127.0.0.1', () => {

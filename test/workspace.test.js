@@ -149,6 +149,12 @@ test('large layouts with bookmarks and full-length Chinese commands fit local st
     'clock',
     'tools',
     'controls',
+    'calendar',
+    'weather',
+    'tasks',
+    'resources',
+    'countdown',
+    'notes',
   ]
   const profiles = presets.map((p, i) => {
     const frames = {}
@@ -158,6 +164,7 @@ test('large layouts with bookmarks and full-length Chinese commands fit local st
       )
     }
     delete frames.home.music
+    frames.live.dial = 0
     return { ...p, frames }
   })
   const bookmarks = Array.from({ length: 64 }, (_, i) => i.toString(16).padStart(64, '0'))

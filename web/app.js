@@ -49,7 +49,13 @@ function resize() {
     h = innerHeight,
     W = Math.min(1860, Math.max(1540, (w / h) * 1000))
   root.style.width = W + 'px'
-  const area = editing ? Math.min((w - 32) / W, (h - 112) / 1000) : Math.min(w / W, h / 1000)
+  const shelf = document.body.classList.contains('catalog-open')
+    ? $('#widget-library').offsetWidth + 24
+    : 0
+  root.style.left = (w - shelf) / 2 + 'px'
+  const area = editing
+    ? Math.min((w - 32 - shelf) / W, (h - 112) / 1000)
+    : Math.min(w / W, h / 1000)
   root.style.transform = 'translate(-50%,-50%) scale(' + Math.max(0.1, area) + ')'
 }
 addEventListener('resize', resize)
@@ -248,7 +254,8 @@ mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工�
   <div id="lookup"></div>
   <div class="row mast-end">
     <div class="desk-time row"><span id="desk-date"></span><span id="desk-clock" class="time number"></span></div>
-    <div class="desk-tools row"><button class="row" id="layout-open" data-act="layout" aria-keyshortcuts="Control+Shift+l" title="编辑布局 (Ctrl + Shift + L)">${icon('layout', 19)}布局</button>
+    <div class="desk-tools row"><button type="button" class="row" id="widgets-open" data-act="widgets" title="添加或移除组件">${icon('plus', 18)}组件库</button>
+    <button class="row" id="layout-open" data-act="layout" aria-keyshortcuts="Control+Shift+l" title="编辑布局 (Ctrl + Shift + L)">${icon('layout', 19)}布局</button>
     <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button>
     <button class="row" id="settings-open" data-act="settings" aria-keyshortcuts="Control+," title="个性化">${icon('sliders', 19)}个性化</button></div></div>`
 
@@ -1302,6 +1309,8 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'widgets':
+      return canvas.open(true)
     case 'layout':
       return canvas.open()
     case 'backdrop':
@@ -1693,6 +1702,13 @@ function commandMenu() {
     '拖动组件、调整大小与还原排列',
     () => act('layout'),
     '自定义 排列 窗格',
+  )
+  add(
+    '组件库',
+    'layout',
+    '添加或移除组件',
+    () => act('widgets'),
+    '天气 日历 待办 便签 系统资源监控 倒数日',
   )
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))

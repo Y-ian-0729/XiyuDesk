@@ -71,6 +71,27 @@ internal static class DesktopChecks
         var maxWorkspace = "{\"a\":\"" + new string('汐', 5458) + "\"}  ";
         Check(Accept("workspace.save", new { value = maxWorkspace }), "16 KiB workspace");
         Check(!Accept("workspace.save", new { value = maxWorkspace + " " }), "UTF-8 byte limit");
+        Check(Accept("system.sample", new { }), "read resources");
+        Check(!Accept("system.sample", new { drive = "C:" }), "no arbitrary capacity queries");
+        Check(Accept("widgets.load", new { }), "read widgets");
+        Check(!Accept("widgets.load", new { path = "../" }), "no widget read path");
+        Check(!Accept("widgets.save", new { path = "../", value = "{}" }), "no widget write path");
+        foreach (object? invalid in new object?[] { null, 3, true, new { }, "", "null", "[]", "{" })
+        {
+            Check(!Accept("widgets.save", new { value = invalid }), "invalid widget document");
+        }
+        Check(!Accept("widgets.save", new { value = "{\"a\":1,\"a\":1}" }), "duplicate widget fields");
+        var maxWidgets = "{\"a\":\"" + new string('汐', 21842) + "\"}  ";
+        Check(Accept("widgets.save", new { value = maxWidgets }), "64 KiB widget document");
+        Check(!Accept("widgets.save", new { value = maxWidgets + " " }), "widget UTF-8 byte limit");
+        var widgetFrame = Frame("widgets.save", new { value = "{}" });
+        Check(DesktopRequest.Read(widgetFrame, root, site, app) == null, "widgets ticket required");
+        Check(DesktopRequest.Read(widgetFrame, root + "widget", site, ticket) == null, "widgets origin required");
+        Check(SystemResources.Usage(new(12, 45, 10), new(32, 80, 25)) == 60, "idle counted once");
+        Check(SystemResources.Usage(new(0, 0, 0), new(30, 30, 0)) == 0, "idle CPU");
+        Check(SystemResources.Usage(new(10, 45, 10), new(10, 55, 15)) == 100, "busy CPU");
+        Check(SystemResources.Usage(new(5, 10, 0), new(5, 10, 0)) == null, "no elapsed CPU ticks");
+        Check(SystemResources.Usage(new(5, 10, 0), new(0, 0, 0)) == null, "counter reset");
         var groups = new Dictionary<string, string> { [app] = "创作" };
         Check(Accept("dock.save", new { order = new[] { app, "0" }, groups }), "save");
         foreach (var invalid in new[] { new[] { "1" }, ["0", "0"], ["0", "2", "xyz"], ["0", "9"] })
@@ -150,6 +171,67 @@ internal static class DesktopChecks
             Check(Request("workspace.load", new { }).ValueKind == JsonValueKind.Null, "malformed UTF-8 fallback");
             Check(Request("workspace.save", new { value = prefs }).GetBoolean(), "replace damaged preferences");
             Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "independent Dock");
+            var widgets = Path.Combine(directory, "widgets-v1.json");
+            Check(Request("widgets.load", new { }).ValueKind == JsonValueKind.Null && !File.Exists(widgets),
+                "widget load is read-only");
+            Check(Request("widgets.save", new { value = maxWidgets }).GetBoolean(), "full widget store");
+            Check(new FileInfo(widgets).Length == 65536, "64 KiB widget file");
+            Check(Request("widgets.load", new { }).GetString() == maxWidgets, "full widget restore");
+            const string note = """{"version":1,"note":"明早开会 · 需要投影","tasks":[{"done":false}]}""";
+            Check(Request("widgets.save", new { value = note }).GetBoolean(), "replace widget file");
+            Check(new WindowSettings(directory).LoadWidgets() == note, "widgets persist across restarts");
+            void WidgetError(string method, object args)
+            {
+                var request = DesktopRequest.Read(Frame(method, args), root, site, ticket)!;
+                var reply = service.Handle(request).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                var error = JsonSerializer.Deserialize<JsonElement>(reply).GetProperty("error").GetString()!;
+                Check(error.Contains("组件") && !error.Contains(folder.Name), "widget error redacted");
+            }
+            using (File.OpenRead(widgets))
+                WidgetError("widgets.save", new { value = "{}" });
+            Check(Request("widgets.load", new { }).GetString() == note, "failed replacement retains widget file");
+            Check(Directory.GetFiles(directory).Length == 4, "no leftover widget temp file");
+            Check(Request("workspace.load", new { }).GetString() == prefs, "workspace unaffected by widget file");
+            foreach (var bad in new[] { "null", "{", maxWidgets + " ", "{\"v\":1,\"v\":2}" })
+            {
+                File.WriteAllText(widgets, bad);
+                WidgetError("widgets.load", new { });
+            }
+            File.WriteAllBytes(widgets, [123, 34, 97, 34, 58, 34, 255, 34, 125]);
+            WidgetError("widgets.load", new { });
+            File.Delete(widgets);
+            Directory.CreateDirectory(widgets);
+            WidgetError("widgets.load", new { });
+            WidgetError("widgets.save", new { value = "{}" });
+            Directory.Delete(widgets);
+            var linked = false;
+            try { File.CreateSymbolicLink(widgets, workspace); linked = true; }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { }
+            if (linked)
+            {
+                try
+                {
+                    WidgetError("widgets.load", new { });
+                    WidgetError("widgets.save", new { value = "{}" });
+                    Check(File.ReadAllText(workspace) == prefs, "blocked widget link");
+                }
+                finally
+                {
+                    if (File.ResolveLinkTarget(widgets, false)?.FullName == workspace) File.Delete(widgets);
+                }
+            }
+            var metrics = Request("system.sample", new { });
+            Check(metrics.EnumerateObject().Count() == 5 && metrics.GetProperty("cpu").ValueKind == JsonValueKind.Null,
+                "startup sample contains no paths and waits for second CPU interval");
+            Check(metrics.GetProperty("memoryTotal").GetUInt64() > 0 &&
+                metrics.GetProperty("memoryUsed").GetUInt64() <= metrics.GetProperty("memoryTotal").GetUInt64(),
+                "bounded physical memory measurements");
+            Check(metrics.GetProperty("diskTotal").GetInt64() > 0 &&
+                metrics.GetProperty("diskFree").GetInt64() <= metrics.GetProperty("diskTotal").GetInt64(),
+                "bounded Windows disk measurements");
+            Thread.Sleep(620);
+            var cpu = Request("system.sample", new { }).GetProperty("cpu");
+            Check(cpu.TryGetDouble(out var rate) && rate is >= 0 and <= 100, "second CPU interval");
             var plan = Request("organize.preview", new { });
             Check(plan.GetProperty("files").GetArrayLength() == 1, "synthetic preview");
             var outcome = Request("organize.apply", new

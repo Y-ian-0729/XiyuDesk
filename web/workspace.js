@@ -93,6 +93,12 @@ const widgets = [
   'clock',
   'tools',
   'controls',
+  'weather',
+  'calendar',
+  'tasks',
+  'notes',
+  'resources',
+  'countdown',
 ]
 function copyFrames(value) {
   if (!validFields(value)) return null
@@ -101,7 +107,12 @@ function copyFrames(value) {
     if (!pages.includes(page) || !validFields(boxes)) return null
     frames[page] = {}
     for (const [name, rect] of Object.entries(boxes)) {
-      if (!widgets.includes(name) || !Array.isArray(rect) || rect.length !== 4) return null
+      if (!widgets.includes(name)) return null
+      if (rect === 0) {
+        frames[page][name] = 0
+        continue
+      }
+      if (!Array.isArray(rect) || rect.length !== 4) return null
       const [x, y, w, h] = rect
       if (
         !int(x, 0, 10000) ||
@@ -160,12 +171,24 @@ function encodeSettings(state) {
     const frames36 = {}
     for (const [page, boxes] of Object.entries(frames)) {
       frames36[page] = widgets
-        .map((key) => boxes[key]?.map((n) => n.toString(36).padStart(3, '0')).join(''))
+        .map((key) =>
+          boxes[key] === 0 ? '-' : boxes[key]?.map((n) => n.toString(36).padStart(3, '0')).join(''),
+        )
         .join('.')
     }
     return { ...options, frames36 }
   })
-  return JSON.stringify({ ...state, profiles })
+  const compact = JSON.stringify({ ...state, profiles })
+  if (fits(compact)) return compact
+  // Full layouts in all three slots can overflow alongside 64 hex bookmarks.
+  // Encode only that final case, leaving regular workspaces human-readable.
+  const { bookmarks, ...rest } = state
+  const bookmarks64 = bookmarks.map((key) =>
+    key.length === 64
+      ? btoa(String.fromCharCode(...key.match(/../g).map((part) => Number.parseInt(part, 16))))
+      : key,
+  )
+  return JSON.stringify({ ...rest, profiles, bookmarks64 })
 }
 function expandFrames(packed) {
   if (!validFields(packed)) return null
@@ -177,6 +200,10 @@ function expandFrames(packed) {
     frames[page] = {}
     for (const [i, rect] of parts.entries()) {
       if (!rect) continue
+      if (rect === '-') {
+        frames[page][widgets[i]] = 0
+        continue
+      }
       if (!/^[0-9a-z]{12}$/.test(rect)) return null
       frames[page][widgets[i]] = rect.match(/.../g).map((part) => Number.parseInt(part, 36))
     }
@@ -206,12 +233,19 @@ export function cleanSettings(value) {
     snippets: [],
     clock: null,
   }
-  if (Array.isArray(data.bookmarks))
+  let bookmarks = data.bookmarks
+  if (!bookmarks && Array.isArray(data.bookmarks64))
+    bookmarks = data.bookmarks64
+      .slice(0, 64)
+      .map((key) =>
+        typeof key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(key)
+          ? Array.from(atob(key), (ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+          : key,
+      )
+  if (Array.isArray(bookmarks))
     result.bookmarks = [
       ...new Set(
-        data.bookmarks.filter(
-          (v) => typeof v === 'string' && /^(sample-[0-3]|[0-9a-f]{64})$/.test(v),
-        ),
+        bookmarks.filter((v) => typeof v === 'string' && /^(sample-[0-3]|[0-9a-f]{64})$/.test(v)),
       ),
     ].slice(0, 64)
   if (Array.isArray(data.snippets))

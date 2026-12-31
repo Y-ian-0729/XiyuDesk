@@ -48,6 +48,9 @@ internal sealed class DesktopService : IDisposable
         "apps.icon" => "图标暂不可用。",
         "background.save" => "背景偏好保存失败，请检查本机写入权限。",
         "background.load" => "无法读取背景偏好，请使用自动模式。",
+        "widgets.save" => "组件数据保存失败，请检查本机写入权限。",
+        "widgets.load" => "无法读取组件数据，已保留原文件。",
+        "system.sample" => "系统资源暂不可用。",
         "workspace.save" => "工作台偏好保存失败，请检查本机写入权限。",
         "workspace.load" => "无法读取工作台偏好，已使用默认设置。",
         "dock.save" => "Dock 设置保存失败，请检查本机写入权限。",
@@ -59,6 +62,7 @@ internal sealed class DesktopService : IDisposable
     {
         var settings = new DockSettings(Path.Combine(local, "XiyuDesk"));
         var window = new WindowSettings(Path.Combine(local, "XiyuDesk"));
+        using var resources = new SystemResources();
         using var catalog = createCatalog();
         DesktopOrganizer? organizer = null;
         DesktopOrganizer Organizer() => organizer ??= new DesktopOrganizer(
@@ -81,6 +85,9 @@ internal sealed class DesktopService : IDisposable
                     "apps.launch" => catalog.Launch(p.GetProperty("id").GetString()!),
                     "background.load" => window.LoadBackground(),
                     "background.save" => window.SaveBackground(p),
+                    "system.sample" => resources.Sample(),
+                    "widgets.load" when local.Length > 0 => window.LoadWidgets(),
+                    "widgets.save" when local.Length > 0 => window.SaveWidgets(p),
                     "workspace.load" when local.Length > 0 => window.LoadWorkspace(),
                     "workspace.save" when local.Length > 0 => window.SaveWorkspace(p),
                     "dock.load" when local.Length > 0 => settings.Load(),

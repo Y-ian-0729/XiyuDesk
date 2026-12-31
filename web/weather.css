@@ -1,0 +1,201 @@
+.wx {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 14px 18px 13px;
+  color: #edf7ff;
+  font-size: 15px;
+  line-height: 1.4;
+  background:
+    radial-gradient(ellipse at 84% 43%, #487da83b, transparent 52%),
+    linear-gradient(130deg, #23566d17, #0a152a0a);
+}
+.wx .wx-line,
+.wx .wx-line > b,
+.wx .wx-row,
+.wx .wx-summary,
+.wx .wx-fields {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  justify-content: space-between;
+}
+.wx .wx-line > b {
+  font-size: 17px;
+  font-weight: 550;
+}
+.wx .wx-line > b svg {
+  color: var(--mint);
+}
+.wx .wx-line {
+  min-height: 26px;
+}
+.wx .wx-line.wx-credit {
+  min-height: 18px;
+}
+.wx small,
+.wx .wx-credit {
+  color: var(--muted);
+  font-size: 13px;
+}
+.wx .wx-credit button {
+  font-size: 12.5px;
+}
+.wx .wx-sky {
+  width: 31%;
+  max-width: 118px;
+  max-height: 100px;
+  filter: drop-shadow(0 5px 17px #63cdea38);
+}
+.wx .wx-summary {
+  justify-content: space-around;
+}
+.wx .wx-summary strong {
+  font-size: 48px;
+  line-height: 1.13;
+  font-weight: 530;
+  letter-spacing: -0.045em;
+}
+.wx .wx-summary small {
+  display: block;
+  margin-top: 4px;
+}
+.wx .wx-summary span {
+  margin-left: 12px;
+  color: #d9f0ff;
+}
+.wx .wx-hours {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  border-block: 1px solid var(--hair);
+  padding: 7px 0;
+}
+.wx .wx-hours span {
+  text-align: center;
+}
+.wx .wx-hours b {
+  display: block;
+  font-size: 16px;
+  font-weight: 550;
+}
+.wx p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #c4d7e8;
+  text-wrap: pretty;
+}
+.wx .wx-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  flex: 1;
+}
+.wx .wx-start p {
+  font-size: 14.5px;
+}
+.wx .wx-start .wx-sky {
+  width: 90px;
+  max-height: 76px;
+}
+.wx .wx-offline {
+  text-align: center;
+  margin-bottom: 5px;
+}
+.wx button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+.wx .wx-icon {
+  color: #adc7dc;
+  padding: 5px;
+  border-radius: 9px;
+}
+.wx .wx-row {
+  min-height: 34px;
+}
+.wx button.wx-plain,
+.wx button.wx-cta,
+.wx button.wx-danger {
+  color: var(--mint);
+  padding: 8px 13px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--mint) 12%, transparent);
+}
+.wx button.wx-cta {
+  color: #051a20;
+  background: var(--mint);
+  font-weight: 600;
+}
+.wx button.wx-danger {
+  color: #ffce96;
+  background: #e5a0501a;
+}
+.wx button:hover {
+  filter: brightness(1.2);
+}
+.wx button.wx-place:hover,
+.wx button.wx-icon:hover {
+  background: #a3c4ff1a;
+  color: var(--mint);
+}
+.wx input {
+  width: 100%;
+  border-radius: 10px;
+  background: #04111a99;
+  border: 1px solid #b3deff27;
+  color: #e6f7f9;
+  padding: 8px 11px;
+  font-size: 15px;
+  min-width: 0;
+}
+.wx input::placeholder {
+  color: #90a5b5;
+}
+.wx input[readonly] {
+  cursor: text;
+  padding: 7px 8px;
+  font-size: 13px;
+  color: #c9d7e3;
+}
+.wx .wx-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #b5c8d8;
+}
+.wx .wx-city {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
+  grid-auto-rows: 30px;
+  gap: 3px;
+  margin-top: 4px;
+  min-height: 75px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.wx .wx-city small {
+  grid-column: 1/-1;
+  padding-block: 8px;
+}
+.wx .wx-city button {
+  background: #bddaff09;
+  color: #dcf1fc;
+  border-radius: 8px;
+}
+.wx :is(input, button):focus-visible {
+  outline: 1px solid var(--mint);
+  outline-offset: -1px;
+}
