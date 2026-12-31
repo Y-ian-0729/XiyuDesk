@@ -6,6 +6,7 @@ const panelPaths = {
   graph:
     '<path d="M15 10V46H78V85M45 46V22M54 46V80"/><circle cx="15" cy="10" r="6"/><circle cx="78" cy="85" r="6"/><circle cx="45" cy="22" r="6"/><circle cx="54" cy="80" r="6"/>',
   resources: chart,
+  moyiReview: chart,
 }
 const base = {
   brand: [310, 260, 1600, 390],
@@ -32,6 +33,12 @@ export const labels = {
   resources: '系统资源',
   countdown: '倒数日',
   weather: '天气',
+  moyiWrite: '墨忆速记',
+  moyiMood: '心情月历',
+  moyiReview: '时光回顾',
+  kmpCards: '知识卡盒',
+  kmpReview: '今日自测',
+  kmpAsk: '划词讲解',
   usage: 'Token',
   dial: '进度',
   cards: '动态',
@@ -47,14 +54,18 @@ export function highlights(theme) {
     for (const [k, v] of Object.entries(boxes)) {
       if (!v) continue
       if (theme.extensions[k]) names.add(theme.extensions[k].name)
-      else if (['calendar', 'notes', 'tasks', 'resources', 'countdown', 'weather'].includes(k))
+      else if (
+        /^(moyi|kmp)/.test(k) ||
+        ['calendar', 'notes', 'tasks', 'resources', 'countdown', 'weather'].includes(k)
+      )
         names.add(labels[k])
     }
   return [...names]
 }
 function draw(key, profile) {
-  if (key === 'dial' || key === 'countdown') return '<b class="skin-ring"></b>'
-  if (key === 'calendar') return '<b class="skin-days"></b>'
+  if (key === 'dial' || key === 'countdown' || key === 'kmpReview')
+    return '<b class="skin-ring"></b>'
+  if (key === 'calendar' || key === 'moyiMood') return '<b class="skin-days"></b>'
   if (key === 'cards' || key === 'dock' || key === 'controls')
     return '<b class="skin-row"></b>'.repeat(key === 'cards' ? 4 : key === 'dock' ? 6 : 3)
   if (key === 'usage' && profile.chart === 'bars')
@@ -63,7 +74,13 @@ function draw(key, profile) {
       .join('')
   if (panelPaths[key])
     return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" stroke-linecap="round" fill="none" stroke="currentColor" stroke-width="1.8">${panelPaths[key]}</svg>`
-  if (key === 'side' || key === 'thread' || key === 'tasks' || key.startsWith('ext'))
+  if (
+    key === 'side' ||
+    key === 'thread' ||
+    key === 'tasks' ||
+    key === 'kmpCards' ||
+    key.startsWith('ext')
+  )
     return '<b class="skin-item"></b>'.repeat(key === 'side' ? 5 : 3)
   return '<b class="skin-lines"></b>'
 }

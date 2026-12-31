@@ -28,6 +28,7 @@ const privateFolder = (name) =>
 const app = createWorkbench({
   desktopToken,
   market: native,
+  personal: native,
   marketUrl: process.env.XIYU_MARKET_URL,
   media: privateFolder('media-v1'),
   weather: privateFolder('weather-v1'),

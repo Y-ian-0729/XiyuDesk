@@ -57,7 +57,7 @@ async function run() {
     }
     await fresh()
     await open()
-    assert.equal(await page.locator('.market-card').count(), 6)
+    assert.equal(await page.locator('.market-card').count(), 9)
     await capture('market')
     await $('.market-search input').fill('跨时区')
     assert.equal(await page.locator('.market-card').count(), 1)

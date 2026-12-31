@@ -96,6 +96,10 @@
 #desktop.freeboard .usage {
   padding-top: 15px;
 }
+#desktop.freeboard .distribution .tileTop {
+  gap: 9px;
+  font-size: 18px;
+}
 #desktop.freeboard .distribution .barrows {
   min-height: 0;
   overflow: auto;

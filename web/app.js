@@ -1592,7 +1592,7 @@ root.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing || !prefs || canvas?.editing) return
+  if (e.isComposing || !prefs || canvas?.editing || document.querySelector('dialog[open]')) return
   if (!pop.children.length && (e.ctrlKey || e.metaKey) && !root.classList.contains('reading')) {
     const key = e.key.toLowerCase()
     if (e.shiftKey && key === 'l') {
@@ -1681,9 +1681,9 @@ function switchPreset(active) {
 }
 function commandMenu() {
   const project = projects[current]
-  const protect = (fn) => () => {
+  const protect = (fn) => (...args) => {
     if (!project || project !== projects[current]) return notify('当前项目已变化，请重新选择。')
-    fn()
+    return fn(...args)
   }
   const items = []
   const add = (title, icon, subtitle, run, keywords = '') =>
@@ -1729,6 +1729,21 @@ function commandMenu() {
     '浏览、一键套用、分享桌面与安装扩展',
     () => act('market'),
     '市场 分享 组件 导入 扩展',
+  )
+  add('墨忆速记', 'pen', '新建本地日记', () => canvas.personal.writeDiary(), '墨忆日记 心情')
+  add(
+    '新建知识卡片',
+    'doc',
+    '保存问题、解答和来源',
+    () => canvas.personal.makeCard(),
+    'KMP 知识卡盒',
+  )
+  add(
+    '划词讲解',
+    'spark',
+    '粘贴内容，预览提问草稿',
+    () => canvas.personal.explain(),
+    'KMP 哪里不会点哪里',
   )
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
@@ -1784,18 +1799,7 @@ function commandMenu() {
     },
   }))
   items.splice(1, 0, ...links)
-  function insert(text) {
-    const target = $('#draft')
-    if (!target || target.disabled || projects[current] !== project)
-      return notify('当前项目已变化，请重新选择指令。')
-    const next = target.value + (target.value && !target.value.endsWith('\n') ? '\n' : '') + text
-    if (next.length > target.maxLength) return notify('加入指令会超出草稿长度，已保留原内容。')
-    target.value = next
-    target.dispatchEvent(new Event('input', { bubbles: true }))
-    target.focus()
-    target.setSelectionRange(next.length, next.length)
-    target.scrollTop = target.scrollHeight
-  }
+  const insert = protect(insertDraft)
   openCommands({
     modal,
     dismiss,
@@ -1807,6 +1811,26 @@ function commandMenu() {
     saveSnippets: (snippets) => prefs.update({ snippets }),
     insert: project && !$('#draft')?.disabled ? insert : null,
   })
+}
+
+function insertDraft(text) {
+  if (typeof text !== 'string' || !text.trim()) return false
+  const target = $('#draft')
+  if (!projects[current] || !target || target.disabled || !target.getClientRects().length) {
+    notify('请先打开可输入的项目，或复制提问后再使用。')
+    return false
+  }
+  const next = target.value + (target.value && !target.value.endsWith('\n') ? '\n' : '') + text
+  if (target.maxLength > 0 && next.length > target.maxLength) {
+    notify('加入指令会超出草稿长度，已保留原内容。')
+    return false
+  }
+  target.value = next
+  target.dispatchEvent(new Event('input', { bubbles: true }))
+  target.focus()
+  target.setSelectionRange(next.length, next.length)
+  target.scrollTop = target.scrollHeight
+  return true
 }
 
 let canvas
@@ -1822,7 +1846,7 @@ async function startWorkspace() {
   })
   focusTimer.configure(prefs.state.minutes, prefs.state.rest)
   configureMusic(prefs.state, prefs.update, notify)
-  canvas = createCanvas({ root, prefs, resize, icon, notify, footer: backdrop.footer })
+  canvas = createCanvas({ root, prefs, resize, icon, notify, footer: backdrop.footer, insertDraft })
   void restorePhotos(prefs, notify)
   applyAppearance(prefs)
   week = prefs.current().period === 'week'

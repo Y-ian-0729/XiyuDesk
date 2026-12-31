@@ -105,6 +105,12 @@ const widgets = [
   'ext3',
   'ext4',
   'ext5',
+  'moyiWrite',
+  'moyiMood',
+  'moyiReview',
+  'kmpCards',
+  'kmpReview',
+  'kmpAsk',
 ]
 function copyFrames(value) {
   if (!validFields(value)) return null
@@ -203,7 +209,71 @@ function encodeSettings(state) {
       ? btoa(String.fromCharCode(...key.match(/../g).map((part) => Number.parseInt(part, 16))))
       : key,
   )
-  return JSON.stringify({ ...rest, profiles, bookmarks64 })
+  const short = JSON.stringify({ ...rest, profiles, bookmarks64 })
+  if (fits(short)) return short
+  // Four coordinates in [0, 10000] take 14 bits each. Only use this last
+  // representation when every workspace is full of widgets and long snippets.
+  const packed = state.profiles.map(({ frames, ...options }) => ({
+    ...options,
+    frames64: Object.fromEntries(
+      Object.entries(frames).map(([page, boxes]) => [page, encodeBoxes(boxes)]),
+    ),
+  }))
+  return JSON.stringify({ ...rest, profiles: packed, bookmarks64 })
+}
+function encodeBoxes(boxes) {
+  const bytes = new Uint8Array(widgets.length * 7)
+  for (const [i, name] of widgets.entries()) {
+    const rect = boxes[name]
+    if (!rect) {
+      if (rect === 0) bytes[7 * i] = 1
+      continue
+    }
+    // Store the low six bytes first, then the remaining two nibbles.
+    const [x, y, w, h] = rect
+    const pos = x | (y << 14),
+      size = w | (h << 14)
+    bytes.set(
+      [
+        pos,
+        pos >>> 8,
+        pos >>> 16,
+        size,
+        size >>> 8,
+        size >>> 16,
+        (pos >>> 24) | ((size >>> 24) << 4),
+      ],
+      i * 7,
+    )
+  }
+  return btoa(String.fromCharCode(...bytes))
+}
+function decodeFrames64(input) {
+  if (!validFields(input)) return null
+  const result = {}
+  for (const [page, text] of Object.entries(input)) {
+    if (!pages.includes(page) || typeof text !== 'string' || text.length > widgets.length * 10)
+      return null
+    let bytes
+    try {
+      bytes = Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0))
+    } catch {
+      return null
+    }
+    if (bytes.length !== 39 * 7) return null
+    const read = (i) => bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16)
+    const boxes = {}
+    for (let i = 0; i < bytes.length; i += 7) {
+      const pos = read(i) | ((bytes[i + 6] & 15) << 24)
+      const size = read(i + 3) | ((bytes[i + 6] >> 4) << 24)
+      const id = widgets[i / 7]
+      if (size) boxes[id] = [pos & 16383, pos >>> 14, size & 16383, size >>> 14]
+      else if (pos === 1) boxes[id] = 0
+      else if (pos !== 0) return null
+    }
+    result[page] = boxes
+  }
+  return result
 }
 function expandFrames(packed) {
   if (!validFields(packed)) return null
@@ -233,6 +303,12 @@ export function cleanSettings(value) {
     active: int(data.active, 0, 2) ? data.active : 0,
     profiles: presets.map((_, i) => {
       const source = data.profiles?.[i]
+      if (
+        validFields(source) &&
+        !Object.hasOwn(source, 'frames') &&
+        Object.hasOwn(source, 'frames64')
+      )
+        return profile({ ...source, frames: decodeFrames64(source.frames64) }, i)
       if (
         validFields(source) &&
         !Object.hasOwn(source, 'frames') &&

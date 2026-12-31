@@ -1,0 +1,308 @@
+.km-dialog {
+  --tint: #83d7ef;
+  width: min(560px, 94vw);
+  max-height: 92vh;
+  margin: auto;
+  border: 1px solid #b8dbff30;
+  border-radius: 23px;
+  padding: clamp(16px, 3vw, 26px);
+  box-shadow: 0 18px 80px #02081291;
+  background: linear-gradient(128deg, #162c41, #0c1627 66%);
+  color: #eef5ff;
+  line-height: 1.55;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.km-dialog::backdrop {
+  background: #020917b8;
+  backdrop-filter: blur(6px);
+}
+.km-dialog[open],
+.km-dialog form,
+.km-dialog label,
+.km-body {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.km-dialog label {
+  gap: 7px;
+  color: #a7c0d7;
+}
+.km-body {
+  height: 100%;
+  padding: 16px;
+  gap: 12px;
+  --km-fill: color-mix(in srgb, var(--tint) 11%, transparent);
+}
+.km-body,
+.km-dialog {
+  color-scheme: dark;
+  font-size: 15px;
+  scrollbar-width: thin;
+}
+.km-body small,
+.km-dialog small,
+.km-source {
+  font-size: 13px;
+  color: #a4b8d1;
+}
+.km-head,
+.km-actions,
+.km-modes,
+.km-search,
+.km-stat,
+:is(.km-dialog, .km-body) button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.km-head {
+  min-height: 28px;
+}
+.km-head > svg {
+  color: var(--tint);
+}
+.km-head strong,
+.km-head h2 {
+  font-size: 18px;
+  margin-right: auto;
+}
+.km-head strong + small {
+  color: var(--tint);
+  padding: 2px 8px;
+  border-radius: 15px;
+  background: var(--km-fill);
+}
+.km-head small {
+  white-space: nowrap;
+}
+:is(.km-dialog, .km-body) button {
+  justify-content: center;
+  font-weight: 500;
+  color: #c6d8ea;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+:is(.km-dialog, .km-body) button:enabled:hover {
+  background: color-mix(in srgb, var(--tint) 16%, transparent);
+  color: white;
+}
+:is(.km-dialog, .km-body) :is(button, textarea, input):focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 1px;
+}
+.km-actions > button {
+  background: #b6d4f411;
+  padding: 8px 11px;
+}
+.km-actions > button:disabled {
+  opacity: 0.6;
+}
+.km-actions > button.km-main {
+  flex: 1;
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 16%, transparent);
+  font-weight: 600;
+}
+.km-actions button.km-main:enabled:hover {
+  color: #0b1c2d;
+  background: var(--tint);
+}
+.km-head [data-import],
+.km-head [data-preview] {
+  color: var(--tint);
+  padding: 0 6px;
+}
+.km-head [data-new] {
+  color: var(--tint);
+  background: var(--km-fill);
+}
+.km-search,
+:is(.km-dialog, .km-body) textarea {
+  border: 1px solid #badff821;
+  background: #050f1d70;
+  color: #eff7ff;
+  padding: 9px 12px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 11px;
+}
+.km-body input[type='search'] {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  font: inherit;
+  background: transparent;
+  border: none;
+}
+.km-search svg,
+:is(.km-dialog, .km-body) ::placeholder {
+  color: #94abc3;
+}
+.km-list {
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  overflow: auto;
+  color: #abc1d7;
+}
+.km-list button {
+  width: 100%;
+  font-size: 15px;
+  min-height: 43px;
+  text-align: left;
+  padding: 7px 8px;
+  color: #e2efff;
+  gap: 10px;
+}
+.km-list button:has(span)::before {
+  content: '';
+  background: var(--tint);
+  border-radius: 3px;
+  width: 4px;
+  height: 14px;
+  flex: none;
+}
+.km-list button + button {
+  border-top: 1px solid #bdd8f316;
+}
+.km-list button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.km-list svg {
+  color: var(--tint);
+}
+.km-list button.km-empty {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px dashed #94cce938;
+  background: linear-gradient(145deg, #365d951d, #0b19312e);
+  border-radius: 15px;
+}
+.km-empty i {
+  margin-bottom: 5px;
+  padding: 9px;
+  color: var(--tint);
+  background: #192e47;
+  border: 1px solid #89c7ed60;
+  box-shadow:
+    -5px 2px #315b844a,
+    5px 2px #315b844a;
+  border-radius: 10px;
+}
+.km-stat {
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+}
+.km-ring {
+  flex: none;
+  width: 100px;
+  height: 100px;
+  position: relative;
+  color: var(--tint);
+  background: radial-gradient(var(--km-fill), transparent 70%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.km-ring svg {
+  position: absolute;
+  inset: 0;
+}
+.km-ring b {
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: 500;
+}
+.km-stat p {
+  margin-top: 5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.km-modes {
+  padding: 3px;
+  background: #060f1e80;
+  border-radius: 11px;
+}
+.km-modes button {
+  flex: 1;
+}
+.km-modes button[aria-pressed='true'] {
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 14%, transparent);
+}
+.km-body .km-quote {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  line-height: 1.45;
+}
+.km-dialog textarea {
+  resize: vertical;
+}
+.km-dialog .km-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.km-dialog .km-actions button {
+  flex: auto;
+}
+.km-actions .km-remove,
+.km-dialog .km-error {
+  color: #ffd3ae;
+}
+.km-paper {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 40vh;
+  line-height: 1.72;
+  font-size: 16px;
+  border-radius: 14px;
+  padding: 15px;
+  background: #06112487;
+  flex-shrink: 0;
+  unicode-bidi: plaintext;
+}
+.km-dialog [hidden],
+.km-source:empty,
+.km-error:empty {
+  display: none !important;
+}
+.km-lookup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.km-lookup button {
+  border: 1px solid #a9cfe024;
+  color: var(--tint);
+  padding: 6px 12px;
+  flex: none;
+}
+.km-matches {
+  font-size: 14px;
+  color: #b2cee7;
+}
+.km-matches summary {
+  color: var(--tint);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.km-matches .km-paper {
+  max-height: 23vh;
+}

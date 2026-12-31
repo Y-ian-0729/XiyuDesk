@@ -63,7 +63,7 @@ async function run() {
     await $('#plot').waitFor()
     assert.equal(await visible('.utility-card'), false)
     await open()
-    assert.equal(await p.locator('.shelf-entry').count(), 6)
+    assert.equal(await p.locator('.shelf-entry').count(), 12)
     await click('[data-kit]')
     await $('#widget-notes textarea').waitFor()
     await check()
@@ -181,7 +181,7 @@ async function run() {
     assert.ok((await saved()).includes('detail'))
     assert.deepEqual(errors, [])
     console.log(
-      'Widget library passed. Six utilities, independent views, layout recovery, persistence, safe drafts and offline mode.',
+      'Widget library passed. Twelve utilities, independent views, layout recovery, persistence, safe drafts and offline mode.',
     )
   } finally {
     await browser.close()

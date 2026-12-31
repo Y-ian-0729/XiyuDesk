@@ -66,7 +66,7 @@ test('approval, removal and rejection are local only and visible across clients 
   const send = await client(t, endpoint),
     second = await client(t, endpoint + '/')
   assert.deepEqual(await result(second(list)), { themes: [] })
-  const theme = featured[1]
+  const theme = featured.find((t) => t.name === '午夜专注')
   const receipt = await result(send(proposal(theme)))
   assert.ok(receipt.submitted)
   assert.match(receipt.id, /^[a-f0-9]{32}$/)
@@ -126,7 +126,7 @@ test('local proxy enforces same origin, limited bodies, action schema and canoni
     { ...theme, token: 'x' },
     { ...theme, wallpaper: 'data:image/jpeg;base64,FAKE' },
     { ...theme, profile: { ...theme.profile, notes: 'private' } },
-    { ...featured[2], extensions: {} },
+    { ...featured.find((t) => t.name === '跨时区协作'), extensions: {} },
   ])
     assert.equal((await send(proposal(payload))).status, 400)
   assert.equal((await send(proposal(theme))).status, 429)
@@ -143,19 +143,32 @@ test('ingress accepts protocol requests only and stores no credentials', async (
     })
   assert.equal((await submit(featured[0], { origin: endpoint })).status, 403)
   assert.equal((await submit(featured[0], { 'x-xiyu-protocol': '2' })).status, 403)
-  assert.equal((await submit({ ...featured[1], wallpaper: 'private' })).status, 400)
-  const bad = structuredClone(featured[1])
+  assert.equal(
+    (await submit({ ...featured.find((t) => t.name === '午夜专注'), wallpaper: 'private' })).status,
+    400,
+  )
+  const bad = structuredClone(featured.find((t) => t.name === '午夜专注'))
   bad.extensions.ext0.config.script = 'run'
   assert.equal((await submit(bad)).status, 400)
-  const replies = await Promise.all(
-    featured.map((theme) => submit(theme, { authorization: 'Bearer do-not-save' })),
-  )
-  assert.ok(replies.every((r) => r.status === 200))
+  // The community accepts up to eight simultaneous requests and twelve submissions/minute.
+  for (let first = 0; first < featured.length; first += 6) {
+    const replies = await Promise.all(
+      featured
+        .slice(first, first + 6)
+        .map((theme) => submit(theme, { authorization: 'Bearer do-not-save' })),
+    )
+    assert.ok(replies.every((r) => r.status === 200))
+  }
   const raw = await readFile(join(folder, 'catalog-v1.json'), 'utf8')
   assert.ok(!raw.includes('do-not-save'))
   assert.equal(JSON.parse(raw).pending.length, featured.length)
+})
+
+test('simultaneous duplicate submissions create a single entry', async (t) => {
+  const { endpoint } = await service(t)
+  const submit = await client(t, endpoint)
   const duplicate = await Promise.all(
-    [1, 2].map(() => submit({ ...featured[0], name: '并发提交' })),
+    [1, 2].map(() => submit(proposal({ ...featured[0], name: '并发提交' }))),
   )
   assert.deepEqual(duplicate.map((r) => r.status).sort(), [200, 409])
 })
@@ -188,7 +201,7 @@ test('proxy forwards only sanitized fields, rejects hostile catalogs and does no
     }),
   )
   const send = await client(t, endpoint + '/fixed')
-  body = { themes: [featured[2]] }
+  body = { themes: [featured.find((t) => t.name === '跨时区协作')] }
   const response = await send(list, {
     authorization: 'Bearer local-value',
     cookie: 'user=secret',
@@ -204,7 +217,7 @@ test('proxy forwards only sanitized fields, rejects hostile catalogs and does no
   for (const bad of [
     { themes: Array(101).fill(featured[0]) },
     { themes: [{ ...featured[0], wallpaper: 'private' }] },
-    { themes: [{ ...featured[2], extensions: {} }] },
+    { themes: [{ ...featured.find((t) => t.name === '跨时区协作'), extensions: {} }] },
     { themes: [featured[0]], token: 'not allowed' },
     { themes: [{ name: 'a'.repeat(3400000) }] },
   ]) {
@@ -212,7 +225,7 @@ test('proxy forwards only sanitized fields, rejects hostile catalogs and does no
     assert.equal((await send(list)).status, 502)
   }
   body = { submitted: true, id: 'bad' }
-  assert.equal((await send(proposal(featured[1]))).status, 502)
+  assert.equal((await send(proposal(featured.find((t) => t.name === '午夜专注')))).status, 502)
   status = 307
   assert.equal((await send(list)).status, 502)
   assert.ok(seen.every((item) => item.url === '/fixed'))
@@ -237,7 +250,7 @@ test('corrupted, linked and full catalogs fail closed without changing stored fi
   }))
   const full = JSON.stringify({ version: 1, pending: records, published: [] })
   await writeFile(path, full)
-  assert.equal((await send(proposal(featured[1]))).status, 429)
+  assert.equal((await send(proposal(featured.find((t) => t.name === '午夜专注')))).status, 429)
   await link(path, join(folder, 'hardlink'))
   await assert.rejects(command('approve', records[0].id))
   assert.equal((await send(list)).status, 502)

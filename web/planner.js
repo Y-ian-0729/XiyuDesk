@@ -25,10 +25,15 @@ function restore(raw) {
     .filter(
       (task) => validDay(task?.date) && cleanText(task.title) && typeof task.done === 'boolean',
     )
-    .map(({ date, title, done }) => ({ date, title: title.trim(), done }))
+    .map(({ date, title, done, priority }) => ({
+      date,
+      title: title.trim(),
+      done,
+      ...(['high', 'medium', 'low'].includes(priority) ? { priority } : {}),
+    }))
 }
 
-export function createPlanner({ calendar, tasks, icon, notify, store }) {
+export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary, importTasks }) {
   let items = restore(store.get('tasks'))
   let now = today()
   let selected = now
@@ -58,7 +63,11 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
     [...'一二三四五六日'].map((d) => '<span>' + d + '</span>').join('') +
     '</div>' +
     '<div class="plan-dates" role="group" aria-label="选择日期"></div>' +
-    '<div class="plan-bottom"><span></span><button type="button" class="plan-new">' +
+    '<div class="plan-bottom"><span></span>' +
+    (writeDiary
+      ? '<button type="button" class="plan-diary" title="为选中日期写日记">写日记</button>'
+      : '') +
+    '<button type="button" class="plan-new">' +
     icon('plus', 15) +
     ' 添加待办</button></div></div>'
   tasks.innerHTML =
@@ -66,6 +75,16 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
     '<div class="plan-head">' +
     icon('list', 20) +
     '<strong>待办事项</strong><span class="plan-count"></span>' +
+    (importTasks
+      ? '<button class="plan-import" title="导入墨忆待办" aria-label="导入墨忆待办">' +
+        icon('importLog', 17) +
+        '</button>'
+      : '') +
+    (writeDiary
+      ? '<button class="plan-recap" title="为选中日期写复盘" aria-label="写待办复盘">' +
+        icon('pen', 16) +
+        '复盘</button>'
+      : '') +
     '<button type="button" class="plan-undo" title="撤销上次操作" aria-label="撤销上次操作">' +
     icon('reset', 15) +
     '撤销</button></div>' +
@@ -196,6 +215,8 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
     for (const button of tasks.querySelectorAll('[data-plan-tab]'))
       button.setAttribute('aria-pressed', String(button.dataset.planTab === filter))
     todo('.plan-count').textContent = visible.length + ' 项'
+    if (importTasks) todo('.plan-import').disabled = !!edit
+    if (writeDiary) todo('.plan-recap').title = heading(selected) + ' · 写待办复盘'
     undoButton.disabled = !undo.length || !!edit
     list.replaceChildren()
     if (!visible.length) {
@@ -214,6 +235,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
       row.className = 'plan-row'
       row.setAttribute('role', 'listitem')
       row.classList.toggle('plan-done', task.done)
+      if (task.priority) row.dataset.priority = task.priority
       row.classList.toggle('plan-late', task.date < now && !task.done)
       row.innerHTML =
         '<button type="button" class="plan-check" role="checkbox" aria-checked="' +
@@ -229,7 +251,14 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
         modify = row.querySelector('.plan-edit'),
         remove = row.querySelector('.plan-remove')
       check.setAttribute('aria-label', (task.done ? '标为未完成 ' : '标为完成 ') + task.title)
-      modify.title = '编辑 · ' + heading(task.date) + ' · ' + task.title
+      modify.title =
+        '编辑 · ' +
+        heading(task.date) +
+        ' · ' +
+        task.title +
+        (task.priority
+          ? ' · ' + { high: '高', medium: '中', low: '低' }[task.priority] + '优先级'
+          : '')
       modify.setAttribute('aria-label', '编辑 ' + task.title)
       modify.firstElementChild.textContent = task.title
       modify.lastElementChild.textContent = isDay
@@ -326,6 +355,41 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
     if (edit) setDate(date.value)
     else chooseDay(date.value)
   }
+  if (writeDiary) {
+    cal('.plan-diary').onclick = () => writeDiary('', selected)
+    todo('.plan-recap').onclick = () => {
+      const day = items.filter((t) => t.date === selected)
+      const done = day.filter((t) => t.done).length
+      const lines = day.map((t) => (t.done ? '✓ ' : '○ ') + t.title)
+      writeDiary(
+        [
+          heading(selected) + ' · 复盘',
+          day.length ? '已完成 ' + done + ' / ' + day.length + ' 项' : '当天没有安排待办',
+          ...lines,
+          '',
+          '今天的收获',
+          '',
+          '下一步',
+          '',
+        ].join('\n'),
+        selected,
+      )
+    }
+  }
+  if (importTasks)
+    todo('.plan-import').onclick = () => {
+      if (items.length >= limit) return notify('已达 60 项，请先移除不再需要的待办。')
+      const before = items
+      importTasks(items, limit - items.length, (added) => {
+        if (items !== before || edit || !added.length || items.length + added.length > limit)
+          return false
+        if (!commit([...added, ...items])) return false
+        filter = 'all'
+        showTasks()
+        notify('已添加 ' + added.length + ' 项墨忆待办，可撤销。')
+        return true
+      })
+    }
   undoButton.onclick = () => {
     if (undo.length && !edit) commit(undo.at(-1), 'undo')
   }
@@ -359,7 +423,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store }) {
       notify('已达 60 项，请先移除不再需要的待办。')
       return
     }
-    const next = { title, date: date.value, done: edit?.done ?? false }
+    const next = { ...edit, title, date: date.value, done: edit?.done ?? false }
     const updated = edit ? items.map((t) => (t === edit ? next : t)) : [next, ...items]
     if (!commit(updated, 'form')) return
     if (next.date !== selected) {

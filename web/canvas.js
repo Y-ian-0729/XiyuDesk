@@ -136,8 +136,8 @@ function magnet(points, stops, limit) {
   return [offset, mark]
 }
 
-export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
-  const utilities = createUtilities({ root, icon, notify, prefs })
+export function createCanvas({ root, prefs, resize, icon, notify, footer, insertDraft }) {
+  const utilities = createUtilities({ root, icon, notify, insertDraft })
   const rescue = document.createElement('button')
   rescue.hidden = true
   rescue.id = 'widget-rescue'
@@ -761,6 +761,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     const k = e.key.toLowerCase()
     const ctrl = e.ctrlKey || e.metaKey
     if (e.isComposing) return
+    if (e.target.matches?.('.shelf-find input') && !['tab', 'escape'].includes(k)) return
     if (k === 'escape') {
       e.preventDefault()
       if (editor.drag) cancelDrag()
@@ -795,7 +796,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     if (k === 'tab') {
       const nodes = [
         ...document.querySelectorAll(
-          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) button:enabled',
+          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled)',
         ),
       ]
       e.preventDefault()
@@ -823,6 +824,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
   }
   return {
     open,
+    personal: utilities.personal,
     refresh,
     get editing() {
       return !!editor

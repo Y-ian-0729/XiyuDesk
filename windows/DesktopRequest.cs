@@ -6,7 +6,7 @@ namespace XiyuDesk;
 internal sealed record DesktopRequest(string Id, string Method, JsonElement Params)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 6 };
-    public MarketPackage? Export { get; private init; }
+    public ExportDocument? Export { get; private init; }
 
     public static bool Token(string? token) => DockLayout.IsApp(token);
 
@@ -34,15 +34,20 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             var method = data.GetProperty("method").GetString();
             var args = data.GetProperty("params");
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
-            if (input.Length > regular && method is not ("market.save" or "market.export")) return null;
-            MarketPackage? export = null;
+            if (input.Length > regular && method is not ("market.save" or "market.export" or
+                "personal.save" or "personal.export")) return null;
+            ExportDocument? export = null;
             bool valid = method switch
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
                 "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
                 "market.save" => WindowSettings.MarketBytes(args) != null,
                 "market.export" => Fields(args, "value", "kind") &&
-                    (export = MarketPackage.Read(args.GetProperty("kind").GetString(), args.GetProperty("value").GetString())) != null,
+                    (export = ExportDocument.Market(args.GetProperty("kind").GetString(), args.GetProperty("value").GetString())) != null,
+                "personal.load" => Fields(args, "kind") && WindowSettings.PersonalFile(args) != null,
+                "personal.save" => WindowSettings.PersonalBytes(args) != null,
+                "personal.export" => Fields(args, "value", "kind") &&
+                    (export = ExportDocument.Personal(args.GetProperty("kind").GetString(), args.GetProperty("value").GetString())) != null,
                 "widgets.save" => WindowSettings.WidgetBytes(args) != null,
                 "workspace.save" => WindowSettings.WorkspaceBytes(args) != null,
                 "background.save" => WindowSettings.BackgroundMode(args) != null,

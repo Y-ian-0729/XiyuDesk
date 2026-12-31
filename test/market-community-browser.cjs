@@ -99,7 +99,7 @@ async function run() {
     await reader.action('tab-community')
     await click('#market-open')
     // The template includes both a local notes panel and a portable extension.
-    const template = featured[1]
+    const template = featured.find((t) => t.name === '午夜专注')
     await page
       .locator('.market-card')
       .filter({ hasText: template.name })

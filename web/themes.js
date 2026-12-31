@@ -181,8 +181,22 @@ export function installSlot(registry, manifest) {
   if (!empty) throw new Error('已安装 6 个扩展，请先移除不用的扩展。')
   return empty
 }
-const extras = ['calendar', 'tasks', 'notes', 'weather', 'resources', 'countdown', ...slots]
-const heights = [320, 296, 216, 230, 234, 216]
+const extras = [
+  'calendar',
+  'tasks',
+  'notes',
+  'weather',
+  'resources',
+  'countdown',
+  'moyiWrite',
+  'moyiMood',
+  'moyiReview',
+  'kmpCards',
+  'kmpReview',
+  'kmpAsk',
+  ...slots,
+]
+const heights = [320, 296, 216, 230, 234, 216, 254, 302, 258, 274, 260, 260]
 const types = {
   home: ['usage', 'dial', 'cards'],
   live: ['header', 'usage', 'dial', 'cards'],
@@ -228,6 +242,37 @@ function builtin(name, description, palette, scene, widgets, options = {}) {
   return makeTheme(profile, options.ext || {}, { name, description, author: '汐屿设计组' })
 }
 export const featured = [
+  builtin(
+    '墨忆拾光',
+    '随手记下一天，在心情月历与时光回顾中重读。',
+    'rose',
+    'planet',
+    ['moyiWrite', 'moyiMood', 'moyiReview'],
+    { work: ['moyiWrite', 'notes'], prefs: { shade: 10 } },
+  ),
+  builtin(
+    '哪里不会点哪里',
+    '划词提问、把回答做成卡片，再按到期日自测。',
+    'blue',
+    'grid',
+    ['kmpAsk', 'kmpCards', 'kmpReview'],
+    {
+      work: ['kmpAsk', 'kmpCards'],
+      prefs: { chart: 'bars', opening: 'detail' },
+    },
+  ),
+  builtin(
+    '晚间复盘',
+    '把待办和学习心得整理成一篇日记。',
+    'iris',
+    'aurora',
+    ['tasks', 'notes', 'moyiWrite', 'kmpReview'],
+    {
+      work: ['kmpCards', 'moyiWrite'],
+      prefs: { compact: true, timer: false },
+      hide: ['focus'],
+    },
+  ),
   builtin(
     '潮汐日程',
     '把项目、日历和下一步放在同一屏。',

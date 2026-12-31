@@ -178,7 +178,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
               .join('、') +
             '。'
           : ''
-      }保留本机便签、待办、音乐和 Dock 应用。</p>
+      }保留本机日记、卡片、便签、待办、音乐和 Dock 应用。</p>
       <div class="market-actions">${action('apply', '一键套用', 'check', 'primary') + action('favorite', fav ? '移出我的桌面' : '收藏', 'star')}</div>
       <div class="market-actions">${action('export', '导出桌面包', 'doc') + action('copy', '分享码', 'copy')}</div>
       <textarea id="market-code" hidden readonly aria-label="桌面分享码"></textarea></div></div>`
@@ -187,7 +187,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     const theme = makeTheme(prefs.current(), installed())
     if (!theme) return '<p>当前方案有缺失的扩展，请先恢复组件。</p>'
     return `<div class="market-details"><div><div class="market-scene">${miniature(theme)}</div>
-   <p>分享当前「${profiles[slot]}」方案下的全部页面、配色、尺寸和已使用的扩展定义。不会携带 DSH 会话、便签、待办、位置、账号、音乐或应用路径。</p>
+   <p>分享当前「${profiles[slot]}」方案下的全部页面、配色、尺寸和已使用的扩展定义。不含会话、日记、知识卡、便签、待办、位置、账号、音乐或应用路径。</p>
    <p>${refs(theme.profile).length ? '包含扩展配置中的文字与城市，请在分享前确认内容。' : '可以保存到「我的桌面」，或导出后让其他人一键套用。'}</p></div>
    <div class="market-copy"><h2>分享我的桌面</h2>
      <div class="market-fields"><label>主题名称<input id="theme-name" maxlength="30" value="${profiles[slot]}工作台"></label><label>作者昵称<input id="theme-author" maxlength="22" placeholder="匿名"></label></div>

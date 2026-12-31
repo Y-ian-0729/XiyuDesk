@@ -85,6 +85,7 @@ internal sealed class WindowSettings(string directory)
     private const int WorkspaceLimit = 16 * 1024;
     private const int WidgetLimit = 64 * 1024;
     internal const int MarketLimit = 8 * 1024 * 1024;
+    internal const int PersonalLimit = 2 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     private void Validate(string file)
@@ -145,24 +146,45 @@ internal sealed class WindowSettings(string directory)
 
     // The page owns this document's schema. The host only transports a bounded
     // JSON object, without interpreting any field as a command or file path.
-    private static bool IsDocument(byte[] bytes)
+    private static bool IsDocument(byte[] bytes, bool requireV1 = false)
     {
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        return doc.RootElement.ValueKind == JsonValueKind.Object;
+        var root = doc.RootElement;
+        return root.ValueKind == JsonValueKind.Object && (!requireV1 ||
+            root.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number &&
+            version.TryGetInt32(out var v) && v == 1);
     }
 
     public static byte[]? WorkspaceBytes(JsonElement args) => DocumentBytes(args, WorkspaceLimit);
     public static byte[]? WidgetBytes(JsonElement args) => DocumentBytes(args, WidgetLimit);
     public static byte[]? MarketBytes(JsonElement args) => DocumentBytes(args, MarketLimit);
 
-    private static byte[]? DocumentBytes(JsonElement args, int limit)
+    public static string? PersonalFile(JsonElement args)
     {
-        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != 1 ||
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("kind", out var kind) ||
+            kind.ValueKind != JsonValueKind.String) return null;
+        return kind.GetString() switch
+        {
+            "moyi" => "moyi-v1.json",
+            "kmp" => "kmp-v1.json",
+            _ => null
+        };
+    }
+
+    private string PersonalPath(JsonElement args) =>
+        Path.Combine(directory, PersonalFile(args) ?? throw new InvalidDataException());
+
+    public static byte[]? PersonalBytes(JsonElement args) => PersonalFile(args) == null
+        ? null : DocumentBytes(args, PersonalLimit, personal: true);
+
+    private static byte[]? DocumentBytes(JsonElement args, int limit, bool personal = false)
+    {
+        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != (personal ? 2 : 1) ||
             !args.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.String ||
             value.GetString() is not { Length: > 0 } text || text.Length > limit ||
             Utf8.GetByteCount(text) > limit) return null;
         var bytes = Utf8.GetBytes(text);
-        return IsDocument(bytes) ? bytes : null;
+        return IsDocument(bytes, personal) ? bytes : null;
     }
 
     public string? LoadWorkspace()
@@ -203,31 +225,46 @@ internal sealed class WindowSettings(string directory)
     // separately so the page can keep the previous collection intact.
     public string? LoadWidgets() => ReadDocument(widgets, WidgetLimit);
     public string? LoadMarket() => ReadDocument(market, MarketLimit);
+    public string? LoadPersonal(JsonElement args) => ReadDocument(PersonalPath(args), PersonalLimit, requireV1: true);
 
-    private string? ReadDocument(string entry, int limit)
+    private string? ReadDocument(string entry, int limit, bool requireV1 = false)
     {
         Validate(entry);
         if (!ExistsForDocument(directory)) return null;
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
         if (!ExistsForDocument(entry)) return null;
+        return Utf8.GetString(CheckedBytes(entry, limit, requireV1));
+    }
+
+    private static byte[] CheckedBytes(string entry, int limit, bool requireV1)
+    {
         using var handle = DesktopOrganizer.PinLocalData(entry);
         using var file = new FileStream(handle, FileAccess.Read);
         if (file.Length == 0 || file.Length > limit) throw new InvalidDataException();
         var bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
-        return IsDocument(bytes) ? Utf8.GetString(bytes) : throw new InvalidDataException();
+        return IsDocument(bytes, requireV1) ? bytes : throw new InvalidDataException();
     }
 
     public bool SaveWidgets(JsonElement args) => SaveDocument(widgets, WidgetBytes(args));
     public bool SaveMarket(JsonElement args) => SaveDocument(market, MarketBytes(args));
+    public bool SavePersonal(JsonElement args) => SaveDocument(PersonalPath(args), PersonalBytes(args), personal: true);
 
-    private bool SaveDocument(string entry, byte[]? bytes)
+    private bool SaveDocument(string entry, byte[]? bytes, bool personal = false)
     {
         if (bytes == null) throw new InvalidDataException();
         Validate(entry);
         Directory.CreateDirectory(directory);
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
-        WriteDocument(entry, bytes);
+        if (personal)
+        {
+            // The user may have restored a newer or damaged document after opening the
+            // workbench. Check again before replacement and never replace an unseen file.
+            bool replace = ExistsForDocument(entry);
+            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, PersonalLimit, requireV1: true));
+            WriteAtomic(entry, bytes, replace);
+        }
+        else WriteDocument(entry, bytes);
         return true;
     }
 

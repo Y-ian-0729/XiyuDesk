@@ -19,6 +19,16 @@ const names = [
   'widgets.css',
   'widget-layout.js',
   'widget-store.js',
+  'personal.js',
+  'personal-store.js',
+  'personal.css',
+  'task-import.js',
+  'moyi.js',
+  'moyi-data.js',
+  'moyi.css',
+  'kmp.js',
+  'kmp-data.js',
+  'kmp.css',
   'planner.js',
   'planner.css',
   'weather.js',
@@ -72,6 +82,7 @@ export function routes(
   enableWeather = false,
   market = false,
   community = false,
+  personal = false,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
@@ -85,6 +96,7 @@ export function routes(
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (personal && desktopToken ? '<meta name="xiyu-personal" content="1">' : '') +
         (market && desktopToken ? '<meta name="xiyu-market" content="1">' : '') +
         (community ? '<meta name="xiyu-community" content="' + community + '">' : '') +
         (weather ? '<meta name="xiyu-weather" content="1">' : '') +

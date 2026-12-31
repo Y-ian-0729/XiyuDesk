@@ -1,3 +1,5 @@
+import { personalTools } from './personal.js'
+import { importTasks } from './task-import.js'
 import { market } from './market-store.js'
 import { palettes } from './workspace.js'
 import { createExtensionView } from './extension-view.js'
@@ -14,9 +16,15 @@ const extras = [
   ['weather', '天气', '城市预报 · 可选联网', 'world', '#83dafa', 310, 230],
   ['resources', '系统资源', 'CPU · 内存 · 系统盘', 'activity', '#b5a5ff', 310, 234],
   ['countdown', '倒数日', '距离目标还有多少天', 'clock', '#ffa4b3', 304, 216],
+  ['moyiWrite', '墨忆速记', '随手写下此刻的心情和天气', 'pen', '#ffc293', 330, 254],
+  ['moyiMood', '心情月历', '按日期浏览心情和日记', 'calendar', '#8bdcc2', 320, 302],
+  ['moyiReview', '时光回顾', '回看记录天数和心情变化', 'history', '#eeadce', 326, 258],
+  ['kmpCards', '知识卡盒', '导入、检索与编辑 KMP 卡片', 'doc', '#7acfff', 336, 274],
+  ['kmpReview', '今日自测', '回想答案 · 间隔复习', 'orbit', '#b7a0ff', 320, 260],
+  ['kmpAsk', '划词讲解', '选中原文 · 生成提问草稿', 'spark', '#75ead1', 320, 260],
 ]
 
-function createNotes(node, icon, store) {
+function createNotes(node, icon, store, personal) {
   const saved = store.get('notes')
   const pages = [0, 1, 2].map((i) =>
     typeof saved?.pages?.[i] === 'string' ? saved.pages[i].slice(0, 1500) : '',
@@ -26,12 +34,15 @@ function createNotes(node, icon, store) {
    <div class="utility-top"><b>${icon('pen', 19)}便签</b>
    <div class="memo-tabs">${pages.map((_, i) => `<button type="button" aria-label="便签第 ${i + 1} 页">${i + 1}</button>`).join('')}</div></div>
    <textarea aria-label="便签内容" spellcheck="false" placeholder="写下灵感，或下一步要做的事…" maxlength="1500"></textarea>
-   <div class="memo-foot"><span></span><output></output></div></div>`
+   <div class="memo-foot"><span></span>
+   <button type="button" data-memo="diary" title="将选中内容或整页便签写入墨忆">${icon('pen', 14)}写日记</button>
+   <button type="button" data-memo="card" title="将选中内容或整页便签整理为知识卡片">${icon('doc', 14)}存卡</button><output></output></div></div>`
   const text = node.querySelector('textarea'),
-    tabs = node.querySelectorAll('button'),
+    tabs = node.querySelectorAll('.memo-tabs button'),
     label = node.querySelector('.memo-foot span')
   const count = () => {
     node.querySelector('output').textContent = text.value.length + ' / 1500'
+    for (const button of node.querySelectorAll('[data-memo]')) button.disabled = !text.value.trim()
   }
   const write = () => {
     pages[index] = text.value
@@ -55,6 +66,13 @@ function createNotes(node, icon, store) {
         text.focus()
       }),
   )
+  for (const button of node.querySelectorAll('[data-memo]'))
+    button.onclick = () => {
+      const content =
+        text.value.slice(text.selectionStart, text.selectionEnd).trim() || text.value.trim()
+      if (button.dataset.memo === 'diary') personal.writeDiary(content)
+      else personal.makeCard({ question: '', answer: content, source: '汐屿便签' })
+    }
   text.oninput = write
   store.observe((message) => {
     label.textContent = message
@@ -148,7 +166,7 @@ function createCountdown(node, icon, store) {
   }
 }
 
-export function createUtilities({ root, icon, notify }) {
+export function createUtilities({ root, icon, notify, insertDraft }) {
   const container = root.querySelector('#utilities'),
     nodes = {}
   const views = new Map()
@@ -170,14 +188,16 @@ export function createUtilities({ root, icon, notify }) {
       mw,
       mh,
       node,
-      minW: 220,
-      minH: Math.round(mh * 0.55),
+      // At maximum density the grid fits 18 cards in two rows. Contents scale as a unit.
+      minW: 144,
+      minH: Math.min(144, Math.round(mh * 0.55)),
       cap: 1.35,
       base: 0,
       extra: true,
     }
   }
   const items = extras.map(card)
+  const personal = personalTools({ nodes, icon, notify, insertDraft })
   function reconcile() {
     const registry = market.state.extensions
     for (const [id, entry] of views)
@@ -236,6 +256,7 @@ export function createUtilities({ root, icon, notify }) {
   function update() {
     const enabled = (id) => active.has(id)
     const ctx = { store, icon, notify }
+    personal.sync(enabled, editing)
     for (const [id, entry] of views) {
       if (enabled(id))
         entry.controller ??= createExtensionView({
@@ -251,11 +272,17 @@ export function createUtilities({ root, icon, notify }) {
     resources?.setActive(enabled('resources') && !editing)
     if (!store) return
     if (enabled('tasks') || enabled('calendar'))
-      planner ??= createPlanner({ ...ctx, calendar: nodes.calendar, tasks: nodes.tasks })
+      planner ??= createPlanner({
+        ...ctx,
+        calendar: nodes.calendar,
+        tasks: nodes.tasks,
+        writeDiary: personal.writeDiary,
+        importTasks,
+      })
     if (enabled('weather')) weather ??= createWeather({ ...ctx, node: nodes.weather })
     if (enabled('countdown')) countdown ??= createCountdown(nodes.countdown, icon, store)
     if (enabled('notes') && !notes) {
-      createNotes(nodes.notes, icon, store)
+      createNotes(nodes.notes, icon, store, personal)
       notes = true
     }
     weather?.setActive(enabled('weather') && !editing)
@@ -263,6 +290,7 @@ export function createUtilities({ root, icon, notify }) {
     countdown?.setActive(enabled('countdown'))
   }
   return {
+    personal,
     get items() {
       return reconcile()
     },
@@ -272,7 +300,12 @@ export function createUtilities({ root, icon, notify }) {
       for (const item of items) item.node.hidden = !active.has(item.id)
       editing = edit
       container.inert = edit
-      if (!loading && [...active].some((id) => id !== 'resources' && !views.has(id))) {
+      if (
+        !loading &&
+        [...active].some((id) =>
+          ['calendar', 'tasks', 'notes', 'weather', 'countdown'].includes(id),
+        )
+      ) {
         loading = openWidgetStore(widgetStorage, notify).then((data) => {
           store = data
           update()
@@ -319,18 +352,42 @@ export function createCatalog(icon, page, toggle, close) {
   panel.hidden = true
   panel.innerHTML = `<div class="shelf-head"><div><b>${icon('layout', 21)}组件库</b><span>${page}</span></div><button type="button" data-close aria-label="收起组件库">${icon('x', 18)}</button></div>
    <div class="shelf-tabs"><button data-tab="extra">实用组件</button><button data-tab="base">工作台</button><button data-tab="active">已添加 <span></span></button></div>
+   <label class="shelf-find">${icon('search', 16)}<input type="search" aria-label="搜索组件" placeholder="搜索组件、用途或来源" maxlength="64"></label>
    <div class="shelf-items"></div>
    <div class="shelf-foot"><button type="button" data-kit>${icon('plus', 17)}日程组合 <span>日历 · 待办 · 便签</span></button>
-   <div>只调整当前页面，移除组件会保留内容。</div></div>`
+   <div class="shelf-kits">
+   <button type="button" data-set="moyi" title="墨忆速记、心情月历、时光回顾">${icon('pen', 16)}墨忆记录</button>
+   <button type="button" data-set="kmp" title="知识卡盒、今日自测、划词讲解">${icon('spark', 16)}KMP 学习</button>
+   </div><div>只调整当前页面，移除组件会保留内容。</div></div>`
   const list = panel.querySelector('.shelf-items')
   const kit = panel.querySelector('[data-kit]')
   const group = ['calendar', 'tasks', 'notes']
+  const sets = {
+    moyi: ['moyiWrite', 'moyiMood', 'moyiReview'],
+    kmp: ['kmpCards', 'kmpReview', 'kmpAsk'],
+  }
+  const names = {
+    moyi: '墨忆记录',
+    kmp: 'KMP 学习 · 哪里不会点哪里',
+    base: '工作台',
+    ext: '组件扩展',
+    utility: '日常工具',
+  }
+  const family = (p) =>
+    Object.keys(sets).find((key) => sets[key].includes(p.id)) ||
+    (p.id.startsWith('ext') ? 'ext' : p.extra ? 'utility' : 'base')
+  const search = panel.querySelector('.shelf-find input')
+  search.oninput = () => {
+    render()
+    list.scrollTop = 0
+  }
   let scope = 'extra',
     items = [],
     boxes = {},
     last = ''
   function render() {
-    const key = scope + items.map((p) => p.id + (boxes[p.id] ? '+' : '-')).join(',')
+    const query = search.value.trim().toLowerCase()
+    const key = query + ':' + scope + items.map((p) => p.id + (boxes[p.id] ? '+' : '-')).join(',')
     if (last === key) return
     last = key
     const focused = document.activeElement?.dataset.toggle
@@ -340,18 +397,34 @@ export function createCatalog(icon, page, toggle, close) {
       (p) => boxes[p.id],
     ).length
     const rows = items.filter((p) =>
-      scope === 'active' ? !!boxes[p.id] : (scope === 'extra') === !!p.extra,
+      query
+        ? [names[family(p)], p.name, p.desc].join(' ').toLowerCase().includes(query)
+        : scope === 'active'
+          ? !!boxes[p.id]
+          : (scope === 'extra') === !!p.extra,
     )
+    let previous
     list.innerHTML =
       rows
         .map((p) => {
           const on = !!boxes[p.id],
             label = (on ? '移除' : '添加') + escapeText(p.name)
-          return `<button type="button" class="shelf-entry" data-toggle="${p.id}" title="${label}" aria-label="${label}" aria-pressed="${on}" style="--tint:${p.color || '#9cb9d8'}">
+          const category = family(p)
+          const heading =
+            category !== previous && (scope === 'extra' || query)
+              ? '<div class="shelf-group">' + names[category] + '</div>'
+              : ''
+          previous = category
+          return (
+            heading +
+            `<button type="button" class="shelf-entry" data-toggle="${p.id}" title="${label}" aria-label="${label}" aria-pressed="${on}" style="--tint:${p.color || '#9cb9d8'}">
        <i>${icon(p.glyph || builtinIcons[p.id] || 'layout', p.extra ? 23 : 18)}</i><span><b>${escapeText(p.name)}</b>${p.desc ? '<small>' + escapeText(p.desc) + '</small>' : ''}</span>
        <em>${on ? icon('check', 16) : icon('plus', 16)}</em></button>`
+          )
         })
-        .join('') || '<p>本页还没有组件</p>'
+        .join('') || (query ? '<p>没有匹配的组件</p>' : '<p>本页还没有组件</p>')
+    for (const button of panel.querySelectorAll('[data-set]'))
+      button.disabled = sets[button.dataset.set].every((id) => boxes[id])
     kit.disabled = group.every((id) => boxes[id])
     if (focused)
       (
@@ -364,10 +437,12 @@ export function createCatalog(icon, page, toggle, close) {
     if (!button) return
     const { tab, toggle: id } = button.dataset
     if (tab) {
+      search.value = ''
       scope = tab
       render()
       list.scrollTop = 0
     } else if (id) toggle([id])
+    else if (button.dataset.set) toggle(sets[button.dataset.set].filter((id) => !boxes[id]))
     else if (button === kit) toggle(group.filter((id) => !boxes[id]))
     else close()
   }

@@ -64,6 +64,7 @@ try {
     # settings, user-created files or binaries left in the regular build folders.
     $files = @{}
     foreach ($path in @(
+        'docs/moyi.md', 'docs/kmp.md',
         'docs/extensions.md','docs/community.md','docs/examples/studio-clocks.widget.json',
         'docs/examples/studio-sprint.widget.json','docs/examples/studio-checklist.widget.json',
         'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'docs/dsh-desktop-mode.LICENSE',
@@ -80,7 +81,9 @@ try {
         'web/media.js', 'web/media-schema.js', 'web/canvas.js', 'web/canvas.css',
         'web/widget-sizes.js', 'web/extensions.js', 'web/extensions.css', 'web/extension-view.js',
         'web/market.js', 'web/market.css', 'web/themes.js', 'web/market-store.js',
-        'web/theme-cards.js',
+        'web/theme-cards.js', 'web/personal.js', 'web/personal-store.js', 'web/personal.css',
+        'web/moyi.js', 'web/moyi-data.js', 'web/moyi.css', 'web/task-import.js',
+        'web/kmp.js', 'web/kmp-data.js', 'web/kmp.css',
         'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
         'web/planner.js', 'web/planner.css', 'web/weather.js', 'web/weather.css', 'web/resources.js', 'web/resources.css',
         'web/commands.js', 'web/commands.css',

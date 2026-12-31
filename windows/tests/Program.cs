@@ -42,6 +42,7 @@ Console.WriteLine($"Passed {count} endpoint checks.");
 
 DesktopChecks.Run(site);
 MarketChecks.Run(site);
+PersonalChecks.Run(site);
 CatalogChecks.Run();
 OrganizerChecks.Run();
 LayerChecks.Run();

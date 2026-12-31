@@ -33,6 +33,32 @@ export const marketStorage = {
     return true
   },
 }
+const nativePersonal = host && document.querySelector('meta[name="xiyu-personal"]')
+export const personalStorage = {
+  read(kind) {
+    if (nativePersonal) return request('personal.load', { kind })
+    return localStorage.getItem('xiyu.' + kind + '.v1')
+  },
+  write(kind, value) {
+    if (nativePersonal) return request('personal.save', { kind, value })
+    localStorage.setItem('xiyu.' + kind + '.v1', value)
+    return true
+  },
+  download(kind, value) {
+    if (nativePersonal) return request('personal.export', { kind, value })
+    if (host) throw new Error('请更新桌面版后再导出。')
+    const isMd = kind === 'markdown'
+    const url = URL.createObjectURL(
+      new Blob([value], { type: isMd ? 'text/markdown;charset=utf-8' : 'application/json' }),
+    )
+    const a = document.createElement('a')
+    a.download = isMd ? 'KMP-知识卡片.md' : '墨忆-日记副本.json'
+    a.href = url
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+    return true
+  },
+}
 const widgetKey = 'xiyu.widgets.v1'
 export const widgetStorage = {
   read: () => (host ? request('widgets.load') : localStorage.getItem(widgetKey)),
@@ -70,7 +96,7 @@ function request(method, params = {}) {
       },
       method === 'workspace.load'
         ? 2200
-        : method === 'market.export'
+        : method === 'market.export' || method === 'personal.export'
           ? 600000
           : method.startsWith('organize.')
             ? 180000
