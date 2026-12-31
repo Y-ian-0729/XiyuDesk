@@ -1,0 +1,181 @@
+// DSH session.v4.jsonl. Keep a whitelist of visible events, never forward the raw log.
+const messageText = (blocks) =>
+  Array.isArray(blocks)
+    ? blocks
+        .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n')
+        .trim()
+    : ''
+function clock(time) {
+  const date = new Date(time)
+  if (!Number.isFinite(time) || !Number.isFinite(date.getTime())) return '—'
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
+const endLabels = {
+  completed: '已完成',
+  aborted: '已中止',
+  blocked: '受阻',
+  error: '执行失败',
+  'max-tokens': '达到上限',
+  interrupted: '已中断',
+  forked: '已分支',
+}
+
+export function parseSession(text) {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n/)
+  if (lines.length > 20000) throw new Error('单次导入最多 20,000 行。')
+  function read(line, index) {
+    try {
+      return JSON.parse(line)
+    } catch {
+      throw new Error('第 ' + index + ' 行不是有效的 JSON。')
+    }
+  }
+  const header = read(lines.shift(), 1)
+  if (header?.type !== 'session') throw new Error('缺少 DSH 会话头。请选择 /export 导出的原始记录。')
+  const events = [],
+    turns = [],
+    tools = new Map()
+  let title = '',
+    turn = null,
+    usage = null,
+    answer = '',
+    calls = 0,
+    visible = 0
+  function start() {
+    turn = { number: turns.length + 1, state: 'unknown', prompt: '', tools: 0, last: '' }
+    turns.push(turn)
+  }
+  function add(time, kind, body, hint = '', detail = '') {
+    if (!turn) start()
+    if (events.length >= 5000) throw new Error('单次最多显示 5,000 条消息。请导入较短的会话。')
+    events.push([clock(time), kind, turn.number - 1, body, hint, detail])
+  }
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue
+    const event = read(line, index + 2)
+    if (!event || typeof event.type !== 'string') continue
+    const { type, time, surfaceOp } = event,
+      data = event.data ?? {}
+    switch (type) {
+      case 'session/title':
+        if (typeof data.title === 'string') title = data.title.trim().slice(0, 120)
+        break
+      case 'turn/start':
+        start()
+        add(time, 'plan', '开始第 ' + turn.number + ' 轮', '', '收到新一轮任务。')
+        break
+      case 'step/start':
+        add(time, 'plan', '开始模型步骤', '执行记录', '模型调用与工具执行已开始。')
+        break
+      case 'step/end':
+        add(time, 'ok', '模型步骤结束', '执行记录', '已收到步骤结束事件。')
+        break
+      case 'assistant/attempt':
+        add(time, 'info', '模型调用未生成消息', '执行记录', '本次尝试没有产生可见回复。')
+        break
+      case 'user/message': {
+        if (surfaceOp !== 'append' || data.source?.kind !== 'user') break
+        const body = messageText(data.content)
+        if (!body) break
+        if (!turn || turn.state !== 'unknown') start()
+        if (!turn.prompt) turn.prompt = body
+        add(time, 'me', body)
+        visible++
+        break
+      }
+      case 'assistant/message': {
+        if (surfaceOp !== 'append') break
+        const body = messageText(data.message?.content)
+        if (body) {
+          add(time, 'ai', body)
+          answer = body
+          turn.last = body
+          visible++
+        }
+        const u = data.usage
+        if (u && [u.inputTokens, u.outputTokens].every((t) => Number.isSafeInteger(t) && t >= 0)) {
+          usage ??= { input: 0, output: 0 }
+          usage.input += u.inputTokens
+          usage.output += u.outputTokens
+        }
+        break
+      }
+      case 'tool/call': {
+        const name = typeof data.name === 'string' ? data.name.slice(0, 100) : '未命名工具'
+        if (data.callId != null) tools.set(String(data.callId), name)
+        add(
+          time,
+          'read',
+          '调用 ' + name,
+          '工具请求',
+          typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments ?? {}),
+        )
+        calls++
+        turn.tools++
+        visible++
+        break
+      }
+      case 'tool/result': {
+        if (surfaceOp !== 'append') break
+        const msg = data.message ?? {},
+          name = tools.get(String(msg.toolCallId)) ?? '工具'
+        add(
+          time,
+          msg.isError ? 'err' : 'ok',
+          name + ' 返回',
+          msg.isError ? '执行失败' : '已返回',
+          messageText(msg.content) || '没有文本输出。',
+        )
+        visible++
+        break
+      }
+      case 'turn/end': {
+        const reason = data.reason?.kind
+        const label = Object.hasOwn(endLabels, reason) ? endLabels[reason] : '状态未知'
+        add(
+          time,
+          reason === 'completed' ? 'end' : 'info',
+          '本轮结束',
+          label,
+          '导出记录中的结束状态为「' + label + '」。',
+        )
+        turn.state = Object.hasOwn(endLabels, reason) ? reason : 'unknown'
+        break
+      }
+    }
+  }
+  if (!visible)
+    throw new Error('未找到可显示的用户消息、助手回复或工具调用。当前支持 DSH v4 事件格式。')
+  // Use the last four turns for the graph only. The detail view keeps every visible message.
+  const offset = Math.max(0, turns.length - 4)
+  const nodes = turns
+    .slice(offset)
+    .map((t) => [
+      '第 ' + t.number + ' 轮',
+      t.tools ? 'term' : 'chat',
+      t.state === 'completed' ? 2 : t.state === 'unknown' ? 3 : 0,
+      endLabels[t.state] ?? '未记录结束',
+      [t.prompt, t.last, '工具调用 ' + t.tools + ' 次'].filter(Boolean).join('\n'),
+    ])
+  for (const row of events) row[2] = Math.max(-1, row[2] - offset)
+  const last = turns.at(-1)
+  const state = last.state === 'completed' ? 2 : last.state === 'unknown' ? 1 : 0
+  const done = turns.filter((t) => t.state === 'completed').length
+  return {
+    title: title || turns.find((t) => t.prompt)?.prompt.slice(0, 48) || '导入会话',
+    done,
+    max: turns.length,
+    state,
+    status: endLabels[last.state] ?? '未记录结束',
+    calls,
+    usage,
+    events,
+    nodes,
+    summary: answer || '导出中没有可展示的助手文本。',
+  }
+}

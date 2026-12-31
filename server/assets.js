@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs'
+
+const types = { css: 'text/css', js: 'text/javascript', html: 'text/html' }
+const names = [
+  'index.html',
+  'app.js',
+  'library.js',
+  'sessions.js',
+  'archive.js',
+  'examples.js',
+  'style.css',
+  'music.js',
+  'music.css',
+]
+const policy =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'"
+
+// Only these public assets can be served. Never resolve URLs against the filesystem.
+export function routes(base) {
+  const entries = new Map()
+  for (const name of names) {
+    const buffer = readFileSync(new URL('../web/' + name, import.meta.url))
+    const type = types[name.split('.').at(-1)]
+    entries.set(base + (name === 'index.html' ? '' : name), (req, res) => {
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        res.writeHead(405, { Allow: 'GET, HEAD' })
+        res.end()
+        return
+      }
+      res.writeHead(200, {
+        'Content-Type': type + '; charset=utf-8',
+        'Content-Length': buffer.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': policy,
+      })
+      res.end(req.method === 'HEAD' ? undefined : buffer)
+    })
+  }
+  return entries
+}

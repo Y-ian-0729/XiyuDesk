@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { request } from 'node:http'
+import { fixture, archive } from './fixtures.js'
+import { parseSession } from '../web/sessions.js'
+import { readExport } from '../web/archive.js'
+import { addFiles, emptyLibrary } from '../web/library.js'
+import { createWorkbench } from '../server/http.js'
+import plugin from '../server/plugin.js'
+
+test('visible events only, numeric tool IDs and reported usage', () => {
+  const parsed = parseSession(fixture())
+  assert.equal(parsed.title, '整理晨会笔记')
+  assert.equal(parsed.done, 1)
+  assert.equal(parsed.max, 1)
+  assert.equal(parsed.calls, 1)
+  assert.deepEqual(parsed.usage, { input: 1600, output: 125 })
+  assert.ok(parsed.events.some((e) => e[3] === 'read_notes 返回' && e[5] === '准备资料'))
+  assert.ok(!JSON.stringify(parsed).includes('invisible'))
+})
+test('short graph keeps older turns in the transcript and does not infer missing usage', () => {
+  const lines = fixture().split('\n').map(JSON.parse)
+  const body = lines.slice(2)
+  for (const { data } of body) delete data.usage
+  const parsed = parseSession(
+    [...lines.slice(0, 2), ...Array(6).fill(body).flat()].map((o) => JSON.stringify(o)).join('\n'),
+  )
+  assert.equal(parsed.max, 6)
+  assert.equal(parsed.nodes.length, 4)
+  assert.equal(parsed.events.filter((x) => x[1] === 'me').length, 6)
+  assert.equal(parsed.usage, null)
+  assert.equal(parsed.events[0][2], -1)
+})
+test('bad headers, truncated logs and unsupported events fail clearly', () => {
+  assert.throws(() => parseSession('{}'), /会话头/)
+  assert.throws(() => parseSession(fixture() + '\n{'), /JSON/)
+  assert.throws(() => parseSession('{"type":"session"}'), /未找到/)
+})
+test('accept stored or deflated ZIP containing root session only', async () => {
+  const text = fixture()
+  for (const mode of [true, false]) {
+    const file = new File([archive(text, 'session.v4.jsonl', mode)], 'session.zip')
+    assert.equal(await readExport(file), text)
+  }
+  await assert.rejects(readExport(new File([archive(text, 'nested/session.jsonl')], 'x.zip')))
+  const corrupted = archive(text, 'session.jsonl', false)
+  corrupted[100] ^= 1
+  await assert.rejects(readExport(new File([corrupted], 'x.zip')))
+  const bomb = archive(text)
+  bomb.writeUInt32LE(
+    10 * 1024 * 1024,
+    bomb.length - 22 - 46 - Buffer.byteLength('session.v4.jsonl') + 24,
+  )
+  await assert.rejects(readExport(new File([bomb], 'x.zip')), /8 MiB/)
+})
+test('partial import keeps valid sessions isolated from broken files', async () => {
+  const lib = emptyLibrary()
+  const result = await addFiles(
+    lib,
+    [new File(['{}'], 'x.jsonl'), new File([fixture()], 'test.jsonl')],
+    ['#123456'],
+  )
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.added, 1)
+  assert.equal(lib.projects[0].mode, '只读')
+})
+test('only allowlisted static GET and HEAD requests reach the loopback app', async (t) => {
+  const server = createWorkbench().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const port = server.address().port
+  const base = 'http://127.0.0.1:' + port
+  const res = await fetch(base)
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-security-policy'), /connect-src 'none'/)
+  await res.text()
+  assert.equal((await fetch(base + '/app.js', { method: 'HEAD' })).status, 200)
+  assert.equal((await fetch(base + '/server/plugin.js')).status, 404)
+  assert.equal((await fetch(base + '/', { method: 'POST' })).status, 405)
+  const code = await new Promise((resolve, reject) => {
+    const req = request(base, { headers: { host: 'example.invalid' } }, (res) => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(code, 403)
+})
+test('DSH plugin registers exact asset routes and disposes them cleanly', () => {
+  const paths = new Set()
+  let stop
+  const ctx = {
+    effect: (f) => {
+      stop = f()
+    },
+    webServer: {
+      register: ({ kind, path }) => {
+        assert.equal(kind, 'exact')
+        assert.ok(path.startsWith('/xiyudesk/'))
+        paths.add(path)
+        return () => paths.delete(path)
+      },
+    },
+  }
+  plugin.apply({
+    inject(deps, fn) {
+      assert.deepEqual(deps, ['webServer'])
+      fn(ctx)
+    },
+  })
+  assert.ok(paths.has('/xiyudesk/') && paths.has('/xiyudesk/app.js'))
+  stop()
+  assert.equal(paths.size, 0)
+})

@@ -1,0 +1,102 @@
+#music-player {
+  line-height: 1.5;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+#music-player .music-track {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 16px;
+  background: linear-gradient(125deg, #37446477, #694b9e44);
+  border-radius: 18px;
+}
+#music-player .music-art {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #ffa181, #d92d73);
+  border-radius: 17px;
+  height: 72px;
+  color: white;
+  font-size: 38px;
+}
+#music-player .music-title,
+#music-player .music-list button {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#music-player .music-title {
+  font-size: 20px;
+  font-weight: 600;
+}
+#music-player .music-status {
+  color: #bdcfe6;
+  margin-top: 4px;
+  font-size: 15px;
+}
+#music-player .music-line {
+  margin: 18px 0;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 56px 1fr 56px;
+  color: var(--muted);
+  font-size: 15px;
+}
+#music-player .music-line span:last-child {
+  text-align: right;
+}
+#music-player input {
+  accent-color: var(--blue);
+}
+#music-player input:enabled {
+  cursor: pointer;
+}
+#music-player .music-controls,
+#music-player .music-toolbar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+}
+#music-player .music-play {
+  min-width: 105px;
+}
+#music-player button:disabled {
+  opacity: 0.5;
+}
+#music-player .music-toolbar {
+  border-top: 1px solid var(--hair);
+  padding: 16px 0 8px;
+}
+#music-player .music-count {
+  margin-right: auto;
+}
+#music-player .music-clear {
+  font-size: 15px;
+  color: var(--muted);
+}
+#music-player .music-list {
+  max-height: 170px;
+  overflow-y: auto;
+  scrollbar-color: #466482 transparent;
+}
+#music-player .music-list button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 16px;
+}
+#music-player .music-list button:hover {
+  background: #ffffff0b;
+}
+#music-player .music-list [aria-current] {
+  color: var(--blue);
+  background: #17485e;
+}
+#music-player .music-list button:focus-visible {
+  outline-offset: -3px;
+}
