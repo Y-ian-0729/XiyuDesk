@@ -39,4 +39,7 @@ jobs:
           }
           npm install --prefix $prefix --ignore-scripts --no-audit --no-fund --save-exact "@deepseek-ai/dsh@$version" "@deepseek-ai/dsh-base@$version" "@deepseek-ai/dsh-web-app@$version"
           if ($LASTEXITCODE -ne 0) { throw 'DSH installation failed' }
+          # Use the canonical runner directory, not a per-user 8.3 TEMP alias.
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
           node .\test\compat\run.mjs $prefix
