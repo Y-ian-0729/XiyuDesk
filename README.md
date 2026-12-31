@@ -5,11 +5,33 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.16.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
+**0.17.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
 
 ![项目总览与分时用量，图中为示例数据](docs/overview.png)
 
-## 0.16 组件速览
+## 0.17 联动工作室与软件组件
+
+点顶栏「联动」或按 **Alt + J**。用中文写需求，按 Ctrl + Enter 预览，确认后再应用。也可点「我的联动 → 新建规则」，从列表选择触发条件和动作，用模拟预览检查结果。
+
+![联动工作室，图中为示例配置](docs/automation-studio.png)
+
+| 试着输入 | 效果 |
+| --- | --- |
+| 在右上角放一个大号天气，左下角放便签 | 按当前可用空间排版，保留原有内容 |
+| 加一条明天的高优先级待办“交周报” | 添加一条有日期和优先级的待办 |
+| 专注开始时播放本地音乐。专注结束后暂停音乐 | 两条独立规则，作用于汐屿播放队列 |
+| 当 DSH 任务完成时添加待办“复核 {标题}” | 跟随已连接的 DSH 同步，在本机添加复核事项 |
+| 添加网易云音乐、QQ音乐和百度网盘 | 放置三张软件卡片，进入卡片设置选择来源 |
+| 把记事本做成小组件 | Windows 应用库名称唯一匹配时，创建本机启动入口 |
+
+- 解析在本地进行，支持 12 种触发条件和 7 种动作。工作台不调用模型来解析规则，无法识别的操作不会自动执行。运行记录只保留在内存中。
+- 「联动 → 软件组件」可自建媒体遥控、下载文件夹、应用入口和自研软件状态面板。播放器需支持 Windows 媒体控制。下载组件按授权目录中的文件变化推断状态，不显示网盘服务端的任务队列。
+- 规则、软件来源和目录授权独立于分享的桌面。了解[联动、权限范围与自研软件接口](docs/studio.md)，或试用[本地模拟导出组件](docs/examples/widget-port-demo.mjs)。
+- 「应用库 → 悬停放大」提供四档强度。Dock 中按左右键切换目标，按住 Alt 再按方向键可调序。系统减少动态效果时自动关闭放大。
+
+![Dock 图标悬停效果，图中为示例应用](docs/dock-wave.png)
+
+## 组件速览
 
 在工作台点顶栏「速览」或按 **Alt + Q**，直接打开 12 个实用组件和已安装的扩展。用上下键选择，输入关键词后按 Enter 打开首项。也可以按 **Ctrl + J** 搜索组件名，或双击桌面组件的标题放大操作。
 
@@ -133,7 +155,7 @@
 | Ctrl + Alt + 2 | 专注 | 收起侧栏、放大文字，打开项目直接看详情 |
 | Ctrl + Alt + 3 | 项目 | 将项目放在总览上方，打开项目先看流程图 |
 
-三套方案可以独立修改。选好主题色、背景和明暗后，可调整总览布局、Dock 尺寸、文字大小与信息密度，按需显示计时器、播放器和示例费用。分享代码只包含方案的外观、布局与显示偏好。导入后可在面板内撤销。0.16 仍可导入 0.10 至 0.15 的 XIYU-1 简版代码。
+三套方案可以独立修改。选好主题色、背景和明暗后，可调整总览布局、Dock 尺寸、文字大小与信息密度，按需显示计时器、播放器和示例费用。分享代码只包含方案的外观、布局与显示偏好。导入后可在面板内撤销。0.17 仍可导入 0.10 至 0.16 的 XIYU-1 简版代码。
 
 ![个性化方案](docs/personalize.png)
 
@@ -350,7 +372,7 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 ./windows/package.ps1
 ```
 
-Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.16.0-win-x64.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.17.0-win-x64.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
 
 [上游兼容测试](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/compat.yml) 每周二检查 npm 的 `latest` 和 `alpha` 两个发布通道，也可手动触发。它在 Windows 临时配置中安装同版本的官方 `dsh`、`dsh-base` 和 `dsh-web-app`，验证真实插件的会话读取、上下文追问、审批、停止和队列恢复。只使用本机模拟模型，不访问用户账号。测试环境对临时存储的刷盘做了模拟，结果仅代表运行时接口。上游检查失败不会自动更改用户的 DSH 安装。
 
@@ -366,4 +388,4 @@ Windows 测试用独立临时目录验证预览、移动与恢复，应用启动
 
 本项目由社区独立开发，采用 [MIT 许可证](LICENSE)，允许商业使用、修改和再分发。复制或分发软件及其实质性部分时，请保留版权与许可声明。
 
-插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。Windows 包保留 WebView2 和 Node.js 的许可文件，位于 `licenses/`。随附的 .NET 许可和第三方声明在 `runtime/dotnet/` 中。DSH 由用户单独安装。各外部组件遵循自身许可。
+插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。Windows 媒体会话使用 Microsoft.Windows.SDK.NET.Ref 10.0.17763.57 对应的运行库，参见 [Windows SDK 许可](https://aka.ms/WinSDKLicenseURL)。Windows 包保留 WebView2 和 Node.js 的许可文件，位于 `licenses/`。随附的 .NET 许可和第三方声明在 `runtime/dotnet/` 中。DSH 由用户单独安装。各外部组件遵循自身许可。

@@ -94,6 +94,12 @@ internal static class DesktopChecks
         Check(SystemResources.Usage(new(5, 10, 0), new(0, 0, 0)) == null, "counter reset");
         var groups = new Dictionary<string, string> { [app] = "创作" };
         Check(Accept("dock.save", new { order = new[] { app, "0" }, groups }), "save");
+        Check(Accept("dock.save", new { order = new[] { "0" }, groups, magnify = 0 }), "disable magnification");
+        Check(Accept("dock.save", new { order = new[] { "0" }, groups, magnify = 3 }), "increase magnification");
+        Check(!Accept("dock.save", new { order = new[] { "0" }, groups, magnify = 4 }), "too much magnification");
+        Check(!Accept("dock.save", new { order = new[] { "0" }, groups, magnify = -1 }), "negative magnification");
+        Check(!Accept("dock.save", new { order = new[] { "0" }, groups, magnify = 1.5 }), "fractional magnification");
+        Check(!Accept("dock.save", new { order = new[] { "0" }, groups, other = 1 }), "reject extra Dock option");
         foreach (var invalid in new[] { new[] { "1" }, ["0", "0"], ["0", "2", "xyz"], ["0", "9"] })
             Check(!Accept("dock.save", new { order = invalid, groups }), "invalid dock");
         Check(!Accept("dock.save", new { order = new[] { "0" }, groups = new { path = "X" } }), "invalid key");
@@ -102,9 +108,13 @@ internal static class DesktopChecks
         {
             var store = new DockSettings(folder.FullName);
             Check(store.Load() == null, "new profile");
+            File.WriteAllText(Path.Combine(folder.FullName, "dock-v1.json"),
+                JsonSerializer.Serialize(new { Order = new[] { "1", app, "0" }, Groups = groups }));
+            Check(store.Load()?.Magnify == 2, "older Dock gets standard magnification");
             store.Save(new DockLayout(["1", app, "0"], groups));
-            store.Save(new DockLayout([app, "0", "1"], groups));
+            store.Save(new DockLayout([app, "0", "1"], groups, 1));
             var saved = new DockSettings(folder.FullName).Load();
+            Check(saved?.Magnify == 1, "restore magnification on restart");
             Check(saved != null && saved.Order.SequenceEqual([app, "0", "1"]) &&
                 saved.Groups[app] == "创作", "settings across restarts");
             Check(folder.GetFiles().Length == 1, "no scratch settings");

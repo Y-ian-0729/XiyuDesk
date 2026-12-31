@@ -24,6 +24,38 @@ const mins = {
   index: [179, 190],
   welcome: [672, 380],
 }
+test('full software and extension collections leave space for the project and composer', () => {
+  const extras = Array.from({ length: 26 }, (_, i) => ({ id: 'local' + i, extra: true, mh: 320 }))
+  for (const width of [1540, 1600, 1860])
+    for (const n of [18, 19, 20, 21, 24, 26]) {
+      const keys = [
+        'side',
+        'focus',
+        'status',
+        'header',
+        'graph',
+        'summary',
+        'composer',
+        ...extras.slice(0, n).map((e) => e.id),
+      ]
+      const boxes = arrange(
+        extras,
+        Object.fromEntries(keys.map((k) => [k, 1])),
+        width,
+        'flow',
+        false,
+      )
+      for (const [i, k] of keys.entries()) {
+        const [x, y, w, h] = boxes[k]
+        const [minw, minh] = mins[k] ?? [144, 144]
+        assert.ok(w >= minw && h >= minh && x >= 0 && y >= 0 && x + w <= width && y + h <= 1000, k)
+        for (const other of keys.slice(0, i)) {
+          const [a, b, c, d] = boxes[other]
+          assert.ok(x + w <= a || x >= a + c || y + h <= b || y >= b + d, k + ' vs ' + other)
+        }
+      }
+    }
+})
 test('auto layout stays on the desktop without collisions after applying minimum sizes', () => {
   for (const W of [1540, 1600, 1778, 1860])
     for (const page of ['home', 'live', 'flow', 'detail', 'welcome']) {

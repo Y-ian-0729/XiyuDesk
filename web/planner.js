@@ -46,7 +46,16 @@ function restore(raw) {
     }))
 }
 
-export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary, importTasks }) {
+export function createPlanner({
+  calendar,
+  tasks,
+  icon,
+  notify,
+  store,
+  writeDiary,
+  importTasks,
+  publish = () => {},
+}) {
   let items = restore(store.get('tasks'))
   let now = today()
   let selected = now
@@ -451,8 +460,13 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
       }
       remove.setAttribute('aria-label', '删除 ' + task.title)
       check.disabled = remove.disabled = !!edit
-      check.onclick = () =>
-        commit(items.map((t) => (t === task ? { ...task, done: !task.done } : t)))
+      check.onclick = () => {
+        if (
+          commit(items.map((t) => (t === task ? { ...task, done: !task.done } : t))) &&
+          !task.done
+        )
+          publish('task.done', { title: task.title, date: task.date })
+      }
       modify.onclick = () => {
         editor(task)
         showTasks()
@@ -508,11 +522,17 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
   calendar.addEventListener('click', (e) => {
     const target = e.target.closest('button')
     if (!target || target.disabled) return
-    if (target.dataset.planDay) chooseDay(target.dataset.planDay)
+    if (target.dataset.planDay) {
+      chooseDay(target.dataset.planDay)
+      publish('calendar.select', { date: selected, title: selected })
+    }
     if (target.hasAttribute('data-plan-month')) {
       const delta = Number(target.dataset.planMonth)
       if (delta) flip(delta)
-      else chooseDay(today())
+      else {
+        chooseDay(today())
+        publish('calendar.select', { date: selected, title: selected })
+      }
     }
     if (target.classList.contains('plan-new')) {
       chooseDay(selected)
@@ -633,6 +653,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     }
     const updated = edit ? items.map((t) => (t === edit ? next : t)) : [next, ...items]
     if (!commit(updated, 'form')) return
+    if (!edit) publish('task.add', { title: next.title, date: next.date })
     if (next.date !== selected) {
       selected = next.date
       filter = 'day'
@@ -676,7 +697,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
   const ready = () => !edit && !document.querySelector('.task-import[open]')
   return {
     ready,
-    addTask({ title, date, priority = 'medium' } = {}) {
+    addTask({ title, date, priority = 'medium', source } = {}) {
       function reject(message) {
         notify(message)
         return false
@@ -695,7 +716,9 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
       if (items.some((t) => t.date === date && normalize(t.title) === normalize(title)))
         return reject('当天已有同名待办。')
       const next = { id: taskId(), title: title.trim(), date, priority, done: false }
-      return commit([next, ...items]) || reject('无法保存待办，请检查组件存储空间或权限。')
+      if (!commit([next, ...items])) return reject('无法保存待办，请检查组件存储空间或权限。')
+      if (source !== 'automation') publish('task.add', { title: next.title, date })
+      return true
     },
     replace(list) {
       items = list

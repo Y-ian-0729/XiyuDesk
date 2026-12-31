@@ -1,3 +1,4 @@
+import { publish } from './work-events.js'
 import { openTutor } from './tutor.js'
 import {
   dayKey,
@@ -208,6 +209,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
         close()
         if (!original) resetSearch()
         notify('知识卡已保存')
+        publish('card.saved', { title: card.question })
       }
     }
   }

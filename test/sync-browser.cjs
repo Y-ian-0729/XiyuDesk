@@ -43,7 +43,7 @@ async function run() {
     return path
   }
   const browser = await chromium.launch()
-  const server = createWorkbench({ desktopToken, sync: { root, token: key } }).listen(
+  const server = createWorkbench({ desktopToken, studio: true, sync: { root, token: key } }).listen(
     0,
     '127.0.0.1',
   )
@@ -76,8 +76,28 @@ async function run() {
       const events = new EventTarget()
       window.chrome.webview = {
         addEventListener: (name, fn) => events.addEventListener(name, fn),
-        postMessage: ({ id, method }) => {
-          const result = method === 'sessions.connect' ? token : null
+        postMessage: ({ id, method, params }) => {
+          let result = method === 'sessions.connect' ? token : null
+          if (method === 'studio.load')
+            result = JSON.stringify({
+              version: 1,
+              paused: false,
+              bindings: {},
+              rules: [
+                {
+                  id: 'observed',
+                  enabled: true,
+                  trigger: 'project.done',
+                  action: 'task',
+                  value: '复核 {标题}',
+                },
+              ],
+            })
+          if (method === 'widgets.save') {
+            window.widgetWrites ??= []
+            window.widgetWrites.push(JSON.parse(params.value))
+            result = true
+          }
           events.dispatchEvent(new MessageEvent('message', { data: { id, result } }))
         },
       }
@@ -104,6 +124,7 @@ async function run() {
     await action('syncNow')
     await $('.live-card').waitFor()
     assert.match(await $('.live-stats').innerText(), /1,725/)
+    assert.equal(await page.evaluate(() => window.widgetWrites?.length || 0), 0)
     await $('.live-card').click()
     await $('.ai8').waitFor()
     assert.ok(!/private-working-directory|invisible|real-id-1/.test(await page.content()))
@@ -130,6 +151,11 @@ async function run() {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'draft')
     assert.equal(await $('.me8').count(), 2)
     assert.equal(await $('.ai8').count(), 2)
+    await page.waitForFunction(() => window.widgetWrites?.length === 1)
+    assert.equal(
+      await page.evaluate(() => window.widgetWrites[0].tasks.items[0].title),
+      '复核 下周工作安排',
+    )
     await $('.views8 [data-view="flow"]').click()
     assert.equal(await $('.node').count(), 2)
     assert.match(await $('.resultText').innerText(), /确认议题/)
@@ -197,6 +223,7 @@ async function run() {
         syncRequests.every((body) => Object.keys(body).sort().join() === 'selected,version'),
     )
     assert.deepEqual(before, await readFile(first))
+    assert.equal(await page.evaluate(() => window.widgetWrites.length), 1)
     assert.deepEqual(errors, [])
     console.log(
       'Sync browser passed: opt-in, missing root recovery, real Zstd appends, partial frame, focus, reorder, archive, disconnect.',

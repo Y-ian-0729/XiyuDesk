@@ -111,6 +111,14 @@ const widgets = [
   'kmpCards',
   'kmpReview',
   'kmpAsk',
+  'netease',
+  'qq',
+  'baidu',
+  'app0',
+  'app1',
+  'app2',
+  'app3',
+  'app4',
 ]
 function copyFrames(value) {
   if (!validFields(value)) return null
@@ -158,7 +166,15 @@ function profile(value, index, strict = false) {
   return result
 }
 
-export const validateProfile = (value) => profile(value, 0, true)
+export const localComponent = (id) =>
+  typeof id === 'string' && /^(?:netease|qq|baidu|app[0-4])$/.test(id)
+function publicAppearance(settings) {
+  if (settings)
+    for (const boxes of Object.values(settings.frames))
+      for (const key of Object.keys(boxes)) if (localComponent(key)) delete boxes[key]
+  return settings
+}
+export const validateProfile = (value) => publicAppearance(profile(value, 0, true))
 const withoutExtensions = (settings) => {
   if (settings)
     for (const boxes of Object.values(settings.frames)) {
@@ -168,7 +184,7 @@ const withoutExtensions = (settings) => {
 }
 // A shared appearance is intentionally much smaller in scope than the persisted workspace.
 export function shareCode(settings) {
-  const safe = withoutExtensions(profile(settings, 0))
+  const safe = withoutExtensions(publicAppearance(profile(settings, 0)))
   if (!Object.keys(safe.frames).length) delete safe.frames
   return 'XIYU-1 ' + JSON.stringify(safe)
 }
@@ -180,6 +196,26 @@ export function readCode(text) {
   } catch {}
   return null
 }
+
+// Fixed field order for the last-resort payload. Never derive this from
+// object insertion order or a localized settings form.
+const optionKeys = [
+  'palette',
+  'scene',
+  'shade',
+  'layout',
+  'compact',
+  'player',
+  'timer',
+  'cost',
+  'dockSize',
+  'dense',
+  'largeText',
+  'period',
+  'chart',
+  'order',
+  'opening',
+]
 
 // Keep the usual JSON readable. Only a full workspace needs a denser representation
 // to fit the 16 KiB host limit alongside 64 bookmarks and eight long Chinese snippets.
@@ -213,16 +249,30 @@ function encodeSettings(state) {
   if (fits(short)) return short
   // Four coordinates in [0, 10000] take 14 bits each. Only use this last
   // representation when every workspace is full of widgets and long snippets.
-  const packed = state.profiles.map(({ frames, ...options }) => ({
-    ...options,
+  const packed = state.profiles.map(({ frames, ...options }, i) => ({
+    ...Object.fromEntries(Object.entries(options).filter(([key, val]) => presets[i][key] !== val)),
     frames64: Object.fromEntries(
       Object.entries(frames).map(([page, boxes]) => [page, encodeBoxes(boxes)]),
     ),
   }))
-  return JSON.stringify({ ...rest, profiles: packed, bookmarks64 })
+  const binary = JSON.stringify({ ...rest, profiles: packed, bookmarks64 })
+  if (fits(binary)) return binary
+  // Only reached when all slots and long templates coexist with customized
+  // preferences. Drop repeated JSON field names, preserving every user value.
+  const { snippets, ...general } = rest
+  return JSON.stringify({
+    ...general,
+    profiles: packed.map(({ frames64 }, i) => ({
+      frames64,
+      options: optionKeys.map((key) => state.profiles[i][key]),
+    })),
+    snippetPairs: snippets.map(({ title, text }) => [title, text]),
+    bookmarks64,
+  })
 }
 function encodeBoxes(boxes) {
-  const bytes = new Uint8Array(widgets.length * 7)
+  const count = Object.keys(boxes).some(localComponent) ? widgets.length : 39
+  const bytes = new Uint8Array(count * 7)
   for (const [i, name] of widgets.entries()) {
     const rect = boxes[name]
     if (!rect) {
@@ -260,7 +310,7 @@ function decodeFrames64(input) {
     } catch {
       return null
     }
-    if (bytes.length !== 39 * 7) return null
+    if (bytes.length !== 39 * 7 && bytes.length !== widgets.length * 7) return null
     const read = (i) => bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16)
     const boxes = {}
     for (let i = 0; i < bytes.length; i += 7) {
@@ -307,8 +357,14 @@ export function cleanSettings(value) {
         validFields(source) &&
         !Object.hasOwn(source, 'frames') &&
         Object.hasOwn(source, 'frames64')
-      )
-        return profile({ ...source, frames: decodeFrames64(source.frames64) }, i)
+      ) {
+        const { options } = source
+        const fields =
+          Array.isArray(options) && options.length === optionKeys.length
+            ? Object.fromEntries(optionKeys.map((key, j) => [key, options[j]]))
+            : source
+        return profile({ ...fields, frames: decodeFrames64(source.frames64) }, i)
+      }
       if (
         validFields(source) &&
         !Object.hasOwn(source, 'frames') &&
@@ -340,8 +396,15 @@ export function cleanSettings(value) {
         bookmarks.filter((v) => typeof v === 'string' && /^(sample-[0-3]|[0-9a-f]{64})$/.test(v)),
       ),
     ].slice(0, 64)
-  if (Array.isArray(data.snippets))
-    for (const s of data.snippets.slice(0, 8)) {
+  let snippets = data.snippets
+  if (!snippets && Array.isArray(data.snippetPairs))
+    snippets = data.snippetPairs
+      .slice(0, 8)
+      .map((pair) =>
+        Array.isArray(pair) && pair.length === 2 ? { title: pair[0], text: pair[1] } : null,
+      )
+  if (Array.isArray(snippets))
+    for (const s of snippets.slice(0, 8)) {
       if (
         typeof s?.title === 'string' &&
         s.title.trim() &&

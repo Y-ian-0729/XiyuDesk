@@ -32,6 +32,7 @@ const app = createWorkbench({
   links: privateFolder('links-v1'),
   tutor: tutorConfig(process.env) ?? (native ? { setupToken: syncToken } : null),
   personal: native,
+  studio: native,
   marketUrl: process.env.XIYU_MARKET_URL,
   media: privateFolder('media-v1'),
   weather: privateFolder('weather-v1'),

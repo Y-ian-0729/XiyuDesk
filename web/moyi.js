@@ -1,3 +1,4 @@
+import { publish } from './work-events.js'
 import {
   localDay,
   timeStamp,
@@ -474,6 +475,7 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
         drafts.delete(e.id)
         leave()
         notify('日记已保存至本机')
+        publish('diary.saved', { title: value.title.trim() || '日记', date: date.value })
       }
     }
     const confirm = (name, done) => {

@@ -263,26 +263,158 @@ label.shelf-category:focus-within {
 .shelf-item {
   border-radius: 14px;
 }
-#dock .appIcon::before {
+.shelf-lens {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.shelf-lens select {
+  border-radius: 10px;
+  color: #edfbff;
+  background: #112331;
+  border: 1px solid #8fd5e954;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.shelf-lens select:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+.app-art:not(.has-icon) svg {
+  filter: drop-shadow(0 1px 1px #102c5530);
+}
+#desktop #foot #dock {
+  /* Paint the glass independently so an expanded Dock never changes its
+     saved canvas footprint, the transport position or backdrop layout. */
+  isolation: isolate;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow: visible;
+}
+#desktop #foot #dock[data-aiming] {
+  z-index: 6;
+}
+#desktop #foot #dock::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: -1px calc(var(--extend-right, 0px) - 1px) -1px calc(var(--extend-left, 0px) - 1px);
+  border-radius: inherit;
+  z-index: -1;
+  border: 1px solid #e5f6ff35;
+  background:
+    linear-gradient(150deg, #defaff24, #bedaff0b 50%, #b7ecff1c),
+    linear-gradient(#27394b80, #162438b3);
+  box-shadow:
+    0 15px 32px #020c1d5c,
+    inset 0 1px 1px #edfbff36,
+    inset 0 -1px 2px #c9e9ff13;
+  backdrop-filter: blur(20px) saturate(150%);
+}
+#foot #dock .appIcon {
+  transform: translateX(var(--spread, 0));
+  touch-action: manipulation;
+}
+#foot #dock .appIcon .app-art {
+  transform-origin: center bottom;
+  transform: translateY(var(--rise, 0)) scale(var(--scale-icon, 1));
+  pointer-events: auto;
+  background-image: linear-gradient(
+    153deg,
+    var(--c1, hsl(var(--h) 66% 63%)),
+    var(--c2, hsl(calc(var(--h) + 23) 68% 36%))
+  );
+  box-shadow:
+    inset 0 1px 1px #ffffff8a,
+    inset 0 -2px 5px #05163834,
+    0 4px 8px #020f2342;
+}
+#foot #dock .appIcon[data-app='1'] .app-art {
+  background-image: linear-gradient(160deg, #395d78, #0e172f 81%);
+}
+#foot #dock .appIcon .app-art.has-icon {
+  background: none;
+  box-shadow: none;
+}
+#foot #dock .app-art.has-icon img {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 2px #0004);
+}
+#foot #dock .appIcon:focus-visible {
+  outline: none;
+}
+#foot #dock .appIcon:focus-visible .app-art {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+#foot #dock .appIcon[data-aim] {
+  z-index: 1;
+}
+#foot #dock .appIcon[data-aim]::before {
   content: attr(aria-label);
   position: absolute;
-  bottom: calc(100% + 28px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: none;
+  width: max-content;
   max-width: 240px;
+  bottom: calc(100% + var(--tip-gap, 14px));
+  left: 50%;
+  transform: translateX(calc(-50% + var(--tip-x, 0px)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #eef4ff;
-  background: #111a2cf7;
-  padding: 7px 13px;
+  color: #f3faff;
+  background: #16273bf5;
+  padding: 6px 13px;
   font-size: 16px;
-  border-radius: 9px;
-  box-shadow: 0 7px 18px #02040e47;
-  border: 1px solid #ffffff24;
+  border-radius: 11px;
+  box-shadow:
+    0 6px 19px #02061747,
+    inset 0 1px #c9e9ff11;
+  border: 1px solid #dbf5ff36;
   pointer-events: none;
 }
-#dock .appIcon:is(:hover, :focus-visible):not(.drag)::before {
-  display: block;
+#foot #dock[data-below] .appIcon[data-aim]::before {
+  top: calc(100% + 17px);
+  bottom: auto;
+}
+/* Show known activity only. Pinned Windows apps aren't assumed to be running. */
+#desktop:not(:has(#draft)) #dock [data-app='1']::after,
+#desktop:has(#draft) #dock [data-app='3']::after,
+#foot:has(#miniMusic.playing) #dock [data-app='8']::after {
+  content: '';
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  bottom: -9px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--mint) 64%, transparent);
+}
+#foot:has(#miniMusic.playing) #dock [data-app='8']::after {
+  background: #ff9fbc;
+  box-shadow: 0 0 6px #fe548980;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #desktop #foot #dock::before {
+    transition:
+      left 145ms ease-out,
+      right 145ms ease-out;
+  }
+  #foot #dock .appIcon,
+  #foot #dock .appIcon .app-art {
+    transition: transform 145ms ease-out;
+  }
+  #desktop #foot #dock[data-aiming]::before,
+  #foot #dock[data-aiming] .appIcon,
+  #foot #dock[data-aiming] .appIcon .app-art {
+    transition-duration: 90ms;
+  }
+  #foot #dock:has(.drag) .appIcon,
+  #foot #dock:has(.drag) .appIcon .app-art {
+    transition: none;
+  }
 }

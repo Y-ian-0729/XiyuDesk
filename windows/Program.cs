@@ -13,7 +13,14 @@ internal static class Program
         if (args is ["--check"])
         {
             // No WebView, profile, local server or wake-up signal during package checks.
-            try { return string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()) ? 4 : 0; }
+            try
+            {
+                // Verify both redistributable projections without requesting
+                // access to real player sessions during installation checks.
+                System.Reflection.Assembly.Load("Microsoft.Windows.SDK.NET");
+                System.Reflection.Assembly.Load("WinRT.Runtime");
+                return string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()) ? 4 : 0;
+            }
             catch (WebView2RuntimeNotFoundException) { return 4; }
             catch (Exception) { return 5; }
         }
@@ -93,7 +100,7 @@ internal sealed partial class Workbench : Form
     private readonly string? sessionKey;
     private DesktopService? desktop;
     private ulong navigation;
-    private bool exporting;
+    private bool choosing;
 
     public Workbench(LocalSite site, string? token, string? syncToken = null)
     {
@@ -244,17 +251,17 @@ internal sealed partial class Workbench : Form
                 // Only the trusted WebView receives the session credential.
                 reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
             }
-            else if (request.Export is { } package)
+            else if (request.Export != null || request.Method == "downloads.pick")
             {
-                if (exporting) reply = JsonSerializer.Serialize(new { id = request.Id, error = "请先完成上一次导出。" });
+                if (choosing) reply = JsonSerializer.Serialize(new { id = request.Id, error = "请先完成上一次选择。" });
                 else
                 {
-                    exporting = true;
+                    choosing = true;
                     try
                     {
                         // Leave the WebView callback before opening a modal UI.
                         // A pinned workbench is a child of Explorer, which must
-                        // never become the owner of our Save As dialog.
+                        // never become the owner of our file or folder picker.
                         await Task.Yield();
                         if (!Current()) return;
                         using var detachedOwner = layer == null ? null : new Form
@@ -263,16 +270,27 @@ internal sealed partial class Workbench : Form
                             StartPosition = FormStartPosition.Manual,
                             Bounds = Screen.FromHandle(Handle).WorkingArea
                         };
-                        var destination = package.Choose(detachedOwner ?? this);
-                        if (!Current()) return;
-                        var result = await Task.Run(() => package.Write(destination));
-                        reply = JsonSerializer.Serialize(new { id = request.Id, result });
+                        if (request.Export is { } package)
+                        {
+                            var destination = package.Choose(detachedOwner ?? this);
+                            if (!Current()) return;
+                            var result = await Task.Run(() => package.Write(destination));
+                            reply = JsonSerializer.Serialize(new { id = request.Id, result });
+                        }
+                        else
+                        {
+                            var folder = DownloadFolders.Choose(detachedOwner ?? this);
+                            if (!Current()) return;
+                            desktop ??= new DesktopService();
+                            reply = await desktop.Handle(request with { ChosenFolder = folder });
+                        }
                     }
                     catch (Exception)
                     {
-                        reply = JsonSerializer.Serialize(new { id = request.Id, error = "导出失败，请选择可写入的本机文件夹。" });
+                        var error = request.Export != null ? "导出失败，请选择可写入的本机文件夹。" : "未能选择本机下载文件夹。";
+                        reply = JsonSerializer.Serialize(new { id = request.Id, error });
                     }
-                    finally { exporting = false; }
+                    finally { choosing = false; }
                 }
             }
             else

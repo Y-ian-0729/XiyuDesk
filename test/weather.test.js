@@ -136,7 +136,7 @@ test('weather requests omit private data, coalesce, observe Expires across port 
     url,
     'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=39.9&lon=116.41',
   )
-  assert.equal(opts.headers['User-Agent'], 'XiyuDesk/0.16.0 github.com/Y-ian-0729/XiyuDesk')
+  assert.equal(opts.headers['User-Agent'], 'XiyuDesk/0.17.0 github.com/Y-ian-0729/XiyuDesk')
   assert.equal(opts.redirect, 'manual')
   assert.ok(!JSON.stringify(opts).includes(f.token))
   const cache = await readFile(join(f.root, 'forecasts.json'), 'utf8')

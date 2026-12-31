@@ -1,3 +1,4 @@
+import { publish } from './work-events.js'
 import { canSync } from './desktop.js'
 import { mediaStore } from './media.js'
 import { maxMusicBytes, metadata } from './media-schema.js'
@@ -227,7 +228,7 @@ async function loadCurrent(autoplay) {
     source = URL.createObjectURL(file)
     audio.src = source
     loading = false
-    if (playWhenReady) void playCurrent()
+    if (playWhenReady) return playCurrent()
   } catch {
     if (ticket !== generation) return
     loading = false
@@ -274,8 +275,25 @@ audio.addEventListener('error', () => {
   message = '无法读取音频，请检查文件或更换格式'
   render()
 })
+export async function localPlayback(action) {
+  if (action === 'pause') {
+    playWhenReady = false
+    if (!audio.paused) {
+      audio.pause()
+      checkpoint(true)
+    }
+    render()
+    return
+  }
+  if (action !== 'play' || !queue[index]) throw new Error('请先在本地播放器添加曲目')
+  if (loading) throw new Error('本地曲目仍在加载')
+  if (!source || audio.error) await loadCurrent(true)
+  else if (audio.paused) await playCurrent()
+  if (audio.paused || !source) throw new Error(message || '请检查本地播放权限')
+}
 audio.addEventListener('ended', () => {
   if (!audio.ended || !source) return
+  publish('music.end', { title: queue[index]?.name || '本地音乐' })
   if (playback === 'order' && index === queue.length - 1) {
     void persist()
     render()

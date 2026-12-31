@@ -16,6 +16,14 @@ const names = [
   'market-store.js',
   'theme-cards.js',
   'widgets.js',
+  'studio.js',
+  'studio.css',
+  'studio-state.js',
+  'software.js',
+  'studio-apps.js',
+  'automation.js',
+  'automation-language.js',
+  'work-events.js',
   'desk-tools.js',
   'peek.js',
   'peek.css',
@@ -93,6 +101,7 @@ export function routes(
   personal = false,
   links = false,
   tutorKey = null,
+  studio = false,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
@@ -106,6 +115,7 @@ export function routes(
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (studio && desktopToken ? '<meta name="xiyu-studio" content="1">' : '') +
         (links && desktopToken ? '<meta name="xiyu-links" content="1">' : '') +
         (tutorKey ? '<meta name="xiyu-tutor" content="' + tutorKey + '">' : '') +
         (personal && desktopToken ? '<meta name="xiyu-personal" content="1">' : '') +

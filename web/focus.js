@@ -26,7 +26,7 @@ function clock(ms) {
   return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0')
 }
 
-export function createFocus({ icon, notify, save, initial }) {
+export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   let state = restore(initial, Date.now())
   let lengths = { focus: 25 * minute, rest: 5 * minute }
   let timer, panel, toggleButton, resetButton, time, count, editor
@@ -55,6 +55,7 @@ export function createFocus({ icon, notify, save, initial }) {
     editor?.close()
     clearPhase(focused && today ? 'rest' : 'focus')
     save({ ...state })
+    if (today && focused) emit('focus.end', { title: '本轮专注' })
     if (today) notify(focused ? '本轮专注已完成，可以开始休息。' : '休息结束，可以开始下一轮专注。')
     return true
   }
@@ -116,6 +117,8 @@ export function createFocus({ icon, notify, save, initial }) {
           state.remaining = Math.min(state.duration, state.until - now)
           state.until = 0
         } else {
+          if (!state.remaining && state.phase === 'focus')
+            emit('focus.start', { title: '专注开始' })
           state.duration ||= lengths[state.phase]
           state.until = now + (state.remaining || state.duration)
           state.remaining = 0
@@ -235,6 +238,7 @@ export function createFocus({ icon, notify, save, initial }) {
       const left = chosen * minute - elapsed(now)
       if (!Number.isInteger(chosen) || chosen < 1 || chosen > maximum || left <= 0)
         return updatePreview()
+      if (!active && state.phase === 'focus') emit('focus.start', { title: '专注开始' })
       const paused = active && !running
       state.duration = chosen * minute
       state.until = paused ? 0 : now + left

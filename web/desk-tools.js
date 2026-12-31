@@ -250,6 +250,19 @@ export function createNotes(node, icon, store, personal, planner, notify) {
     label.textContent = message
   })
   count()
+  return {
+    append(value) {
+      if (!value || document.activeElement === text) throw new Error('请先结束当前便签编辑')
+      const joined = text.value + (text.value ? '\n' : '') + value
+      if (joined.length > 1500) throw new Error('这一页便签已满，原文未改动')
+      const next = pages.slice()
+      next[index] = joined
+      if (!store.set('notes', { pages: next, index })) throw new Error('无法保存便签')
+      pages[index] = text.value = joined
+      count()
+      if (!search.hidden) find()
+    },
+  }
 }
 
 const dateValue = (day) => Date.parse(day + 'T00:00:00Z')
@@ -363,9 +376,10 @@ export function createCountdown(node, icon, store, notify) {
     const value = rows.length
       ? { ...rows[0], ...(rows.length > 1 ? { others: rows.slice(1) } : {}) }
       : null
-    if (!store.set('countdown', value)) return
+    if (!store.set('countdown', value)) return false
     goals = rows
     render(goals.length ? 'show' : 'add')
+    return true
   }
   clear.onclick = () => {
     if (clear.textContent === '清除') {
@@ -424,6 +438,18 @@ export function createCountdown(node, icon, store, notify) {
   })
   render(mode)
   return {
+    add(title, date) {
+      if (
+        mode === 'edit' ||
+        (mode === 'add' && (form.querySelector('input').value || get('[type=date]').value))
+      )
+        throw new Error('请先保存正在编辑的倒数日')
+      if (!validDate(date) || !title || title.length > 32 || goals.length >= maxGoals)
+        throw new Error('请检查日期与倒数日数量')
+      if (goals.some((g) => g.title === title && g.date === date))
+        throw new Error('已存在相同的倒数日')
+      if (!commit([{ title, date, since: localDay() }, ...goals])) throw new Error('无法保存倒数日')
+    },
     setActive(on) {
       if (active !== on) {
         active = on

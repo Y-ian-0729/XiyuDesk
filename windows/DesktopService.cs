@@ -11,6 +11,9 @@ internal sealed class DesktopService : IDisposable
     private readonly BlockingCollection<Job> jobs = new(32);
     private readonly Thread worker;
     private int disposed;
+    private readonly SystemPlayers players;
+    private readonly SemaphoreSlim playerSlots = new(8);
+    private readonly CancellationTokenSource stopping = new();
 
     private readonly string local;
     private readonly Func<string> desktopPath;
@@ -22,8 +25,10 @@ internal sealed class DesktopService : IDisposable
         () => new AppCatalog()) { }
 
     // Only native code supplies these dependencies. Web messages never select a directory.
-    internal DesktopService(string local, Func<string> desktopPath, Func<AppCatalog> createCatalog)
+    internal DesktopService(string local, Func<string> desktopPath, Func<AppCatalog> createCatalog,
+        SystemPlayers? players = null)
     {
+        this.players = players ?? new SystemPlayers();
         this.local = local;
         this.desktopPath = desktopPath;
         this.createCatalog = createCatalog;
@@ -34,6 +39,25 @@ internal sealed class DesktopService : IDisposable
 
     public Task<string> Handle(DesktopRequest request)
     {
+        // An unresponsive media session must not block the UI or the desktop
+        // queue. WinRT requests run on the MTA pool with a bounded lifetime.
+        if (request.Method is "player.list" or "player.sample" or "player.control")
+        {
+            if (!playerSlots.Wait(0)) return Task.FromResult(Error(request.Id, "播放器繁忙，请稍后重试。"));
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    timeout.Token.ThrowIfCancellationRequested();
+                    var result = await players.Run(request, timeout.Token);
+                    return JsonSerializer.Serialize(new { request.Id, result }, DesktopRequest.Json);
+                }
+                catch (Exception) { return Error(request.Id, Hint(request.Method)); }
+                finally { playerSlots.Release(); }
+            });
+        }
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!jobs.TryAdd(new Job(request, reply)))
             reply.SetResult(Error(request.Id, "桌面操作正在排队，请稍后重试。"));
@@ -44,12 +68,22 @@ internal sealed class DesktopService : IDisposable
     private static string Hint(string method) => method switch
     {
         "apps.launch" => "启动失败，请刷新应用库后重试。",
+        "ports.sample" => "没有可读的状态，请检查组件标识及本地软件是否就绪。",
+        "ports.send" => "操作未提交，请检查软件状态。",
         "apps.list" => "无法获取应用列表，请刷新后重试。",
         "apps.icon" => "图标暂不可用。",
         "background.save" => "背景偏好保存失败，请检查本机写入权限。",
         "background.load" => "无法读取背景偏好，请使用自动模式。",
         "widgets.save" => "组件数据保存失败，请检查本机写入权限。",
         "widgets.load" => "无法读取组件数据，已保留原文件。",
+        "studio.save" => "自动化配置未保存，请检查版本、写入权限和空间。",
+        "studio.load" => "无法读取自动化配置，已保留原文件。",
+        "downloads.pick" => "请选本机实体文件夹，最多授权 16 个，不支持磁盘根目录或目录链接。",
+        "downloads.list" or "downloads.forget" => "无法更新下载文件夹授权，请检查本机权限。",
+        "downloads.sample" or "downloads.open" => "目录不可用或已更换，请重新选择下载文件夹。",
+        "player.list" => "无法读取系统媒体会话，请检查 Windows 媒体支持。",
+        "player.sample" => "无法唯一识别此播放器，请在系统媒体列表重新选择，或关闭同源的多余播放窗口。",
+        "player.control" => "播放器未确认操作，请核对播放状态和所选媒体源。",
         "market.save" => "主题与扩展保存失败，请检查本机写入权限及空间。",
         "market.load" => "无法读取主题与扩展，已保留原文件。",
         "personal.save" => "个人组件保存失败，请检查版本、写入权限与空间。",
@@ -66,6 +100,7 @@ internal sealed class DesktopService : IDisposable
     {
         var settings = new DockSettings(Path.Combine(local, "XiyuDesk"));
         var window = new WindowSettings(Path.Combine(local, "XiyuDesk"));
+        var downloads = new DownloadFolders(window);
         using var resources = new SystemResources();
         using var catalog = createCatalog();
         DesktopOrganizer? organizer = null;
@@ -84,6 +119,8 @@ internal sealed class DesktopService : IDisposable
                 var p = request.Params;
                 object? result = request.Method switch
                 {
+                    "ports.sample" => new WidgetPorts(local).Read(p.GetProperty("id").GetString()!),
+                    "ports.send" => new WidgetPorts(local).Send(p),
                     "apps.list" => catalog.Scan(),
                     "apps.icon" => catalog.Icon(p.GetProperty("id").GetString()!),
                     "apps.launch" => catalog.Launch(p.GetProperty("id").GetString()!),
@@ -92,6 +129,13 @@ internal sealed class DesktopService : IDisposable
                     "system.sample" => resources.Sample(),
                     "widgets.load" when local.Length > 0 => window.LoadWidgets(),
                     "widgets.save" when local.Length > 0 => window.SaveWidgets(p),
+                    "studio.load" when local.Length > 0 => window.LoadStudio(),
+                    "studio.save" when local.Length > 0 => window.SaveStudio(p),
+                    "downloads.pick" when local.Length > 0 => downloads.Pick(request.ChosenFolder),
+                    "downloads.list" when local.Length > 0 => downloads.List(),
+                    "downloads.sample" when local.Length > 0 => downloads.Sample(p.GetProperty("id").GetString()!),
+                    "downloads.open" when local.Length > 0 => downloads.Open(p.GetProperty("id").GetString()!),
+                    "downloads.forget" when local.Length > 0 => downloads.Forget(p.GetProperty("id").GetString()!),
                     "market.load" when local.Length > 0 => window.LoadMarket(),
                     "market.save" when local.Length > 0 => window.SaveMarket(p),
                     "personal.load" when local.Length > 0 => window.LoadPersonal(p),
@@ -119,6 +163,8 @@ internal sealed class DesktopService : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        stopping.Cancel();
+        stopping.Dispose();
         jobs.CompleteAdding();
         if (worker.Join(TimeSpan.FromSeconds(2))) jobs.Dispose();
     }

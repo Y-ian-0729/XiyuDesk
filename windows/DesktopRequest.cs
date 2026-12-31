@@ -7,6 +7,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 6 };
     public ExportDocument? Export { get; private init; }
+    // Assigned only from the native picker after validating the web request.
+    internal string? ChosenFolder { get; init; }
 
     public static bool Token(string? token) => DockLayout.IsApp(token);
 
@@ -35,12 +37,20 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             var args = data.GetProperty("params");
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
             if (input.Length > regular && method is not ("market.save" or "market.export" or
-                "personal.save" or "personal.export")) return null;
+                "personal.save" or "personal.export" or "studio.save")) return null;
+            if (method == "studio.save" && input.Length > WindowSettings.StudioLimit * 6 + 4096) return null;
             ExportDocument? export = null;
             bool valid = method switch
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
                 "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
+                "studio.load" or "player.list" or "downloads.pick" or "downloads.list" => Fields(args),
+                "studio.save" => WindowSettings.StudioBytes(args) != null,
+                "player.sample" => Fields(args, "id") && SystemPlayers.ValidId(args.GetProperty("id").GetString()),
+                "player.control" => Fields(args, "id", "action") && SystemPlayers.ValidId(args.GetProperty("id").GetString()) &&
+                    args.GetProperty("action").GetString() is "previous" or "play" or "pause" or "next",
+                "downloads.sample" or "downloads.open" or "downloads.forget" => Fields(args, "id") &&
+                    Hex(args.GetProperty("id").GetString()),
                 "market.save" => WindowSettings.MarketBytes(args) != null,
                 "market.export" => Fields(args, "value", "kind") &&
                     (export = ExportDocument.Market(args.GetProperty("kind").GetString(), args.GetProperty("value").GetString())) != null,
@@ -51,9 +61,11 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
                 "widgets.save" => WindowSettings.WidgetBytes(args) != null,
                 "workspace.save" => WindowSettings.WorkspaceBytes(args) != null,
                 "background.save" => WindowSettings.BackgroundMode(args) != null,
+                "ports.sample" => WidgetPorts.Valid(args, false),
+                "ports.send" => WidgetPorts.Valid(args, true),
                 "apps.icon" or "apps.launch" => Fields(args, "id") &&
                     DockLayout.IsApp(args.GetProperty("id").GetString()),
-                "dock.save" => Fields(args, "order", "groups") &&
+                "dock.save" => (Fields(args, "order", "groups") || Fields(args, "order", "groups", "magnify")) &&
                     args.Deserialize<DockLayout>(Json)?.Valid() == true,
                 "organize.apply" => Fields(args, "token", "ids") && Hex(args.GetProperty("token").GetString()) &&
                     args.GetProperty("ids").Deserialize<string[]>() is { Length: > 0 and <= 1000 } ids &&

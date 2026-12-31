@@ -272,12 +272,15 @@ internal sealed class DesktopOrganizer(string desktopPath, string stateDirectory
     }
 
     // For a native save dialog destination, do not follow directory links.
-    internal static IDisposable PinExportFolder(string path)
+    internal static IDisposable PinExportFolder(string path) => PinFolder(path, out _);
+
+    internal static IDisposable PinFolder(string path, out string identity)
     {
         var pins = new DirectoryPins();
         try
         {
-            pins.Pin(path, create: false);
+            var key = pins.Pin(path, create: false);
+            identity = $"{key.Volume:x8}{key.Index:x16}";
             return pins;
         }
         catch

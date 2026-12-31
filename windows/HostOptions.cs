@@ -82,10 +82,13 @@ internal sealed class WindowSettings(string directory)
     private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
     private readonly string widgets = Path.Combine(directory, "widgets-v1.json");
     private readonly string market = Path.Combine(directory, "market-v1.json");
+    private readonly string studio = Path.Combine(directory, "studio-v1.json");
+    private readonly string folders = Path.Combine(directory, "download-folders-v1.json");
     private const int WorkspaceLimit = 16 * 1024;
     private const int WidgetLimit = 64 * 1024;
     internal const int MarketLimit = 8 * 1024 * 1024;
     internal const int PersonalLimit = 2 * 1024 * 1024;
+    internal const int StudioLimit = 256 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     private void Validate(string file)
@@ -158,6 +161,7 @@ internal sealed class WindowSettings(string directory)
     public static byte[]? WorkspaceBytes(JsonElement args) => DocumentBytes(args, WorkspaceLimit);
     public static byte[]? WidgetBytes(JsonElement args) => DocumentBytes(args, WidgetLimit);
     public static byte[]? MarketBytes(JsonElement args) => DocumentBytes(args, MarketLimit);
+    public static byte[]? StudioBytes(JsonElement args) => DocumentBytes(args, StudioLimit, requireV1: true);
 
     public static string? PersonalFile(JsonElement args)
     {
@@ -177,14 +181,14 @@ internal sealed class WindowSettings(string directory)
     public static byte[]? PersonalBytes(JsonElement args) => PersonalFile(args) == null
         ? null : DocumentBytes(args, PersonalLimit, personal: true);
 
-    private static byte[]? DocumentBytes(JsonElement args, int limit, bool personal = false)
+    private static byte[]? DocumentBytes(JsonElement args, int limit, bool personal = false, bool requireV1 = false)
     {
         if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != (personal ? 2 : 1) ||
             !args.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.String ||
             value.GetString() is not { Length: > 0 } text || text.Length > limit ||
             Utf8.GetByteCount(text) > limit) return null;
         var bytes = Utf8.GetBytes(text);
-        return IsDocument(bytes, personal) ? bytes : null;
+        return IsDocument(bytes, personal || requireV1) ? bytes : null;
     }
 
     public string? LoadWorkspace()
@@ -225,6 +229,8 @@ internal sealed class WindowSettings(string directory)
     // separately so the page can keep the previous collection intact.
     public string? LoadWidgets() => ReadDocument(widgets, WidgetLimit);
     public string? LoadMarket() => ReadDocument(market, MarketLimit);
+    public string? LoadStudio() => ReadDocument(studio, StudioLimit, requireV1: true);
+    internal string? LoadFolders() => ReadDocument(folders, StudioLimit, requireV1: true);
     public string? LoadPersonal(JsonElement args) => ReadDocument(PersonalPath(args), PersonalLimit, requireV1: true);
 
     private string? ReadDocument(string entry, int limit, bool requireV1 = false)
@@ -248,20 +254,23 @@ internal sealed class WindowSettings(string directory)
 
     public bool SaveWidgets(JsonElement args) => SaveDocument(widgets, WidgetBytes(args));
     public bool SaveMarket(JsonElement args) => SaveDocument(market, MarketBytes(args));
-    public bool SavePersonal(JsonElement args) => SaveDocument(PersonalPath(args), PersonalBytes(args), personal: true);
+    public bool SavePersonal(JsonElement args) => SaveDocument(PersonalPath(args), PersonalBytes(args), PersonalLimit);
+    public bool SaveStudio(JsonElement args) => SaveDocument(studio, StudioBytes(args), StudioLimit);
+    internal bool SaveFolders(byte[] data) => SaveDocument(folders,
+        data.Length <= StudioLimit && IsDocument(data, true) ? data : null, StudioLimit);
 
-    private bool SaveDocument(string entry, byte[]? bytes, bool personal = false)
+    private bool SaveDocument(string entry, byte[]? bytes, int versionedLimit = 0)
     {
         if (bytes == null) throw new InvalidDataException();
         Validate(entry);
         Directory.CreateDirectory(directory);
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
-        if (personal)
+        if (versionedLimit > 0)
         {
             // The user may have restored a newer or damaged document after opening the
             // workbench. Check again before replacement and never replace an unseen file.
             bool replace = ExistsForDocument(entry);
-            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, PersonalLimit, requireV1: true));
+            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, versionedLimit, requireV1: true));
             WriteAtomic(entry, bytes, replace);
         }
         else WriteDocument(entry, bytes);

@@ -2,6 +2,8 @@ import { paintTranslation, stopTranslation } from './tutor.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { openMarket } from './market.js'
 import { market } from './market-store.js'
+import { createStudio } from './studio.js'
+import { publish } from './work-events.js'
 import { createCanvas } from './canvas.js'
 import { sampleOverview } from './overview.js'
 import {
@@ -254,7 +256,7 @@ function toggleStar(i) {
 const mast = $('#mast')
 mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><button type="button" id="links-open" data-act="links" title="墨忆与 KMP 双向同步">${icon('exchange', 17)}数据同步</button>
     <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
-  <div class="quick-actions row"><button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button><button class="row" id="market-open" data-act="market" title="主题市场与组件扩展">${icon('spark', 18)}主题市场</button></div>
+  <div class="quick-actions row"><button type="button" class="row" id="studio-open" data-act="studio" aria-keyshortcuts="Alt+J" title="智能联动与软件组件 (Alt + J)">${icon('spark', 18)}联动</button><button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷</button><button class="row" id="market-open" data-act="market" title="主题市场与组件扩展">${icon('layout', 17)}主题</button></div>
   <div id="lookup"></div>
   <div class="row mast-end">
     <div class="desk-time row"><span id="desk-date"></span><span id="desk-clock" class="time number"></span></div>
@@ -1351,6 +1353,8 @@ function act(key) {
         esc,
         openLibrary: () => canvas.open(true),
       })
+    case 'studio':
+      return studio.open()
     case 'peek':
       return canvas.peek.open()
     case 'widgets':
@@ -1771,6 +1775,14 @@ function commandMenu() {
     () => act('links'),
     '双向同步 待办 哪里不会点哪里',
   )
+  add('智能联动', 'spark', '用自然语言配置桌面和自动化规则', () => studio.open(), 'Alt J 自动化')
+  add(
+    '软件组件',
+    'home',
+    '把播放器、下载工具和其他应用放到桌面',
+    () => studio.open('apps'),
+    '网易云音乐 QQ音乐 百度网盘',
+  )
   add('组件速览', 'expand', '不改布局，临时打开或放大组件', () => act('peek'), 'Alt Q')
   add('墨忆速记', 'pen', '新建本地日记', () => canvas.personal.writeDiary(), '墨忆日记 心情')
   add(
@@ -1877,7 +1889,7 @@ function insertDraft(text) {
   return true
 }
 
-let canvas
+let canvas, studio
 async function startWorkspace() {
   root.inert = true
   prefs = await workspace(workspaceStorage, notify)
@@ -1886,11 +1898,31 @@ async function startWorkspace() {
     icon,
     notify,
     initial: prefs.state.clock,
+    emit: publish,
     save: (clock) => prefs.update({ clock }),
   })
   focusTimer.configure(prefs.state.minutes, prefs.state.rest)
   configureMusic(prefs.state, prefs.update, notify)
-  canvas = createCanvas({ root, prefs, resize, icon, notify, footer: backdrop.footer, insertDraft })
+  studio = await createStudio({
+    icon,
+    esc,
+    notify,
+    desktop: desktopTools,
+    prefs,
+    switchPreset,
+    getCanvas: () => canvas,
+  })
+  canvas = createCanvas({
+    root,
+    prefs,
+    resize,
+    icon,
+    notify,
+    footer: backdrop.footer,
+    insertDraft,
+    software: studio.software,
+  })
+  studio.start()
   void restorePhotos(prefs, notify)
   applyAppearance(prefs)
   week = prefs.current().period === 'week'

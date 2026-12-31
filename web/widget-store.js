@@ -54,6 +54,10 @@ export async function openWidgetStore(storage, notify) {
   }
   return {
     ready: () => !writing && !locked && !failed,
+    async settled() {
+      await drain
+      return !writing && !locked && !failed
+    },
     revision: () => taskRevision,
     valid: async () => !locked && !writing && (await storage.read()) === previous,
     async saveTasks(items) {

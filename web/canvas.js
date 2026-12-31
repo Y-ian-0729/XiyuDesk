@@ -1,6 +1,6 @@
 import { createUtilities, createCatalog } from './widgets.js'
 import { arrange, freeSpace } from './widget-layout.js'
-import { fitWidgetSize, sizePicker } from './widget-sizes.js'
+import { fitWidgetSize, sizePicker, widgetSizes } from './widget-sizes.js'
 
 // Component bounds are stored as fractions of the logical desktop, independent
 // of Windows display scaling. Editing adds transparent handles over the actual
@@ -136,8 +136,9 @@ function magnet(points, stops, limit) {
   return [offset, mark]
 }
 
-export function createCanvas({ root, prefs, resize, icon, notify, footer, insertDraft }) {
+export function createCanvas({ root, prefs, resize, icon, notify, footer, insertDraft, software }) {
   const utilities = createUtilities({
+    software,
     root,
     icon,
     notify,
@@ -574,6 +575,112 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     apply(old)
     if (reflow) notify('已自动排布，可按 Ctrl + Z 撤销')
   }
+  // Apply a reviewed collection as one layout operation. Reserve a side column
+  // for explicit corner placements before searching for less disruptive gaps.
+  function compose(plan) {
+    if (!plan.length) return
+    open()
+    if (!editor) throw new Error('请退出全屏阅读或布局编辑后重试')
+    const old = snapshot()
+    const requests = plan.map((w) => ({ ...w, item: catalog.find((p) => p.id === w.id) }))
+    if (requests.some((w) => !w.item)) {
+      finish(false)
+      throw new Error('组件列表已经变化，请重新预览')
+    }
+    let reflow = false
+    const dimensions = ({ item, size }) =>
+      widgetSizes(item, W).find((d) => d.key === (size || 'standard'))
+    for (const req of requests) {
+      const { item, id, position, size } = req
+      if (editor.boxes[id] && !position && !size) continue
+      editor.boxes[id] = 0
+      const dim = dimensions(req)
+      const space = freeSpace({ ...item, mw: dim.w, mh: dim.h }, editor.boxes, W)
+      if (!space) reflow = true
+      editor.boxes[id] = space || [46, 105, dim.w, dim.h]
+    }
+    const sides = requests.filter((r) => /[lr]$/.test(r.position || ''))
+    const sideWidth = (edge) =>
+      Math.max(
+        0,
+        ...sides.filter((r) => r.position.endsWith(edge)).map((r) => dimensions(r).w + 16),
+      )
+    const left = sideWidth('l'),
+      right = sideWidth('r'),
+      rest = W - left - right
+    const leftCards = sides.filter((r) => r.position.endsWith('l'))
+    const rail = leftCards.length === 1 ? leftCards[0] : null
+    const share = rail && rail.position.length === 2 && left >= 220 && dimensions(rail).h <= 360
+    if (
+      sides.length &&
+      (rest >= 1010 || (share && rest >= 740 && ['home', 'live'].includes(current)))
+    ) {
+      const reduced = { ...editor.boxes }
+      for (const r of sides) reduced[r.id] = 0
+      if (share) {
+        const h = dimensions(rail).h + 16
+        let top = 105 + (rail.position === 'tl' ? h : 0)
+        let bottom = 879 - (rail.position === 'bl' ? h : 0)
+        const put = (id, y, height) => {
+          const item = catalog.find((p) => p.id === id)
+          editor.boxes[id] = bound(item, [46, y, left - 16, height])
+          reduced[id] = 0
+        }
+        for (const [key, height] of [
+          ['status', 62],
+          ['focus', 110],
+        ])
+          if (reduced[key]) {
+            bottom -= height
+            put(key, bottom, height)
+            bottom -= 16
+          }
+        if (reduced.side) put('side', top, bottom - top)
+      }
+      const arranged = arrange(catalog, reduced, rest, current, root.classList.contains('compact'))
+      for (const p of catalog) {
+        const box = arranged[p.id]
+        if (
+          !box ||
+          ['brand', 'tools', 'clock', 'search', 'controls', 'dock', 'music', 'footer'].includes(
+            p.id,
+          )
+        )
+          continue
+        const [x, y, w, h] = box
+        editor.boxes[p.id] = bound(p, [x + left, y, w, h])
+      }
+    } else if (reflow) autoArrange()
+    const boxes = editor.boxes
+    for (const req of requests) if (req.position || req.size) boxes[req.id] = 0
+    for (const req of requests) {
+      const { id, item, position: pos, size } = req
+      if (!pos && !size) continue
+      const { w, h } = dimensions(req)
+      const anchor = old.boxes[id] || [W - 46 - w, 105]
+      const x = !pos
+        ? anchor[0]
+        : pos.endsWith('l')
+          ? 46
+          : pos.endsWith('r')
+            ? W - 46 - w
+            : (W - w) / 2
+      const y = !pos
+        ? anchor[1]
+        : pos.startsWith('t')
+          ? 105
+          : pos.startsWith('b')
+            ? 879 - h
+            : (984 - h) / 2
+      boxes[id] = [x, y, w, h]
+      boxes[id] = bound(item, fitWidgetSize(id, { w, h }, boxes, W))
+    }
+    editor.id = plan[0].id
+    apply(old)
+    // Keep the normal overlap warning and handles available on crowded desktops.
+    if (!editor.overlaps) finish(true)
+    return !!editor
+  }
   function preview(on) {
     if (on && !editor.library.panel.hidden) library(false)
     document.body.classList.toggle('board-preview', on)
@@ -835,6 +942,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
   }
   return {
     open,
+    compose,
+    configure: utilities.configure,
     personal: utilities.personal,
     links: utilities.links,
     peek: utilities.peek,

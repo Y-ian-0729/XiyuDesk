@@ -68,6 +68,7 @@ try {
     foreach ($path in @(
         'install-kmp.cmd', 'adapters/kmp/package.json', 'adapters/kmp/host.js', 'adapters/kmp/protocol.js',
         'adapters/kmp/cordis.patch.yml', 'adapters/kmp/dist/client.js', 'adapters/kmp/LICENSE', 'adapters/kmp/README.md',
+        'docs/studio.md', 'docs/examples/widget-port-demo.mjs',
         'docs/moyi.md', 'docs/kmp.md', 'docs/links.md', 'docs/tutor.md',
         'docs/extensions.md','docs/community.md','docs/examples/studio-clocks.widget.json',
         'docs/examples/studio-sprint.widget.json','docs/examples/studio-checklist.widget.json',
@@ -89,6 +90,7 @@ try {
         'web/moyi.js', 'web/moyi-data.js', 'web/moyi.css', 'web/task-import.js',
         'web/kmp.js', 'web/kmp-data.js', 'web/kmp.css',
         'web/links.js', 'web/links.css', 'web/tutor.js', 'web/tutor-text.js', 'web/tutor.css',
+        'web/studio.js', 'web/studio.css', 'web/studio-state.js', 'web/software.js', 'web/studio-apps.js', 'web/automation.js', 'web/automation-language.js', 'web/work-events.js',
         'web/desk-tools.js', 'web/peek.js', 'web/peek.css', 'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
         'web/planner.js', 'web/planner.css', 'web/weather.js', 'web/weather.css', 'web/resources.js', 'web/resources.css',
         'web/commands.js', 'web/commands.css',
@@ -135,6 +137,7 @@ try {
     foreach ($path in @(
         'XiyuDesk.exe', 'XiyuDesk.dll', 'XiyuDesk.deps.json', 'XiyuDesk.runtimeconfig.json',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll',
+        'Microsoft.Windows.SDK.NET.dll', 'WinRT.Runtime.dll',
         'runtimes/win-x64/native/WebView2Loader.dll'
     )) { $files["windows/$path"] = Join-Path $stage $path }
     foreach ($name in @('LICENSE.txt', 'NOTICE.txt')) {

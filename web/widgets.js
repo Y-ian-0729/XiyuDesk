@@ -8,6 +8,7 @@ import { palettes } from './workspace.js'
 import { createExtensionView } from './extension-view.js'
 import { openWidgetStore } from './widget-store.js'
 import { widgetStorage, sampleResources } from './desktop.js'
+import { publish } from './work-events.js'
 import { createPlanner } from './planner.js'
 import { createResources } from './resources.js'
 import { createWeather } from './weather.js'
@@ -27,11 +28,12 @@ const extras = [
   ['kmpAsk', '划词讲解', '独立讲解 · 举例或出题', 'spark', '#75ead1', 320, 260],
 ]
 
-export function createUtilities({ root, icon, notify: toast, insertDraft, layout }) {
+export function createUtilities({ root, icon, notify: toast, insertDraft, layout, software }) {
   const notify = (text) => (peek.showing ? peek.hint(text) : toast(text))
   const container = root.querySelector('#utilities'),
     nodes = {}
-  const views = new Map()
+  const views = new Map(),
+    softwareViews = new Map()
   function card([id, name, desc, glyph, color, mw, mh]) {
     const node = document.createElement('section')
     node.className = 'utility-card'
@@ -96,6 +98,20 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
         items.push(item)
         views.set(id, { manifest, item })
       }
+    const specs = software?.catalog() || []
+    for (const [id, view] of softwareViews) {
+      if (specs.some((s) => s[0] === id && view.name === s[1] && view.desc === s[2])) continue
+      view.node.remove()
+      items.splice(items.indexOf(view), 1)
+      softwareViews.delete(id)
+    }
+    for (const spec of specs)
+      if (!softwareViews.has(spec[0])) {
+        const added = card(spec)
+        added.software = true
+        softwareViews.set(added.id, added)
+        items.push(added)
+      }
     return items
   }
   // Never interpret typing or clicking in a widget as a session action.
@@ -128,10 +144,36 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
     active = new Set(),
     temporary,
     editing = false
+  function prepare(id) {
+    const ctx = { store, icon, notify }
+    if (['tasks', 'calendar', 'notes'].includes(id))
+      planner ??= createPlanner({
+        publish,
+        ...ctx,
+        calendar: nodes.calendar,
+        tasks: nodes.tasks,
+        writeDiary: personal.writeDiary,
+        importTasks,
+      })
+    if (id === 'notes') notes ??= createNotes(nodes.notes, icon, store, personal, planner, notify)
+    if (id === 'countdown') countdown ??= createCountdown(nodes.countdown, icon, store, notify)
+  }
+  async function configure({ id, text, date, priority }, source) {
+    await loadWidgets()
+    prepare(id)
+    if (id === 'notes') notes.append(text)
+    else if (id === 'countdown') countdown.add(text, date)
+    else if (id === 'tasks') {
+      if (!planner.addTask({ title: text, date, priority, source }))
+        throw new Error('未添加待办，请检查同日重复、编辑状态或数量')
+    } else throw new Error('不支持此操作')
+    if (!(await store.settled())) throw new Error('更改暂未写入本机，请检查空间')
+  }
   function update() {
     const enabled = (id) => active.has(id) || id === temporary
     const ctx = { store, icon, notify }
     personal.sync(enabled, editing)
+    software?.sync(softwareViews, enabled, editing)
     for (const [id, entry] of views) {
       if (enabled(id))
         entry.controller ??= createExtensionView({
@@ -146,20 +188,8 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
       resources ??= createResources({ ...ctx, node: nodes.resources, sample: sampleResources })
     resources?.setActive(enabled('resources') && !editing)
     if (!store) return
-    if (enabled('tasks') || enabled('calendar') || enabled('notes'))
-      planner ??= createPlanner({
-        ...ctx,
-        calendar: nodes.calendar,
-        tasks: nodes.tasks,
-        writeDiary: personal.writeDiary,
-        importTasks,
-      })
+    for (const id of ['tasks', 'calendar', 'notes', 'countdown']) if (enabled(id)) prepare(id)
     if (enabled('weather')) weather ??= createWeather({ ...ctx, node: nodes.weather })
-    if (enabled('countdown')) countdown ??= createCountdown(nodes.countdown, icon, store, notify)
-    if (enabled('notes') && !notes) {
-      createNotes(nodes.notes, icon, store, personal, planner, notify)
-      notes = true
-    }
     weather?.setActive(enabled('weather') && !editing)
     planner?.setActive(enabled('calendar'), enabled('tasks'))
     countdown?.setActive(enabled('countdown'))
@@ -197,6 +227,7 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
   return {
     personal,
     links,
+    configure,
     peek,
     get items() {
       return reconcile()
@@ -266,12 +297,15 @@ export function createCatalog(icon, page, toggle, close) {
     moyi: '墨忆记录',
     kmp: 'KMP 学习 · 哪里不会点哪里',
     base: '工作台',
+    software: '软件组件',
     ext: '组件扩展',
     utility: '日常工具',
   }
   const family = (p) =>
-    Object.keys(sets).find((key) => sets[key].includes(p.id)) ||
-    (p.id.startsWith('ext') ? 'ext' : p.extra ? 'utility' : 'base')
+    p.software
+      ? 'software'
+      : Object.keys(sets).find((key) => sets[key].includes(p.id)) ||
+        (p.id.startsWith('ext') ? 'ext' : p.extra ? 'utility' : 'base')
   const search = panel.querySelector('.shelf-find input')
   search.oninput = () => {
     render()

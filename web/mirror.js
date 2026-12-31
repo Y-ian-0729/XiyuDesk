@@ -1,3 +1,4 @@
+import { publish } from './work-events.js'
 import { emptyLibrary } from './library.js'
 import { canSync, sessionKey } from './desktop.js'
 import { liveDashboard } from './live-dashboard.js'
@@ -211,7 +212,19 @@ async function poll() {
       token,
       controller.signal,
     )
-    if (run === epoch && revision === selection) update(result)
+    if (run === epoch && revision === selection) {
+      update(result)
+      if (!state.remaining)
+        publish(
+          'projects',
+          mirror.projects.map((p) => ({
+            id: p.id,
+            title: p.name,
+            done: p.state === 2 && !p.busy,
+            approval: (controlBadge(p) ?? p).status === '待审批',
+          })),
+        )
+    }
   } catch (err) {
     if (run !== epoch || revision !== selection) return
     if (err.message === 'BUSY') {
@@ -224,6 +237,7 @@ async function poll() {
         ? '未找到 DSH 会话目录。请先在 DSH 中创建会话，或检查 DSH_HOME。'
         : '暂时无法读取 DSH 会话。请检查目录与权限，工作台会自动重试。'
     if (state.issue !== issue) {
+      publish('projects', null)
       Object.assign(state, { issue, label: '等待重连' })
       setChannel(null)
       refresh(selected(), true)
@@ -250,6 +264,7 @@ export function syncNow() {
 }
 export function connectSessions(palette, getSelected, changed, dual) {
   syncSelectionChanged()
+  publish('projects', null)
   state.dual = dual
   selected = getSelected
   refresh = changed
@@ -261,6 +276,7 @@ export function connectSessions(palette, getSelected, changed, dual) {
 export function disconnectSessions() {
   if (!state.enabled) return
   syncSelectionChanged()
+  publish('projects', null)
   epoch++
   for (const request of pending.values()) request.abort()
   pending.clear()
@@ -365,7 +381,9 @@ export function connectionDialog(modal, esc) {
 }
 export function mirrorDashboard(esc, fmt, icon) {
   const offline = controlling() && channel && !channel.online
-  const pendingCount = controlling() ? mirror.projects.filter((p) => p.status === '待审批').length : 0
+  const pendingCount = controlling()
+    ? mirror.projects.filter((p) => p.status === '待审批').length
+    : 0
   const label =
     syncStatus() +
     (controlling() ? ' · ' + controlStatus() : '') +
@@ -552,7 +570,9 @@ export function controlAction(action, p, { modal, esc, dismiss, notify }) {
     title = '继续执行任务？'
     body = 'DSH 将从上次暂停的位置继续执行。输入框里的草稿会保留。'
     matches = (c) => !c.running && c.canContinue
-    options = [['confirmContinue', '继续执行', { kind: 'continue', requestId: crypto.randomUUID() }]]
+    options = [
+      ['confirmContinue', '继续执行', { kind: 'continue', requestId: crypto.randomUUID() }],
+    ]
   } else if (action === 'stopTurn' && supports('stop') && running && runId) {
     title = '停止本轮执行？'
     body = '仅停止当前一轮，保留队列中的消息。后续排队任务仍可能执行。'
@@ -561,7 +581,8 @@ export function controlAction(action, p, { modal, esc, dismiss, notify }) {
   } else if (action === 'reviewApproval' && supports('approval') && approval?.id) {
     title = '审核 DSH 请求'
     body = `<strong>${esc(approval.title)}</strong><pre class="sync-request">${esc(approval.detail)}</pre>只对上面的这一次请求生效。`
-    matches = (c) => c.runId === runId && JSON.stringify(c.approvals?.[0]) === JSON.stringify(approval)
+    matches = (c) =>
+      c.runId === runId && JSON.stringify(c.approvals?.[0]) === JSON.stringify(approval)
     const command = { kind: 'approval', approvalId: approval.id }
     options = [
       ['rejectApproval', '拒绝', { ...command, decision: 'reject' }],

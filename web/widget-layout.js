@@ -58,13 +58,31 @@ export function arrange(catalog, boxes, W, page, compact) {
     // Three compact sections: header/controls, main workspace, two utility rows.
     y = 88
     h = 812
-    const cols = Math.ceil(n / 2)
-    const cell = (w - (cols - 1) * gap) / cols
-    extras.forEach((p, i) => {
+    // Full installations may have 12 utilities, 6 extensions and 8 app
+    // bindings. Keep 464 units for the active project and its input area.
+    const cols = Math.min(10, Math.ceil(n / 2))
+    const inset = cols === 10 ? 20 : x,
+      spacing = cols === 10 ? 6 : gap
+    const cell = (W - inset * 2 - (cols - 1) * spacing) / cols
+    extras.slice(0, 20).forEach((p, i) => {
       const row = i >= cols
-      put(p.id, x + (i % cols) * (cell + gap), y + h - (row ? 144 : 332), cell, row ? 144 : 176)
+      put(
+        p.id,
+        inset + (i % cols) * (cell + spacing),
+        y + h - (row ? 144 : 332),
+        cell,
+        row ? 144 : 176,
+      )
     })
     h -= 348
+    if (n > 20) {
+      w -= Math.ceil((n - 20) / 3) * 160
+      extras
+        .slice(20)
+        .forEach((p, i) =>
+          put(p.id, x + w + gap + Math.floor(i / 3) * 160, y + (i % 3) * 160, 144, 144),
+        )
+    }
   } else if (n && (n >= 4 || !hasContent)) {
     const rows = hasContent || n <= 3 ? 1 : 2
     const rowHeight = hasContent ? 244 : Math.min(378, (h - gap * (rows - 1)) / rows)

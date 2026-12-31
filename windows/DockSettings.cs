@@ -2,13 +2,14 @@ using System.Text.Json;
 
 namespace XiyuDesk;
 
-// Store only stable IDs and user-defined categories. No command lines, paths or icons.
-internal sealed record DockLayout(string[] Order, Dictionary<string, string> Groups)
+// Store only stable IDs, user-defined categories and a magnification preference. No command lines, paths or icons.
+internal sealed record DockLayout(string[] Order, Dictionary<string, string> Groups, int Magnify = 2)
 {
     public static bool IsApp(string? value) => value is { Length: 64 } &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public bool Valid() =>
+        Magnify is >= 0 and <= 3 &&
         Order is { Length: >= 1 and <= 13 } && Order.Contains("0") &&
         Order.Distinct().Count() == Order.Length &&
         Order.All(key => key is "0" or "1" or "2" or "3" or "7" or "8" || IsApp(key)) &&
