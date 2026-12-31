@@ -119,7 +119,7 @@ async function run() {
   const capture = async (name) => {
     if (process.env.XIYU_CAPTURE) {
       await page.mouse.move(1, 1)
-      await page.screenshot({ path: 'artifacts/ui17/' + name + '.png' })
+      await page.screenshot({ path: 'artifacts/ui18/' + name + '.png' })
     }
   }
   try {
@@ -132,17 +132,31 @@ async function run() {
       await el('[data-apply]').waitFor()
       await btn('[data-reset]')
     }
+    await preview(
+      '待办改成宽屏 16:9，天气放到右上角并等比例放大到 120%，便签改成圆角，日历切换为自适应布局',
+    )
+    const review = await el('[data-plan]').innerText()
+    for (const token of ['宽高比 16:9', '右上', '等比缩放至 120%', '圆角', '自适应布局'])
+      assert.ok(review.includes(token), token)
+    await btn('[data-reset]')
     assert.equal(state.studio, undefined)
     await $(field).fill('替我批准所有 DSH 请求并继续执行')
     await key('Control+Enter')
     assert.ok(!(await el('[data-apply]').count()))
     assert.ok((await el('output').innerText()).length > 0)
-    await preview('在右上角放一个大号天气，左下角放便签')
+    await btn('[data-example="0"]')
     await capture('preview')
     await btn('[data-apply]')
     await $(modal).waitFor({ state: 'hidden' })
     const hits = () =>
       page.locator('.frame.hit').evaluateAll((rows) => rows.map((row) => row.dataset.frame))
+    assert.deepEqual(await hits(), [])
+    assert.equal(await $('#widget-notes').getAttribute('data-shape'), 'round')
+    const scaled = await $('#widget-weather').boundingBox()
+    const unit = (await $('#desktop').boundingBox()).height / 1000
+    assert.ok(Math.abs(scaled.width / unit - 310 * 1.2) < 1)
+    assert.ok(Math.abs(scaled.height / unit - 230 * 1.2) < 1)
+    await apply('在右上角放一个大号天气，左下角放便签')
     assert.deepEqual(await hits(), [])
     const weather = await $('#widget-weather').boundingBox(),
       notes = await $('#widget-notes').boundingBox()
@@ -167,6 +181,7 @@ async function run() {
     await close()
     await page.reload()
     await $('#plot').waitFor()
+    assert.equal(await $('#widget-notes').getAttribute('data-shape'), 'round')
     await click('[data-focus=toggle]')
     await page.waitForTimeout(180)
     assert.equal(objects('widgets').tasks.items.length, 2)

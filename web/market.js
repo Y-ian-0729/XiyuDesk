@@ -13,6 +13,7 @@ import {
   installSlot,
   refs,
   codePrefix,
+  encodeMarket,
   limit,
 } from './themes.js'
 import { miniature, highlights } from './theme-cards.js'
@@ -187,7 +188,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     const theme = makeTheme(prefs.current(), installed())
     if (!theme) return '<p>当前方案有缺失的扩展，请先恢复组件。</p>'
     return `<div class="market-details"><div><div class="market-scene">${miniature(theme)}</div>
-   <p>分享当前「${profiles[slot]}」方案下的全部页面、配色、尺寸和已使用的扩展定义。不含会话、日记、知识卡、便签、待办、位置、账号、音乐或应用路径。</p>
+   <p>分享当前「${profiles[slot]}」方案的各页布局、配色、组件形状、内容适配方式和已使用的扩展定义。不会包含本机软件绑定、会话、日记、知识卡、便签、待办、地理位置、账号、音乐或应用路径。</p>
    <p>${refs(theme.profile).length ? '包含扩展配置中的文字与城市，请在分享前确认内容。' : '可以保存到「我的桌面」，或导出后让其他人一键套用。'}</p></div>
    <div class="market-copy"><h2>分享我的桌面</h2>
      <div class="market-fields"><label>主题名称<input id="theme-name" maxlength="30" value="${profiles[slot]}工作台"></label><label>作者昵称<input id="theme-author" maxlength="22" placeholder="匿名"></label></div>
@@ -333,7 +334,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
   }
   async function downloadOrCopy(value, copy) {
     if (!valid()) return
-    const data = JSON.stringify(value)
+    const data = encodeMarket(value)
     if (copy) {
       const text = codePrefix + data
       try {

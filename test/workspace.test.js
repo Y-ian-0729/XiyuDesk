@@ -79,8 +79,9 @@ test('per-page layouts survive restart, stay separate by slot and reset with a l
   assert.deepEqual(restarted.current().frames, second)
   restarted.update({ active: 0 })
   assert.deepEqual(restarted.current().frames, initial)
-  const { frames: empty, ...legacy } = presets[0]
+  const { frames: empty, forms, ...legacy } = presets[0]
   assert.deepEqual(empty, {})
+  assert.deepEqual(forms, {})
   const oldCode = 'XIYU-1 ' + JSON.stringify(legacy)
   assert.equal(shareCode(presets[0]), oldCode)
   restarted.edit(readCode(oldCode))

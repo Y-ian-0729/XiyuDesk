@@ -1,0 +1,471 @@
+/* Query the usable content box of each live card. A card moved into
+   .peek-scene or displayed in proportional mode keeps its own design. */
+.freeboard #utilities > .utility-card[data-widget]:is([data-fit='auto'], [data-fit='flow']) {
+  container: utility / size;
+}
+
+/* Only the panel scrolls. Never crop controls at the bottom of a small card. */
+@container utility (width > 0px) {
+  .utility-card > div {
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #8cacc553 transparent;
+    overscroll-behavior: contain;
+  }
+  .utility-card :is(.my-head, .km-head, .plan-tasks .plan-head, .memo-foot, .plan-bottom) {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .utility-card :is(.plan-cal, .my-month) {
+    --day-size: clamp(14px, 4.8cqmin, 21px);
+  }
+  .utility-card .plan-dates {
+    min-height: 144px;
+  }
+  .utility-card .my-grid {
+    min-height: 132px;
+  }
+  .utility-card :is(.plan-dates [data-plan-day], .my-grid button) {
+    font-size: var(--day-size);
+  }
+  .utility-card .plan-dates [data-plan-day] {
+    width: min(94%, 62px);
+    height: min(calc(100% - 1px), 54px);
+  }
+  .utility-card .plan-items,
+  .utility-card .km-list {
+    min-height: 78px;
+  }
+  .utility-card .memo-pad textarea,
+  .utility-card .km-quote {
+    min-height: 58px;
+  }
+  .utility-card .km-stat {
+    min-height: min-content;
+  }
+  .utility-card .sw-pad :is(header, footer) {
+    flex: none;
+  }
+  .utility-card .sw-pad section {
+    min-height: 68px;
+    align-content: safe center;
+  }
+  .utility-card .sw-pad section:has(.sw-files) {
+    align-content: start;
+  }
+  .utility-card .sw-progress progress {
+    min-width: 0;
+  }
+  .utility-card .sw-choices button {
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+  .utility-card .xw-cities {
+    grid-auto-rows: minmax(42px, 1fr);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .utility-card .xw-timer {
+    min-height: min-content;
+  }
+  .utility-card .wx-line {
+    flex: none;
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .utility-card .wx-summary > div {
+    min-width: 0;
+  }
+  .utility-card .rs-cap > div:first-child {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+}
+
+@container utility (height < 294px) {
+  .utility-card .wx-summary .wx-sky {
+    max-height: clamp(48px, calc(100cqh - 125px), 94px);
+  }
+}
+
+/* Reclaim padding before reducing the space available to inputs and lists. */
+@container utility (width < 300px) or (height < 215px) {
+  .utility-card > div {
+    padding: 10px 12px;
+  }
+  .utility-card :is(.km-body, .plan-cal, .plan-tasks, .sw-pad, .xw-root) {
+    gap: 6px;
+  }
+  .utility-card :is(.km-head, .my-head, .my-foot, .utility-top, .memo-tabs, .xw-head) {
+    gap: 4px;
+  }
+  .utility-card .plan-undo svg,
+  .utility-card .km-head [data-import] svg {
+    display: none;
+  }
+  .utility-card .km-actions > button {
+    padding-inline: 7px;
+  }
+  .utility-card .km-stat {
+    gap: 10px;
+  }
+  .utility-card .km-ring {
+    width: 84px;
+    height: 84px;
+  }
+  .utility-card .km-stat p {
+    -webkit-line-clamp: 3;
+  }
+  .utility-card .goal-pad form {
+    gap: 6px;
+  }
+  .utility-card .goal-pad :is(input, button[type='submit']) {
+    height: 36px;
+  }
+  .utility-card .goal-pad form > div {
+    flex-wrap: wrap;
+  }
+  .utility-card .goal-pad input[type='date'] {
+    flex: 1 1 135px;
+    padding-inline: 5px;
+  }
+  .utility-card .goal-info span {
+    font-size: 38px;
+  }
+  .utility-card .xw-city {
+    gap: 7px;
+  }
+  .utility-card .xw-city i {
+    width: 26px;
+    height: 26px;
+  }
+  .utility-card .xw-city time {
+    font-size: 20px;
+  }
+}
+
+@container utility (height >= 405px) {
+  .utility-card .my-recent,
+  .utility-card .km-plan {
+    display: block;
+  }
+  .utility-card :is(.my-recent, .km-plan) div {
+    gap: 3px;
+  }
+  .utility-card :is(.my-recent, .km-plan) button {
+    font-size: clamp(10px, 4cqw, 12px);
+  }
+  .utility-card .wx-trend {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+    align-items: center;
+    color: var(--mint);
+    font-size: 14px;
+  }
+  .utility-card .wx-trend svg {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: clamp(65px, 19cqh, 150px);
+  }
+  .utility-card .rs-stats {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr 1fr;
+    gap: 6px;
+  }
+  .utility-card .rs-stats b {
+    display: block;
+    color: var(--tint);
+    font-size: 20px;
+  }
+  .utility-card .rs-chart svg {
+    height: min(25cqh, 156px);
+  }
+  .utility-card .rs-browser > div,
+  .utility-card .sw-files > div {
+    padding-block: 14px;
+  }
+  .utility-card .goal-info {
+    gap: 14px;
+    text-align: center;
+    align-items: center;
+  }
+  .utility-card .goal-info strong {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .utility-card .goal-info span {
+    font-size: clamp(46px, 16cqw, 78px);
+  }
+  .utility-card .sw-bar {
+    margin-top: 24px;
+    gap: 14px;
+  }
+  .utility-card .sw-bar button {
+    width: 48px;
+    height: 48px;
+  }
+  .utility-card .my-review .my-legend {
+    max-height: none;
+  }
+  .utility-card .my-review .my-legend span {
+    display: inline;
+  }
+}
+
+@container utility (width >= 374px) and (min-aspect-ratio: 33/20) {
+  .utility-card .goal-pad form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(206px, 1fr);
+    align-content: center;
+  }
+  .utility-card .goal-pad form button[type='submit'] {
+    padding-inline: 12px;
+  }
+  .utility-card .goal-quick {
+    grid-column: 1 / -1;
+  }
+  .utility-card .goal-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 6px 22px;
+  }
+  .utility-card .goal-info > div {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+  }
+  .utility-card .goal-info progress {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .utility-card .wx-start {
+    flex-direction: row;
+    gap: 20px;
+  }
+  .utility-card .rs-browser {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .utility-card .rs-browser > div {
+    flex-direction: column;
+    gap: 12px;
+    border: none;
+  }
+  .utility-card .sw-pad section:has(.sw-bar) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 18px;
+  }
+  .utility-card .sw-bar {
+    grid-area: 1 / 2 / 3 / 3;
+    margin: 0;
+  }
+  .utility-card .sw-files > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+  }
+}
+
+@container utility (width >= 488px) and (min-aspect-ratio: 33/20) {
+  /* Keep date cells aligned in seven columns. Move navigation to a rail. */
+  .utility-card :is(.plan-cal, .my-month) {
+    display: grid;
+    grid-template-columns: minmax(176px, 31%) 1fr;
+    grid-template-rows: auto 1fr;
+    column-gap: 16px;
+  }
+  .utility-card .plan-cal .plan-head,
+  .utility-card .plan-bottom,
+  .utility-card .my-month .my-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    align-content: center;
+  }
+  .utility-card .plan-cal .plan-head {
+    grid-area: 1 / 1 / 3 / 2;
+    align-self: start;
+  }
+  .utility-card .plan-cal .plan-head > svg {
+    display: none;
+  }
+  .utility-card .plan-cal .plan-head strong,
+  .utility-card .plan-bottom span {
+    width: 100%;
+    text-align: center;
+  }
+  .utility-card .plan-head [data-plan-month='-1'] {
+    margin-left: 0;
+  }
+  .utility-card .plan-bottom {
+    grid-area: 1 / 1 / 3 / 2;
+    align-self: end;
+  }
+  .utility-card .my-nav b {
+    min-width: 88px;
+  }
+  .utility-card :is(.my-week, .plan-week) {
+    grid-area: 1 / 2;
+  }
+  .utility-card :is(.my-grid, .plan-dates) {
+    grid-area: 2 / 2;
+  }
+  .utility-card .my-month .my-head b {
+    margin: 0;
+  }
+  .utility-card .my-month .my-nav {
+    grid-area: 2 / 1;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .utility-card .plan-tasks {
+    display: grid;
+    grid-template-columns: minmax(240px, 40%) 1fr;
+    grid-template-rows: auto auto 1fr;
+    column-gap: 16px;
+  }
+  .utility-card .plan-tasks .plan-head {
+    gap: 3px;
+  }
+  .utility-card .plan-tasks .plan-head > svg,
+  .utility-card .plan-tasks .plan-head button svg:not(.plan-import svg) {
+    display: none;
+  }
+  .utility-card .plan-items {
+    grid-area: 1 / 2 / 4 / 3;
+    min-width: 0;
+    padding-left: 13px;
+    border-left: 1px solid var(--plan-line);
+  }
+  .utility-card .plan-form {
+    align-self: end;
+  }
+  .utility-card .plan-move {
+    flex-wrap: wrap;
+  }
+  .utility-card .my-pad,
+  .utility-card .my-review,
+  .utility-card .km-body:has(.km-plan),
+  .utility-card .wx:has(.wx-trend),
+  .utility-card .rs-panel:has(.rs-cpu) {
+    display: grid;
+    grid-template-columns: minmax(204px, 1fr) minmax(222px, 1.1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 15px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .utility-card
+    :is(
+      .my-pad .my-head,
+      .my-review .my-head,
+      .km-body:has(.km-plan) .km-head,
+      .wx-line,
+      .rs-head
+    ) {
+    grid-column: 1 / -1;
+  }
+  .utility-card .my-pad {
+    grid-template-rows: auto auto 1fr auto;
+  }
+  .utility-card .my-review {
+    grid-template-rows: auto 1fr auto auto;
+  }
+  .utility-card .my-recent,
+  .utility-card .km-plan,
+  .utility-card .wx-trend {
+    display: block;
+    align-self: center;
+    grid-area: 2 / 2 / -1 / 3;
+  }
+  .utility-card .wx-trend {
+    grid-row-end: -2;
+    color: var(--mint);
+  }
+  .utility-card .wx-trend b {
+    float: right;
+  }
+  .utility-card .wx-trend svg {
+    display: block;
+    width: 100%;
+    height: clamp(54px, 36cqh, 136px);
+  }
+  .utility-card .wx:has(.wx-trend) {
+    grid-template-rows: auto 1fr auto auto;
+  }
+  .utility-card .my-panel .my-feels button {
+    padding-block: 6px;
+    font-size: 13px;
+  }
+  .utility-card .my-panel .my-recent button,
+  .utility-card .km-body .km-plan button {
+    font-size: clamp(10px, 1.8cqw, 12px);
+  }
+  .utility-card .my-report,
+  .utility-card .km-stat {
+    gap: 9px;
+    justify-content: space-evenly;
+  }
+  .utility-card .km-ring {
+    width: 98px;
+    height: 98px;
+  }
+  .utility-card .km-stat p {
+    -webkit-line-clamp: 3;
+  }
+  .utility-card .rs-cpu {
+    grid-area: 2 / 1 / 4 / 2;
+    min-width: 0;
+  }
+  .utility-card .rs-stats {
+    display: none;
+  }
+  .utility-card .rs-cpu .rs-chart svg {
+    height: min(33cqh, 150px);
+  }
+  .utility-card .rs-panel:has(.rs-cpu) {
+    grid-template-rows: auto 1fr 1fr;
+  }
+}
+@container utility (width >= 560px) and (min-aspect-ratio: 33/20) {
+  .utility-card .km-body:has(.km-search, .km-quote) {
+    display: grid;
+    grid-template-columns: minmax(259px, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: center;
+  }
+
+  .utility-card .km-body .km-quote,
+  .utility-card .km-body .km-list {
+    grid-column: 1 / -1;
+    align-self: stretch;
+  }
+  .utility-card .km-body .km-actions {
+    grid-column: 1 / -1;
+  }
+  .utility-card :is(.xw-items, .km-list:has([data-due])) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(246px, 1fr));
+    align-content: start;
+    column-gap: 16px;
+  }
+  .utility-card .xw-cities {
+    grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
+    gap: 10px 20px;
+  }
+  .utility-card .xw-city + .xw-city {
+    border: none;
+  }
+  .utility-card .xw-city time {
+    font-size: 24px;
+  }
+  .utility-card .xw-city strong {
+    font-size: 17px;
+  }
+}

@@ -84,6 +84,25 @@ function draw(key, profile) {
     return '<b class="skin-item"></b>'.repeat(key === 'side' ? 5 : 3)
   return '<b class="skin-lines"></b>'
 }
+// The preview board is inset by 5% on each side. Preserve locked ratios on
+// differently shaped thumbnails, including the relative horizontal anchor.
+function miniBounds([x, y, w, h], form) {
+  if (!form) return `left:${x / 100}%;top:${y / 100}%;width:${w / 100}%;height:${h / 100}%`
+  const aspect = form.shape === 'circle' ? 1 : (form.ratio || 0) / 10000
+  const anchor = w === 10000 ? 50 : (100 * x) / (10000 - w)
+  const width = aspect ? `min(90cqw,${(90 * h * aspect) / 10000}cqh)` : `${(90 * w) / 10000}cqw`
+  const height = aspect ? `min(${90 / aspect}cqw,${(90 * h) / 10000}cqh)` : `${(90 * h) / 10000}cqh`
+  const round = {
+    square: 0,
+    round: 0.116,
+    pill: 0.5,
+    circle: 0.5,
+    custom: (form.radius ?? 0) / 100,
+  }[form.shape]
+  const radius =
+    typeof round === 'number' ? `;border-radius:calc(min(${width},${height}) * ${round})` : ''
+  return `left:${anchor}%;top:${(y + h / 2) / 100}%;transform:translate(-${anchor}%,-50%);width:${width};height:${height}${radius}`
+}
 export function miniature(theme, page = 'home') {
   const { profile, wallpaper } = theme
   const [label, color, light] = palettes[profile.palette]
@@ -123,8 +142,8 @@ export function miniature(theme, page = 'home') {
   const content = Object.entries(boxes)
     .filter(([, r]) => r)
     .map(
-      ([id, [x, y, w, h]]) =>
-        `<span class="skin-${id}" style="left:${x / 100}%;top:${y / 100}%;width:${w / 100}%;height:${h / 100}%">${draw(id, profile)}</span>`,
+      ([id, rect]) =>
+        `<span class="skin-${id}" style="${miniBounds(rect, profile.forms?.[page]?.[id])}">${draw(id, profile)}</span>`,
     )
     .join('')
   return `<div class="theme-print scene-${profile.scene}" aria-hidden="true" style="--ink:${color};--light:${light}">${wallpaper ? '<img alt="" loading="lazy" src="' + wallpaper + '">' : ''}<div class="skin-board">${content}</div></div>`

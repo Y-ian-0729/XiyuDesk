@@ -1,4 +1,16 @@
 import { createUtilities, createCatalog } from './widgets.js'
+import {
+  alignBox,
+  aspect,
+  dragBox,
+  frameBounds,
+  presentation,
+  ratioCode,
+  restoreBox,
+  scaleBox,
+  squareOnly,
+} from './frame-geometry.js'
+import { frameInspector } from './frame-inspector.js'
 import { arrange, freeSpace } from './widget-layout.js'
 import { fitWidgetSize, sizePicker, widgetSizes } from './widget-sizes.js'
 
@@ -92,7 +104,6 @@ const dimensions = (compact, page) => ({
   dock: ['#dock', '应用 Dock', 403, 75, 230, 51, 1.8],
   music: ['#miniMusic', '音乐播放器', 242, 60, 177, 42, 2.1],
 })
-const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 const ratio = (n, size) => Math.round((10000 * n) / size)
 const pack = ([x, y, w, h], W) => [
   ratio(x, W),
@@ -227,44 +238,83 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         if (note.textContent.includes('同步中'))
           item.minW = Math.max(item.minW, Math.ceil(d[2] * 0.88))
       }
-      item.base = bound(item, d)
+      item.base = frameBounds(item, d, W)
       result.push(item)
     }
     return result.concat(utilities.items)
   }
-  function bound(item, rect) {
-    let [x, y, w, h] = rect
-    w = clamp(w, item.minW, W)
-    h = clamp(h, item.minH, 1000)
-    if (item.dial) w = h = Math.min(w, h)
-    return [clamp(x, 0, W - w), clamp(y, 0, 1000 - h), w, h]
+
+  const forms = () => (editor ? editor.forms : prefs.current().forms?.[current] || {})
+  const surfaces = new Map()
+  const bound = (item, box) => frameBounds(item, box, W, forms()[item.id])
+  function surface(item, box, model) {
+    let face = surfaces.get(item.id)
+    item.node.toggleAttribute('data-face', model.surface)
+    if (!model.surface) {
+      face?.remove()
+      surfaces.delete(item.id)
+      return
+    }
+    if (!face) {
+      face = document.createElement('div')
+      face.className = 'frame-surface'
+      face.dataset.surface = item.id
+      face.setAttribute('aria-hidden', 'true')
+      root.insertBefore(face, root.firstChild)
+      surfaces.set(item.id, face)
+    }
+    const [x, y, w, h] = box
+    face.style.setProperty('--tint', item.color || 'var(--mint)')
+    Object.assign(face.style, {
+      left: px(x),
+      top: px(y),
+      width: px(w),
+      height: px(h),
+      borderRadius: px(model.shape === 'auto' ? Math.min(20, w / 10, h / 10) : model.radius),
+    })
+  }
+  function cleanSurfaces(boxes) {
+    for (const [key, face] of surfaces)
+      if (!boxes?.[key]) {
+        face.remove()
+        surfaces.delete(key)
+      }
   }
   function place(item, box) {
-    const { node, mw, mh, cap, id } = item
+    const { node, id } = item
+    const model = presentation(item, box, forms()[id])
     const [x, y, w, h] = box
-    const z = Math.min(cap, w / mw, h / mh)
+    const { z, rect } = model
+    surface(item, box, model)
+    node.dataset.fit = model.fit
+    node.dataset.format = model.format
+    node.dataset.shape = model.shape
     node.dataset.widget = id
     for (const [k, v] of Object.entries({
-      fx: px(x),
-      fy: px(y),
-      fw: px(w / z),
-      fh: px(h / z),
+      fx: px(rect[0]),
+      fy: px(rect[1]),
+      fw: px(rect[2]),
+      fh: px(rect[3]),
       fz: z,
     }))
       node.style.setProperty('--' + k, v)
     if (item.hit) {
+      item.hit.style.borderRadius = model.shape === 'auto' ? '' : px(model.radius)
       item.hit.toggleAttribute('data-room', y > 33 && h > 140)
       item.hit.toggleAttribute('data-narrow', w < 100 || h < 35)
       Object.assign(item.hit.style, { left: px(x), top: px(y), width: px(w), height: px(h) })
     }
   }
   function reconcile(boxes) {
+    cleanSurfaces(boxes)
     pieces = catalog.filter((p) => boxes[p.id])
     for (const p of catalog) p.node.toggleAttribute('data-widget-off', !boxes[p.id])
     utilities.sync(boxes, !!editor)
     rescue.hidden = !!editor || !!boxes.controls
     if (editor) {
       if (!byId(editor.id)) editor.id = pieces[0]?.id
+      if (!pieces.length && !editor.inspector.panel.hidden) inspect(false)
+      editor.bar.querySelector('[data-cmd=inspect]').disabled = !pieces.length
       handles()
       editor.library.update(catalog, boxes)
     }
@@ -287,29 +337,45 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (root.classList.contains('reading') || (!editor && !saved)) {
       const cleared = root.classList.contains('freeboard')
       root.classList.remove('freeboard')
+      cleanSurfaces()
       utilities.sync({}, false)
       rescue.hidden = true
       if (cleared) footer()
       return
     }
+    if (editor?.drag && root.offsetWidth !== previousWidth) cancelDrag()
     catalog = defaults()
-    const source = editor ? editor.boxes : saved
+    // Reproject the last intentional edit, never the previous resize event.
+    // Dragging a window between displays must not shrink a locked card each time.
+    if (editor && previousWidth !== W)
+      editor.reference ??= { width: previousWidth, boxes: { ...editor.boxes } }
+    const basis = editor?.reference
+    const source = editor ? basis?.boxes || editor.boxes : saved
     const boxes = from(catalog, (item) => {
       const value = source?.[item.id]
       return value === 0
         ? 0
         : value
-          ? bound(item, editor ? unpack(pack(value, previousWidth), W) : unpack(value, W))
+          ? editor && (basis?.width ?? previousWidth) === W
+            ? value
+            : restoreBox(
+                item,
+                editor ? unpack(pack(value, basis?.width ?? previousWidth), W) : unpack(value, W),
+                W,
+                forms()[item.id],
+              )
           : item.dormant
             ? 0
             : item.base
     })
     if (editor) {
-      if (previousWidth !== W || (editor.drag && !boxes[editor.drag.id])) {
-        editor.removed = {}
+      if (editor.drag && !boxes[editor.drag.id]) {
         editor.drag = null
-        editor.before = []
-        editor.after = []
+        guides()
+      }
+      if (previousWidth !== W) {
+        editor.confirm = false
+        editor.removed = {}
       }
       editor.boxes = boxes
       editor.base = from(catalog, (p) => (p.dormant ? 0 : p.base))
@@ -343,7 +409,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       saved?.[item.id] === 0
         ? 0
         : saved?.[item.id]
-          ? bound(item, unpack(saved[item.id], W))
+          ? restoreBox(item, unpack(saved[item.id], W), W, forms()[item.id])
           : base[item.id],
     )
     const bar = document.createElement('div'),
@@ -353,6 +419,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       page: current,
       boxes,
       id,
+      forms: { ...forms() },
+      inspector: frameInspector({ icon, edit: editFrame, hide: () => inspect(false) }),
       library: createCatalog(icon, pages[current], toggle, () => library(false)),
       removed: {},
       base,
@@ -378,6 +446,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       action('library', icon('plus', 17) + '组件库', '添加或移除本页组件') +
       action('arrange', '自动排布', '自动排列本页可见组件，可撤销') +
       '<select aria-label="选择组件" id="board-select"></select>' +
+      action('inspect', icon('sliders', 16) + '属性', '位置与外观 (P) · 也可双击组件') +
       action('snap', icon('model', 17) + '吸附', '对齐吸附，按住 Alt 暂时停用') +
       sep +
       action('undo', icon('reset', 18), '撤销 (Ctrl + Z)') +
@@ -392,10 +461,14 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     layer.setAttribute('aria-label', '移动或调整组件')
     help.id = 'board-help'
     help.innerHTML =
-      '<span class="board-size"><b></b><span></span><small></small></span><div class="board-presets"></div><span class="board-tip">拖动移动 · 拉边缩放<span class="key-tip">　方向键微调 · Alt + 方向键缩放</span></span><span class="board-warn" role="status"></span>'
+      '<span class="board-size"><b></b><span></span><small></small></span><div class="board-presets"></div><span class="board-tip">双击属性 · Shift 等比缩放<span class="key-tip">　方向键微调 · Alt + 方向键缩放</span></span><span class="board-warn" role="status"></span>'
     editor.sizes = sizePicker(help.querySelector('.board-presets'), setSize)
     for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = true
-    document.body.append(bar, help, editor.library.panel)
+    document.body.append(bar, help, editor.library.panel, editor.inspector.panel)
+    const inspectButton = bar.querySelector('[data-cmd=inspect]')
+    inspectButton.setAttribute('aria-controls', 'frame-inspector')
+    inspectButton.setAttribute('aria-expanded', 'false')
+    inspectButton.setAttribute('aria-keyshortcuts', 'P')
     bar.querySelector('[data-cmd=library]').setAttribute('aria-controls', 'widget-library')
     library(showLibrary)
     root.append(layer)
@@ -403,6 +476,13 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     bar.onclick = (e) => command(e.target.closest('[data-cmd]')?.dataset.cmd)
     $('#board-select').onchange = (e) => choose(e.target.value, true)
     reconcile(boxes)
+    layer.addEventListener('dblclick', (e) => {
+      const target = e.target.closest('[data-frame]')
+      if (!target || !editor || editor.drag || e.target.closest('[data-edge],[data-remove-widget]'))
+        return
+      choose(target.dataset.frame)
+      inspect(true)
+    })
     layer.addEventListener('pointerdown', begin)
     layer.addEventListener('pointermove', move)
     layer.addEventListener('pointerup', end)
@@ -469,6 +549,10 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
   }
   function choose(id, focus = false) {
     if (!editor || !byId(id)) return
+    if (editor.tracking && editor.id !== id) {
+      record(editor.tracking)
+      editor.tracking = null
+    }
     editor.id = id
     $('#board-select').value = id
     for (const p of pieces) p.hit.setAttribute('aria-pressed', String(id === p.id))
@@ -498,6 +582,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         }
       }
     for (const p of pieces) p.hit.classList.toggle('hit', hit.has(p.id))
+    editor.inspector.update(item, boxes[id], W, editor.forms[id] || {}, hit.has(id))
     editor.overlaps = hit.size > 0
     help.querySelector('.board-warn').textContent = hit.size ? hit.size + ' 个组件有重叠' : ''
     bar.querySelector('[data-cmd=undo]').disabled = !editor.before.length
@@ -507,17 +592,42 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     save.toggleAttribute('data-warning', !!editor.confirm)
   }
   function snapshot() {
-    return { boxes: { ...editor.boxes }, id: editor.id, reset: editor.reset }
+    return {
+      width: W,
+      reference: editor.reference,
+      boxes: { ...editor.boxes },
+      forms: { ...editor.forms },
+      removed: { ...editor.removed },
+      id: editor.id,
+      reset: editor.reset,
+    }
   }
   function record(old) {
-    if (equal(old.boxes, editor.boxes) && old.reset === editor.reset) return
+    if (
+      equal(old.boxes, editor.boxes) &&
+      equal(old.forms, editor.forms) &&
+      old.reset === editor.reset
+    )
+      return
+    editor.reference = null
     editor.before.push(old)
     if (editor.before.length > 80) editor.before.shift()
     editor.after = []
     editor.confirm = false
     report()
   }
+  function inspect(on) {
+    if (on && (!editor.id || editor.layer.inert)) return
+    if (on && !editor.library.panel.hidden) library(false)
+    editor.inspector.panel.hidden = !on
+    editor.bar.querySelector('[data-cmd=inspect]').setAttribute('aria-expanded', String(on))
+    document.body.classList.toggle('inspecting-frame', on)
+    resize()
+    if (on) report()
+    else byId(editor.id)?.hit?.focus({ preventScroll: true })
+  }
   function library(on) {
+    if (on && !editor.inspector.panel.hidden) inspect(false)
     const { panel } = editor.library
     const toggle = editor.bar.querySelector('[data-cmd=library]')
     toggle.setAttribute('aria-expanded', String(on))
@@ -531,6 +641,93 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       active.focus({ preventScroll: true })
     } else toggle.focus({ preventScroll: true })
   }
+  // Build immutable style values so snapshots can share all untouched entries.
+  // This routine is shared by direct edits and reviewed language commands.
+  function properties(item, prior, box, changes) {
+    const style = { ...prior }
+    const { shape, fit, aspect: ratio, zoom, radius } = changes
+    if (shape) {
+      if (shape === 'auto') delete style.shape
+      else style.shape = shape
+      if (shape !== 'custom') delete style.radius
+      if (shape === 'circle') delete style.ratio
+    }
+    if (fit) {
+      if (fit === 'auto') delete style.fit
+      else style.fit = fit
+      if (fit === 'contain' && style.zoom > 100) delete style.zoom
+    }
+    if (radius != null) {
+      style.radius = radius
+      style.shape = 'custom'
+    }
+    if (zoom != null) {
+      if (zoom === 100) delete style.zoom
+      else style.zoom = zoom
+    }
+    if (ratio != null && !item.dial) {
+      if (style.shape === 'circle' && !shape && ratio !== 'lock' && ratio !== 10000)
+        style.shape = 'round'
+      if (style.shape !== 'circle') {
+        if (!ratio || ratio === 'free') delete style.ratio
+        else style.ratio = ratio === 'lock' ? ratioCode(box) : ratio
+      }
+    }
+    return style
+  }
+  function putStyle(id, style) {
+    if (Object.keys(style).length) editor.forms[id] = style
+    else delete editor.forms[id]
+  }
+  function editFrame(key, value, phase) {
+    if (!editor || editor.drag || editor.layer.inert || !editor.id) return
+    const { id, boxes } = editor,
+      item = byId(id),
+      box = boxes[id]
+    const old = editor.tracking || snapshot()
+    if (phase === 'preview') editor.tracking = old
+    else editor.tracking = null
+    const prev = editor.forms[id] || {}
+    let next = box,
+      style = prev
+    if (key === 'avoid') {
+      next = fitWidgetSize(id, { w: box[2], h: box[3] }, boxes, W)
+      if (pieces.some((p) => p.id !== id && collides(boxes[p.id], next))) {
+        editor.inspector.noSpace()
+        return
+      }
+    } else if (key === 'align') next = alignBox(box, W, value)
+    else if (key === 'scale') next = scaleBox(item, box, W, value)
+    else if (['x', 'y', 'w', 'h'].includes(key)) {
+      const changed = box.slice()
+      changed['xywh'.indexOf(key)] = value
+      next = frameBounds(item, changed, W, prev, key === 'w' ? 'w' : 'h')
+    } else if (key === 'reset') {
+      style = {}
+      const target = item.base || [box[0], box[1], item.mw, item.mh]
+      next = frameBounds(item, target, W)
+    } else {
+      if (key === 'paste') {
+        style = { ...value }
+        if (item.dial) delete style.ratio
+      } else {
+        if (key === 'lock') {
+          key = 'aspect'
+          value = prev.ratio ? 'free' : 'lock'
+        }
+        style = properties(item, prev, box, { [key]: value })
+      }
+      if (aspect(item, style, W) !== aspect(item, prev, W))
+        next = frameBounds(item, box, W, style, 'area', 0.5, 0.5)
+    }
+    putStyle(id, style)
+    boxes[id] = next
+    editor.reset = false
+    editor.confirm = false
+    place(item, next)
+    if (phase !== 'preview') record(old)
+    report()
+  }
   function setSize(size) {
     if (!editor || !editor.id || editor.drag || editor.layer.inert || !size) return
     const { id, boxes } = editor
@@ -538,7 +735,14 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (Math.abs(w - size.w) < 0.5 && Math.abs(h - size.h) < 0.5) return
     const old = snapshot()
     const item = byId(id)
-    boxes[id] = bound(item, fitWidgetSize(id, size, boxes, W))
+    const [, , width, height] = frameBounds(
+      item,
+      [0, 0, size.w, size.h],
+      W,
+      editor.forms[id],
+      'area',
+    )
+    boxes[id] = fitWidgetSize(id, { w: width, h: height }, boxes, W)
     editor.reset = false
     place(item, boxes[id])
     record(old)
@@ -566,7 +770,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       } else {
         const box = freeSpace(item, editor.boxes, W, editor.removed[id])
         if (!box) reflow = true
-        editor.boxes[id] = box || item.base || [0, 0, item.mw, item.mh]
+        editor.boxes[id] = bound(item, box || item.base || [0, 0, item.mw, item.mh])
         editor.id = id
       }
     }
@@ -588,17 +792,33 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       throw new Error('组件列表已经变化，请重新预览')
     }
     let reflow = false
-    const dimensions = ({ item, size }) =>
-      widgetSizes(item, W).find((d) => d.key === (size || 'standard'))
     for (const req of requests) {
-      const { item, id, position, size } = req
-      if (editor.boxes[id] && !position && !size) continue
-      editor.boxes[id] = 0
-      const dim = dimensions(req)
-      const space = freeSpace({ ...item, mw: dim.w, mh: dim.h }, editor.boxes, W)
+      const { item, id, position, size, scale, shape, aspect: ar } = req
+      const prior = editor.boxes[id]
+      const preset = widgetSizes(item, W).find((d) => d.key === (size || 'standard'))
+      const initial =
+        prior && !size ? prior : [prior?.[0] ?? 46, prior?.[1] ?? 105, preset.w, preset.h]
+      const style = properties(item, editor.forms[id], initial, req)
+      putStyle(id, style)
+      const bounded = frameBounds(
+        item,
+        initial,
+        W,
+        style,
+        shape === 'circle' || typeof ar === 'number' ? 'area' : 'h',
+        0.5,
+        0.5,
+      )
+      const desired = scale ? scaleBox(item, bounded, W, scale) : bounded
+      req.dim = { w: desired[2], h: desired[3] }
+      req.desired = desired
+      req.sizing = !!position || !!size || !!scale || !!ar || shape === 'circle'
+      if (prior) continue
+      const space = freeSpace({ ...item, mw: desired[2], mh: desired[3] }, editor.boxes, W)
       if (!space) reflow = true
-      editor.boxes[id] = space || [46, 105, dim.w, dim.h]
+      editor.boxes[id] = bound(item, space || desired)
     }
+    const dimensions = ({ dim }) => dim
     const sides = requests.filter((r) => /[lr]$/.test(r.position || ''))
     const sideWidth = (edge) =>
       Math.max(
@@ -652,12 +872,17 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       }
     } else if (reflow) autoArrange()
     const boxes = editor.boxes
-    for (const req of requests) if (req.position || req.size) boxes[req.id] = 0
-    for (const req of requests) {
-      const { id, item, position: pos, size } = req
-      if (!pos && !size) continue
+    const arrangedBoxes = { ...boxes }
+    for (const req of requests) if (req.sizing) boxes[req.id] = 0
+    // Place explicit positions first. A size-only request should use its
+    // allocated cell instead of taking a reserved corner from another widget.
+    for (const req of requests
+      .slice()
+      .sort((a, b) => Number(!!b.position) - Number(!!a.position))) {
+      const { id, item, position: pos } = req
+      if (!req.sizing) continue
       const { w, h } = dimensions(req)
-      const anchor = old.boxes[id] || [W - 46 - w, 105]
+      const anchor = old.boxes[id] ? req.desired : arrangedBoxes[id] || [W - 46 - w, 105]
       const x = !pos
         ? anchor[0]
         : pos.endsWith('l')
@@ -673,8 +898,21 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
             ? 879 - h
             : (984 - h) / 2
       boxes[id] = [x, y, w, h]
-      boxes[id] = bound(item, fitWidgetSize(id, { w, h }, boxes, W))
+      let adjusted = bound(item, fitWidgetSize(id, { w, h }, boxes, W))
+      const slot = arrangedBoxes[id]
+      if (
+        !pos &&
+        !old.boxes[id] &&
+        slot &&
+        !req.size &&
+        !req.scale &&
+        Object.entries(boxes).some(([key, b]) => key !== id && b && collides(adjusted, b))
+      ) {
+        adjusted = frameBounds(item, slot, W, editor.forms[id], 'inside', 0.5, 0.5)
+      }
+      boxes[id] = adjusted
     }
+    editor.reset = false
     editor.id = plan[0].id
     apply(old)
     // Keep the normal overlap warning and handles available on crowded desktops.
@@ -682,12 +920,20 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     return !!editor
   }
   function preview(on) {
+    if (on) {
+      editor.restorePanel = !editor.inspector.panel.hidden
+      if (editor.restorePanel) inspect(false)
+    }
     if (on && !editor.library.panel.hidden) library(false)
     document.body.classList.toggle('board-preview', on)
     const toggle = editor.bar.querySelector('[data-cmd=preview]')
     toggle.textContent = on ? '继续编辑' : '预览'
     toggle.setAttribute('aria-pressed', String(on))
     editor.layer.inert = on
+    if (!on && editor.restorePanel) {
+      editor.restorePanel = false
+      inspect(true)
+    }
   }
   function command(cmd) {
     if (!editor || !cmd || editor.drag) return
@@ -703,6 +949,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (cmd === 'preview') return preview(!editor.layer.inert)
     preview(false)
     editor.confirm = false
+    if (cmd === 'inspect') return inspect(editor.inspector.panel.hidden)
     if (cmd === 'library') return library(editor.library.panel.hidden)
     if (cmd === 'arrange') {
       const old = snapshot()
@@ -719,11 +966,25 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       const after = cmd === 'undo' ? editor.after : editor.before
       if (!before.length) return
       after.push(snapshot())
-      Object.assign(editor, before.pop())
+      const state = before.pop()
+      if (state.width !== W) {
+        state.reference ??= { width: state.width, boxes: { ...state.boxes } }
+        state.boxes = from(catalog, (p) => {
+          const box = state.reference.boxes[p.id]
+          if (box === undefined) return p.dormant ? 0 : p.base
+          return box
+            ? restoreBox(p, unpack(pack(box, state.reference.width), W), W, state.forms[p.id])
+            : 0
+        })
+        state.removed = {}
+      }
+      Object.assign(editor, state)
       apply()
     } else if (cmd === 'reset') {
       const old = snapshot()
       editor.boxes = { ...editor.base }
+      editor.forms = {}
+      editor.removed = {}
       editor.reset = true
       apply(old)
     }
@@ -743,15 +1004,22 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
         }
         frames[page] = result
       }
-      if (!prefs.edit({ frames })) return
+      const nextForms = { ...prefs.current().forms }
+      if (reset) delete nextForms[page]
+      else
+        nextForms[page] = Object.fromEntries(
+          Object.entries(editor.forms).filter(([id]) => frames[page][id]),
+        )
+      if (!prefs.edit({ frames, forms: nextForms })) return
     }
+    editor.inspector.panel.remove()
     editor.library.panel.remove()
     editor = null
     document.removeEventListener('keydown', keys, true)
     bar.remove()
     help.remove()
     layer.remove()
-    document.body.classList.remove('arranging', 'board-preview', 'catalog-open')
+    document.body.classList.remove('arranging', 'board-preview', 'catalog-open', 'inspecting-frame')
     for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = false
     resize()
     refresh()
@@ -781,22 +1049,22 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       sx: e.clientX,
       sy: e.clientY,
       pointer: e.pointerId,
+      handle: e.target.closest('[data-edge]') || hit,
       old: snapshot(),
       unit: scale(),
       stops,
     }
-    editor.layer.setPointerCapture(e.pointerId)
+    // Capture on the actual handle so the browser can still dispatch a double
+    // click to the selected frame after the two pointer releases.
+    editor.drag.handle.setPointerCapture(e.pointerId)
   }
-  function change(item, original, edge, dx, dy, stops) {
+  function change(item, original, edge, dx, dy, stops, proportional) {
     const [a, b, c, d] = original
     const east = edge.includes('e'),
       south = edge.includes('s'),
       west = edge.includes('w'),
       north = edge.includes('n')
-    let x = a,
-      y = b,
-      w = c,
-      h = d
+    let gx, gy
     const moving = !edge
     if (stops) {
       const [offX, lineX] = magnet(
@@ -811,22 +1079,14 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       )
       dx += offX
       dy += offY
-      guides(lineX, lineY)
-    } else guides()
-    if (moving) {
-      x += dx
-      y += dy
-    } else {
-      if (east || west) w = clamp(c + (east ? dx : -dx), item.minW, east ? W - a : a + c)
-      if (south || north) h = clamp(d + (south ? dy : -dy), item.minH, south ? 1000 - b : b + d)
-      if (item.dial) {
-        const size = Math.abs(w - c) > Math.abs(h - d) ? w : h
-        w = h = Math.min(size, west ? a + c : W - a, north ? b + d : 1000 - b)
-      }
-      if (west) x = a + c - w
-      if (north) y = b + d - h
+      gx = lineX
+      gy = lineY
     }
-    editor.boxes[item.id] = bound(item, [x, y, w, h])
+    const box = dragBox(item, original, W, editor.forms[item.id], edge, dx, dy, proportional)
+    editor.boxes[item.id] = box
+    const exact = (i, g) =>
+      g != null && [0, 0.5, 1].some((k) => Math.abs(box[i] + k * box[i + 2] - g) < 0.2) ? g : null
+    guides(exact(0, gx), exact(1, gy))
     editor.confirm = false
     editor.reset = false
     place(item, editor.boxes[item.id])
@@ -853,6 +1113,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       (e.clientX - sx) / unit,
       (e.clientY - sy) / unit,
       editor.snap && !e.altKey ? stops : null,
+      e.shiftKey,
     )
   }
   function end(e) {
@@ -862,7 +1123,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     editor.drag = null
     guides()
     if (drag.moved) record(drag.old)
-    if (editor.layer.hasPointerCapture(e.pointerId)) editor.layer.releasePointerCapture(e.pointerId)
+    if (drag.handle.hasPointerCapture(e.pointerId)) drag.handle.releasePointerCapture(e.pointerId)
   }
   function cancelDrag() {
     const d = editor?.drag
@@ -871,7 +1132,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     Object.assign(editor, d.old)
     guides()
     paint(editor.boxes)
-    if (editor.layer.hasPointerCapture(d.pointer)) editor.layer.releasePointerCapture(d.pointer)
+    if (d.handle.hasPointerCapture(d.pointer)) d.handle.releasePointerCapture(d.pointer)
   }
   function keys(e) {
     if (!editor) return
@@ -884,11 +1145,26 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
       e.preventDefault()
       if (editor.drag) cancelDrag()
       else if (editor.layer.inert) preview(false)
+      else if (!editor.inspector.panel.hidden) inspect(false)
       else if (!editor.library.panel.hidden) library(false)
       else finish(false)
       return
     }
     if (editor.drag) return
+    const field = e.target.closest?.('#frame-inspector input')
+    if (field && k !== 'tab' && !(field.type === 'range' && ctrl && ['z', 'y'].includes(k))) {
+      if (k === 'enter') {
+        e.preventDefault()
+        field.blur()
+        if (ctrl) command('save')
+      }
+      return
+    }
+    if (k === 'p' && !ctrl && !e.altKey && !e.repeat && !editor.layer.inert) {
+      e.preventDefault()
+      command('inspect')
+      return
+    }
     if (ctrl && ['z', 'y', 'enter'].includes(k)) {
       e.preventDefault()
       if (!e.repeat) command(k === 'enter' ? 'save' : k === 'y' || e.shiftKey ? 'redo' : 'undo')
@@ -914,7 +1190,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     if (k === 'tab') {
       const nodes = [
         ...document.querySelectorAll(
-          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled)',
+          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled),#frame-inspector:not([hidden]) :is(input,button:enabled)',
         ),
       ]
       e.preventDefault()

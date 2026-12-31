@@ -97,6 +97,7 @@ async function run() {
     const code = await page.evaluate(() => window.fixtureClipboard)
     assert.match(code, /^XIYU-DESK-1 /)
     assert.doesNotMatch(code, /PRIVATE_TASK|image\/jpeg|private-photo/)
+    assert.ok(!Object.hasOwn(JSON.parse(code.slice('XIYU-DESK-1 '.length)).profile, 'forms'))
     await $('#theme-wall').check()
     await $('.market-scene img').waitFor()
     const data = await download()
@@ -158,6 +159,42 @@ async function run() {
     await page.reload()
     await $('#widget-ext2 .xw-root').waitFor()
     assert.match(await $('#widget-ext2').innerText(), /自制发布清单/)
+    // Import a styled variant from the first desktop. ext0 must map to the
+    // original clock now installed at ext1, even in the thumbnail preview.
+    const styled = JSON.parse(code.slice('XIYU-DESK-1 '.length))
+    styled.profile.forms = {
+      home: {
+        ext0: { shape: 'circle', fit: 'contain' },
+        calendar: { shape: 'custom', radius: 16 },
+      },
+    }
+    await open()
+    await cmd('import')
+    await $('#market-source').fill(JSON.stringify(styled))
+    await cmd('decode')
+    const mini = $('.market-scene .skin-ext0')
+    await mini.waitFor()
+    const rect = await mini.boundingBox()
+    assert.ok(rect.width > 10 && Math.abs(rect.width - rect.height) < 1)
+    const radius = await mini.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius))
+    assert.ok(Math.abs(radius - rect.width / 2) < 1)
+    await cmd('apply')
+    await $('#widget-ext1[data-shape=circle]').waitFor()
+    const next = await page.evaluate(
+      () => JSON.parse(localStorage.getItem('xiyu.workspace.v2')).profiles[0],
+    )
+    assert.deepEqual(next.forms.home.ext1, styled.profile.forms.home.ext0)
+    assert.equal(next.forms.home.ext0, undefined)
+    assert.deepEqual(next.forms.home.calendar, styled.profile.forms.home.calendar)
+    await page.reload()
+    await $('#widget-ext1[data-shape=circle]').waitFor()
+    await open()
+    await cmd('create')
+    await cmd('copy')
+    const reexported = await page.evaluate(() =>
+      JSON.parse(window.fixtureClipboard.slice('XIYU-DESK-1 '.length)),
+    )
+    assert.deepEqual(reexported.profile.forms, next.forms)
     // WebView2 storage spans launches on different loopback ports. The host
     // receives a package and kind, never a browser-selected destination.
     const ticket = '3'.repeat(64)

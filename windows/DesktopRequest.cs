@@ -37,8 +37,9 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             var args = data.GetProperty("params");
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
             if (input.Length > regular && method is not ("market.save" or "market.export" or
-                "personal.save" or "personal.export" or "studio.save")) return null;
+                "personal.save" or "personal.export" or "studio.save" or "workspace.save")) return null;
             if (method == "studio.save" && input.Length > WindowSettings.StudioLimit * 6 + 4096) return null;
+            if (method == "workspace.save" && input.Length > WindowSettings.LayoutLimit * 6 + 4096) return null;
             ExportDocument? export = null;
             bool valid = method switch
             {

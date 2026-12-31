@@ -68,7 +68,7 @@ try {
     foreach ($path in @(
         'install-kmp.cmd', 'adapters/kmp/package.json', 'adapters/kmp/host.js', 'adapters/kmp/protocol.js',
         'adapters/kmp/cordis.patch.yml', 'adapters/kmp/dist/client.js', 'adapters/kmp/LICENSE', 'adapters/kmp/README.md',
-        'docs/studio.md', 'docs/examples/widget-port-demo.mjs',
+        'docs/studio.md', 'docs/examples/widget-port-demo.mjs', 'docs/examples/tide-studio.xiyu.json',
         'docs/moyi.md', 'docs/kmp.md', 'docs/links.md', 'docs/tutor.md',
         'docs/extensions.md','docs/community.md','docs/examples/studio-clocks.widget.json',
         'docs/examples/studio-sprint.widget.json','docs/examples/studio-checklist.widget.json',
@@ -84,6 +84,7 @@ try {
         'web/orbit.css', 'web/horizon.css', 'web/project-view.js',
         'web/workspace.js', 'web/focus.js', 'web/focus.css', 'web/personalize.js', 'web/personalize.css',
         'web/media.js', 'web/media-schema.js', 'web/canvas.js', 'web/canvas.css',
+        'web/frame-geometry.js', 'web/frame-inspector.js', 'web/frame-inspector.css', 'web/widget-flow.css',
         'web/widget-sizes.js', 'web/extensions.js', 'web/extensions.css', 'web/extension-view.js',
         'web/market.js', 'web/market.css', 'web/themes.js', 'web/market-store.js',
         'web/theme-cards.js', 'web/personal.js', 'web/personal-store.js', 'web/personal.css',

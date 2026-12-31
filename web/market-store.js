@@ -1,6 +1,6 @@
 import { marketStorage } from './desktop.js'
 import { validateExtension } from './extensions.js'
-import { validateTheme, slots } from './themes.js'
+import { validateTheme, slots, encodeMarket } from './themes.js'
 const cap = 8388608
 function clean(value) {
   if (
@@ -47,7 +47,7 @@ export function createMarket(storage) {
     if (busy) throw new Error('正在保存，请稍后重试。')
     const next = clean({ ...state, ...patch })
     if (!next) throw new Error('主题库最多可收藏 32 套桌面，请检查剩余名额和文件内容。')
-    const text = JSON.stringify(next)
+    const text = encodeMarket(next)
     if (new TextEncoder().encode(text).length > cap)
       throw new Error('主题库已满，请先导出并移除不常用的主题。')
     busy = true

@@ -489,7 +489,7 @@ body.arranging #theme-undo,
     ),
     #071323;
   font-size: 0;
-  container-type: inline-size;
+  container-type: size;
 }
 .theme-print::before,
 .theme-print::after {

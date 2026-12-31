@@ -8,6 +8,25 @@ import { localDay } from './moyi-data.js'
 import { slots } from './workspace.js'
 
 const sizes = { compact: '紧凑', standard: '标准', wide: '宽幅', large: '大号' }
+const shapes = {
+  auto: '默认外形',
+  square: '直角',
+  round: '圆角',
+  pill: '胶囊形',
+  circle: '圆形 1:1',
+}
+const fits = { auto: '自适应布局', contain: '等比显示', flow: '内容重排' }
+function aspectLabel(ratio) {
+  if (!ratio) return ''
+  if (ratio === 'lock') return '锁定当前宽高比'
+  if (ratio === 'free') return '解锁宽高比'
+  // Show common proportions such as 16:9 in their familiar notation.
+  for (let h = 1; h <= 100; h++) {
+    const w = Math.round((ratio * h) / 10000)
+    if (Math.round((w / h) * 10000) === ratio) return '宽高比 ' + w + ':' + h
+  }
+  return '宽高比 ' + ratio / 10000 + ':1'
+}
 const position = {
   tl: '左上',
   t: '顶部',
@@ -20,7 +39,7 @@ const position = {
   br: '右下',
 }
 const examples = [
-  ['layout', '排版桌面', '在右上角放一个大号天气，左下角放便签'],
+  ['layout', '调整布局与外形', '左下角放圆角便签，天气放到右上角并放大到 120%'],
   ['music', '软件小组件', '添加网易云音乐、QQ音乐和百度网盘'],
   ['list', '安排明天', '加一条明天的高优先级待办“交周报”'],
   ['clock', '专注时听歌', '专注开始时播放本地音乐。专注结束后暂停音乐'],
@@ -347,8 +366,8 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   }
   function composer() {
     body.innerHTML =
-      '<h2>今天想怎样安排桌面？</h2><p>用中文描述组件、位置或联动条件。预览后由你确认。</p>' +
-      '<div class="st-ask"><textarea aria-label="描述桌面需求" maxlength="1000" placeholder="例如，右上角放一个大号天气，左下角放便签"></textarea><div><small>' +
+      '<h2>今天想怎样安排桌面？</h2><p>用中文描述位置、外形、缩放比例或联动条件。预览后由你确认。</p>' +
+      '<div class="st-ask"><textarea aria-label="描述桌面需求" maxlength="1000" placeholder="例如，待办改成宽屏 16:9，日历切换为自适应布局"></textarea><div><small>' +
       icon('lock', 14) +
       ' 本地解析　·　Ctrl + Enter</small><button class="hot" data-parse>' +
       icon('spark', 17) +
@@ -418,6 +437,10 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
               const detail = [
                 sizes[w.size],
                 position[w.position],
+                shapes[w.shape],
+                aspectLabel(w.aspect),
+                w.scale && '等比缩放至 ' + w.scale + '%',
+                fits[w.fit],
                 w.date,
                 { high: '高优先级', medium: '中优先级', low: '低优先级' }[w.priority],
                 w.text && (w.id === 'notes' ? '追加 · ' : '新增 · ') + w.text,
@@ -461,7 +484,9 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   }
   function caution(widgets, rules) {
     const list = []
-    if (widgets.length) list.push('按可用空间调整本页布局。')
+    if (widgets.some((w) => w.scale || w.aspect || w.shape))
+      list.push('按可用空间调整本页布局，实际尺寸与比例受组件最小尺寸和桌面边界限制。')
+    else if (widgets.length) list.push('按可用空间调整本页布局。')
     if (widgets.some((w) => templates[w.id]))
       list.push('软件组件会保留在组件库中。播放器需提供系统媒体会话，下载目录需手动授权。')
     if (rules.some((r) => r.trigger.startsWith('project.')))

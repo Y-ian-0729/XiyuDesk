@@ -1,0 +1,139 @@
+{
+  "format": "xiyu-theme",
+  "version": 1,
+  "name": "潮间工作室",
+  "author": "汐屿桌面",
+  "description": "上方查看项目用量与执行概况，下方并排显示日历、待办和便签。日历保持正方形，待办随宽度重排。",
+  "profile": {
+    "palette": "tide",
+    "scene": "planet",
+    "shade": 0,
+    "layout": "overview",
+    "compact": false,
+    "player": true,
+    "timer": true,
+    "cost": true,
+    "dockSize": "normal",
+    "dense": false,
+    "largeText": false,
+    "period": "day",
+    "chart": "line",
+    "order": "state",
+    "opening": "last",
+    "frames": {
+      "home": {
+        "usage": [
+          2088,
+          1080,
+          4863,
+          4260
+        ],
+        "dial": [
+          7075,
+          1080,
+          2663,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      },
+      "live": {
+        "usage": [
+          2088,
+          1080,
+          4012,
+          4260
+        ],
+        "dial": [
+          6260,
+          1080,
+          3478,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      }
+    },
+    "forms": {
+      "home": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow"
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9
+        },
+        "dial": {
+          "shape": "circle"
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7
+        }
+      },
+      "live": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow"
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9
+        },
+        "dial": {
+          "shape": "round",
+          "fit": "flow"
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7
+        }
+      }
+    }
+  },
+  "extensions": {},
+  "wallpaper": null
+}

@@ -71,6 +71,26 @@ internal static class DesktopChecks
         var maxWorkspace = "{\"a\":\"" + new string('汐', 5458) + "\"}  ";
         Check(Accept("workspace.save", new { value = maxWorkspace }), "16 KiB workspace");
         Check(!Accept("workspace.save", new { value = maxWorkspace + " " }), "UTF-8 byte limit");
+        var layoutProfile = new
+        {
+            frames = new { home = new { notes = new[] { 400, 200, 3000, 4000 } } },
+            forms = new { home = new { notes = new { shape = "pill", ratio = 12000, zoom = 115 } } }
+        };
+        var layoutDoc = JsonSerializer.Serialize(new { version = 2, profiles = Enumerable.Repeat(layoutProfile, 3) });
+        var fullLayout = layoutDoc.PadRight(WindowSettings.LayoutLimit);
+        var layoutArgs = new { version = 2, value = fullLayout };
+        Check(Accept("workspace.save", layoutArgs), "styled layout budget");
+        var escapedLayout = Frame("workspace.save", layoutArgs).Replace(" ", "\\u0020");
+        Check(escapedLayout.Length > 512 * 1024 &&
+            DesktopRequest.Read(escapedLayout, root, site, ticket) != null, "escaped layout envelope");
+        Check(!Accept("workspace.save", new { value = fullLayout }), "explicit v2 opt-in");
+        Check(!Accept("workspace.save", new { version = 2, value = fullLayout + " " }), "styled layout limit");
+        Check(!Accept("workspace.save", new { version = 2, value = "{}", path = "other" }), "no layout paths");
+        Check(!Accept("workspace.save", new { version = 2, value = layoutDoc, extra = 1 }), "no extra layout fields");
+        Check(!Accept("workspace.save", new { version = 3, value = layoutDoc }), "unknown workspace envelope");
+        foreach (var bad in new[] { "{}", "{\"version\":1}", "{\"version\":2,\"profiles\":[{},{},{}]}",
+            layoutDoc.Replace("\"version\":2", "\"version\":3"), layoutDoc.Replace("forms", "unknown") })
+            Check(!Accept("workspace.save", new { version = 2, value = bad }), "validate styled document version and slots");
         Check(Accept("system.sample", new { }), "read resources");
         Check(!Accept("system.sample", new { drive = "C:" }), "no arbitrary capacity queries");
         Check(Accept("widgets.load", new { }), "read widgets");
@@ -230,6 +250,28 @@ internal static class DesktopChecks
                     if (File.ResolveLinkTarget(widgets, false)?.FullName == workspace) File.Delete(widgets);
                 }
             }
+            var layoutFile = Path.Combine(directory, "workspace-v2.json");
+            Check(!File.Exists(layoutFile) && Request("workspace.save", layoutArgs).GetBoolean(), "upgrade on first styled save");
+            Check(Request("workspace.load", new { }).GetString() == fullLayout, "restore full v2 workspace");
+            Check(Request("workspace.save", new { version = 2, value = layoutDoc }).GetBoolean(), "replace styled workspace");
+            Check(new WindowSettings(directory).LoadWorkspace() == layoutDoc, "prefer v2 workspace after restart");
+            Check(File.ReadAllText(workspace) == prefs, "v1 rollback snapshot remains intact");
+            void LayoutError(string method, object args)
+            {
+                var request = DesktopRequest.Read(Frame(method, args), root, site, ticket)!;
+                var reply = service.Handle(request).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                var error = JsonSerializer.Deserialize<JsonElement>(reply).GetProperty("error").GetString()!;
+                Check(error.Contains("偏好") && !error.Contains(folder.Name), "layout error redacted");
+            }
+            LayoutError("workspace.save", new { value = "{}" });
+            foreach (var damaged in new[] { "{", "{\"version\":3}", fullLayout + " " })
+            {
+                File.WriteAllText(layoutFile, damaged);
+                LayoutError("workspace.load", new { });
+                LayoutError("workspace.save", layoutArgs);
+                Check(File.ReadAllText(layoutFile) == damaged, "damaged or future layout retained");
+            }
+            Check(File.ReadAllText(workspace) == prefs, "failed writes keep v1 snapshot");
             var metrics = Request("system.sample", new { });
             Check(metrics.EnumerateObject().Count() == 5 && metrics.GetProperty("cpu").ValueKind == JsonValueKind.Null,
                 "startup sample contains no paths and waits for second CPU interval");

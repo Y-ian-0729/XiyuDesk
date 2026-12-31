@@ -1,4 +1,4 @@
-import { palettes, presets, slots, shareCode, readCode } from './workspace.js'
+import { palettes, presets, slots, shareCode, readCode, shareLimit } from './workspace.js'
 import { mediaStore } from './media.js'
 
 // Photo files live in their own per-profile media slots. They never become
@@ -261,7 +261,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       <textarea aria-label="当前方案代码" readonly id="shareOut" spellcheck="false"></textarea>
       <button class="btn" id="copyStyle">${icon('copy', 17)}复制方案代码</button>
       <h3>导入方案</h3><p>点「应用」替换当前方案。关闭面板前，可撤销此方案最近一次导入，恢复导入前的设置。</p>
-      <textarea aria-label="粘贴方案代码" id="shareIn" placeholder="XIYU-1 …" maxlength="6000" spellcheck="false"></textarea>
+      <textarea aria-label="粘贴方案代码" id="shareIn" placeholder="XIYU-1 …" maxlength="${shareLimit}" spellcheck="false"></textarea>
       <div class="row"><button class="btn cta" id="loadStyle">应用</button>
       <button class="btn" id="undoStyle" disabled>撤销导入</button></div>
       <p role="status" id="shareStatus"></p>`

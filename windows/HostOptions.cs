@@ -80,11 +80,13 @@ internal sealed class WindowSettings(string directory)
     private readonly string path = Path.Combine(directory, "window-v1.json");
     private readonly string background = Path.Combine(directory, "background-v1.json");
     private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
+    private readonly string layout = Path.Combine(directory, "workspace-v2.json");
     private readonly string widgets = Path.Combine(directory, "widgets-v1.json");
     private readonly string market = Path.Combine(directory, "market-v1.json");
     private readonly string studio = Path.Combine(directory, "studio-v1.json");
     private readonly string folders = Path.Combine(directory, "download-folders-v1.json");
     private const int WorkspaceLimit = 16 * 1024;
+    internal const int LayoutLimit = 128 * 1024;
     private const int WidgetLimit = 64 * 1024;
     internal const int MarketLimit = 8 * 1024 * 1024;
     internal const int PersonalLimit = 2 * 1024 * 1024;
@@ -149,19 +151,32 @@ internal sealed class WindowSettings(string directory)
 
     // The page owns this document's schema. The host only transports a bounded
     // JSON object, without interpreting any field as a command or file path.
-    private static bool IsDocument(byte[] bytes, bool requireV1 = false)
+    private static bool IsDocument(byte[] bytes, int requiredVersion = 0)
     {
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = doc.RootElement;
-        return root.ValueKind == JsonValueKind.Object && (!requireV1 ||
-            root.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number &&
-            version.TryGetInt32(out var v) && v == 1);
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (requiredVersion == 0) return true;
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out var v) || v != requiredVersion) return false;
+        return v == 1 || (v == 2 && root.TryGetProperty("profiles", out var profiles) &&
+            profiles.ValueKind == JsonValueKind.Array && profiles.GetArrayLength() == 3 &&
+            profiles.EnumerateArray().All(p => p.ValueKind == JsonValueKind.Object &&
+                p.TryGetProperty("frames", out var f) && f.ValueKind == JsonValueKind.Object &&
+                p.TryGetProperty("forms", out var s) && s.ValueKind == JsonValueKind.Object));
     }
 
-    public static byte[]? WorkspaceBytes(JsonElement args) => DocumentBytes(args, WorkspaceLimit);
+    public static byte[]? WorkspaceBytes(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object) return null;
+        if (!args.TryGetProperty("version", out var version)) return DocumentBytes(args, WorkspaceLimit);
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var v) || v != 2)
+            return null;
+        return DocumentBytes(args, LayoutLimit, requiredVersion: 2);
+    }
     public static byte[]? WidgetBytes(JsonElement args) => DocumentBytes(args, WidgetLimit);
     public static byte[]? MarketBytes(JsonElement args) => DocumentBytes(args, MarketLimit);
-    public static byte[]? StudioBytes(JsonElement args) => DocumentBytes(args, StudioLimit, requireV1: true);
+    public static byte[]? StudioBytes(JsonElement args) => DocumentBytes(args, StudioLimit, requiredVersion: 1);
 
     public static string? PersonalFile(JsonElement args)
     {
@@ -181,18 +196,23 @@ internal sealed class WindowSettings(string directory)
     public static byte[]? PersonalBytes(JsonElement args) => PersonalFile(args) == null
         ? null : DocumentBytes(args, PersonalLimit, personal: true);
 
-    private static byte[]? DocumentBytes(JsonElement args, int limit, bool personal = false, bool requireV1 = false)
+    private static byte[]? DocumentBytes(JsonElement args, int limit, bool personal = false, int requiredVersion = 0)
     {
-        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != (personal ? 2 : 1) ||
+        int fields = personal || requiredVersion == 2 ? 2 : 1;
+        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != fields ||
             !args.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.String ||
             value.GetString() is not { Length: > 0 } text || text.Length > limit ||
             Utf8.GetByteCount(text) > limit) return null;
         var bytes = Utf8.GetBytes(text);
-        return IsDocument(bytes, personal || requireV1) ? bytes : null;
+        return IsDocument(bytes, personal ? 1 : requiredVersion) ? bytes : null;
     }
 
     public string? LoadWorkspace()
     {
+        // Newer profiles have their own file. Never fall back to a stale v1
+        // snapshot if an existing v2 file failed to load.
+        var styled = ReadDocument(layout, LayoutLimit, requiredVersion: 2);
+        if (styled != null) return styled;
         try
         {
             Validate(workspace);
@@ -212,7 +232,11 @@ internal sealed class WindowSettings(string directory)
 
     public bool SaveWorkspace(JsonElement args)
     {
-        SaveFile(workspace, WorkspaceBytes(args) ?? throw new InvalidDataException());
+        var bytes = WorkspaceBytes(args) ?? throw new InvalidDataException();
+        if (args.TryGetProperty("version", out _))
+            return SaveDocument(layout, bytes, LayoutLimit, requiredVersion: 2);
+        if (ExistsForDocument(layout)) throw new InvalidDataException();
+        SaveFile(workspace, bytes);
         return true;
     }
 
@@ -229,27 +253,27 @@ internal sealed class WindowSettings(string directory)
     // separately so the page can keep the previous collection intact.
     public string? LoadWidgets() => ReadDocument(widgets, WidgetLimit);
     public string? LoadMarket() => ReadDocument(market, MarketLimit);
-    public string? LoadStudio() => ReadDocument(studio, StudioLimit, requireV1: true);
-    internal string? LoadFolders() => ReadDocument(folders, StudioLimit, requireV1: true);
-    public string? LoadPersonal(JsonElement args) => ReadDocument(PersonalPath(args), PersonalLimit, requireV1: true);
+    public string? LoadStudio() => ReadDocument(studio, StudioLimit, requiredVersion: 1);
+    internal string? LoadFolders() => ReadDocument(folders, StudioLimit, requiredVersion: 1);
+    public string? LoadPersonal(JsonElement args) => ReadDocument(PersonalPath(args), PersonalLimit, requiredVersion: 1);
 
-    private string? ReadDocument(string entry, int limit, bool requireV1 = false)
+    private string? ReadDocument(string entry, int limit, int requiredVersion = 0)
     {
         Validate(entry);
         if (!ExistsForDocument(directory)) return null;
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
         if (!ExistsForDocument(entry)) return null;
-        return Utf8.GetString(CheckedBytes(entry, limit, requireV1));
+        return Utf8.GetString(CheckedBytes(entry, limit, requiredVersion));
     }
 
-    private static byte[] CheckedBytes(string entry, int limit, bool requireV1)
+    private static byte[] CheckedBytes(string entry, int limit, int requiredVersion)
     {
         using var handle = DesktopOrganizer.PinLocalData(entry);
         using var file = new FileStream(handle, FileAccess.Read);
         if (file.Length == 0 || file.Length > limit) throw new InvalidDataException();
         var bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
-        return IsDocument(bytes, requireV1) ? bytes : throw new InvalidDataException();
+        return IsDocument(bytes, requiredVersion) ? bytes : throw new InvalidDataException();
     }
 
     public bool SaveWidgets(JsonElement args) => SaveDocument(widgets, WidgetBytes(args));
@@ -257,9 +281,9 @@ internal sealed class WindowSettings(string directory)
     public bool SavePersonal(JsonElement args) => SaveDocument(PersonalPath(args), PersonalBytes(args), PersonalLimit);
     public bool SaveStudio(JsonElement args) => SaveDocument(studio, StudioBytes(args), StudioLimit);
     internal bool SaveFolders(byte[] data) => SaveDocument(folders,
-        data.Length <= StudioLimit && IsDocument(data, true) ? data : null, StudioLimit);
+        data.Length <= StudioLimit && IsDocument(data, 1) ? data : null, StudioLimit);
 
-    private bool SaveDocument(string entry, byte[]? bytes, int versionedLimit = 0)
+    private bool SaveDocument(string entry, byte[]? bytes, int versionedLimit = 0, int requiredVersion = 1)
     {
         if (bytes == null) throw new InvalidDataException();
         Validate(entry);
@@ -270,7 +294,7 @@ internal sealed class WindowSettings(string directory)
             // The user may have restored a newer or damaged document after opening the
             // workbench. Check again before replacement and never replace an unseen file.
             bool replace = ExistsForDocument(entry);
-            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, versionedLimit, requireV1: true));
+            if (replace) _ = Utf8.GetCharCount(CheckedBytes(entry, versionedLimit, requiredVersion));
             WriteAtomic(entry, bytes, replace);
         }
         else WriteDocument(entry, bytes);

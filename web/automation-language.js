@@ -74,6 +74,18 @@ const priorities = {
   medium: '中优先级|优先级中|普通优先级',
   low: '低优先级|优先级低',
 }
+const shapes = {
+  auto: '恢复默认形状|默认形状|自动形状|形状自适应|自适应形状|默认外形|原生形状|恢复为原生|恢复原生|原生',
+  square: '直角矩形|直角|方角',
+  round: '圆角矩形|圆角',
+  pill: '胶囊形|胶囊型|胶囊状|胶囊',
+  circle: '圆形|正圆|圆型',
+}
+const fits = {
+  auto: '自适应布局|内容自适应|自适应内容|自动适应|自适应',
+  contain: '等比例显示|等比显示|等比适配|整体缩放',
+  flow: '内容重排|重排内容|流式布局',
+}
 function table(words) {
   return Object.entries(words)
     .flatMap(([value, names]) => names.split('|').map((word) => [word, value]))
@@ -81,11 +93,13 @@ function table(words) {
 }
 const sizeTable = table(sizes),
   positionTable = table(positions),
-  priorityTable = table(priorities)
+  priorityTable = table(priorities),
+  shapeTable = table(shapes),
+  fitTable = table(fits)
 function option(text, out, key, choices) {
   for (const [token, value] of choices) {
     if (!text.includes(token)) continue
-    if (out[key]) fail('同一个组件有多种设置，请只指定一个尺寸、位置或优先级。')
+    if (out[key]) fail('同一组件的同一项设置只能指定一次。')
     out[key] = value
     text = text.replace(token, '')
   }
@@ -243,10 +257,61 @@ function action(input, names, quotes) {
   )
 }
 
+// Parse exact frame changes before preset words such as 放大 or 宽屏. Quoted
+// titles and user-defined widget names have already been taken out of the text.
+const scaling =
+  /(?:等比例?|按比例)?(放大|调大|缩小|调小|缩放)(到|至|为|成)?(?:(?:原来|当前)的?)?(\d{1,3}(?:\.\d{1,2})?)(%|倍)/g
+const proportion =
+  /(?:锁定|固定|保持)?(?:宽高比|长宽比|比例)?(?:调整为|改为|设为|为|是|:)?(宽屏|宽幅|横版|横向|竖版|竖向)?(\d{1,5})(?::|∶|比)(\d{1,5})/g
+const aspectWords =
+  /正方形|方形|自由比例|自由拉伸|(?:取消锁定|解除锁定|解锁|锁定|保持|固定)(?:小?组件)?的?(?:当前|原有|原始)?(?:宽高比|长宽比|比例)|(?:取消|解除)?(?:宽高比|长宽比|比例)(?:锁定|解锁)/g
+function appearance(rest, out) {
+  rest = option(rest, out, 'shape', shapeTable)
+  rest = option(rest, out, 'fit', fitTable)
+  rest = rest.replace(scaling, (_, verb, to, amount, unit) => {
+    const up = verb.endsWith('大')
+    const down = verb.endsWith('小')
+    if (unit === '倍' && !to) fail('请明确要放大或缩小到多少倍，例如「天气放大到 1.2 倍」。')
+    const percent = unit === '倍' ? Math.round(amount * 100) : Number(amount)
+    // 放大 20% is an increment. 放大到 120% is a target.
+    const value = to || verb === '缩放' ? percent : 100 + (up ? 1 : -1) * percent
+    if (
+      out.scale ||
+      !Number.isInteger(value) ||
+      value < 50 ||
+      value > 200 ||
+      (up && value <= 100) ||
+      (down && value >= 100)
+    )
+      fail('请指定一次缩放目标，范围是 50% 至 200% 的整数，例如「天气放大到 120%」。')
+    out.scale = value
+    return ''
+  })
+  const aspect = (value) => {
+    if (out.aspect || (out.shape === 'circle' && value !== 10000))
+      fail('请只指定一个宽高比，圆形组件固定为 1:1。')
+    out.aspect = value
+    return ''
+  }
+  rest = rest.replace(proportion, (_, orientation, width, height) => {
+    const ratio = width / height
+    if (!(ratio >= 0.01 && ratio <= 100)) fail('宽高比应在 1:100 至 100:1 之间。')
+    if (orientation && (orientation.startsWith('竖') ? ratio >= 1 : ratio <= 1))
+      fail('请确认横竖方向与宽高比一致。')
+    return aspect(Math.round(ratio * 10000))
+  })
+  rest = rest.replace(aspectWords, (word) =>
+    aspect(word.endsWith('方形') ? 10000 : /自由|取消|解除|解锁/.test(word) ? 'free' : 'lock'),
+  )
+  if (out.shape || out.aspect) rest = rest.replace(/(?:外框形状|形状|外形|外框)/, '')
+  if (out.fit) rest = rest.replace(/(?:内容适配|适配方式)/, '')
+  return rest
+}
+
 // Remove only known layout words. Unknown content must not silently turn a
 // request such as “删除天气” into a request to add it.
 const layoutWords =
-  /(?:放到|放在|摆在|放置|移动到|移到|设为|调成|调整为|改为|设置为|变成|设置|配置|调整|创建|新建|新增|添加|增加|加入|加上|加到|做成|做|显示|贴上|贴|放|加|摆|把|将|在|给|一?[个张项条块]|小?组件|面板|卡片|桌面上|桌面|工作台上|工作台|日期为|日期是|日期|目标|名字为|名为|名称为|写入|写上|写下|内容为|内容是|内容|记下|标题为|标题是|大小|尺寸|位置|为|到|的|并且|并|:)/g
+  /(?:放到|放在|摆在|放置|移动到|移到|设为|调成|调整为|改为|改成|切换为|切换到|设置为|变成|设置|配置|调整|创建|新建|新增|添加|增加|加入|加上|加到|做成|做|显示|贴上|贴|放|加|摆|把|将|在|给|一?[个张项条块]|小?组件|面板|卡片|桌面上|桌面|工作台上|工作台|日期为|日期是|日期|目标|名字为|名为|名称为|写入|写上|写下|内容为|内容是|内容|记下|标题为|标题是|大小|尺寸|位置|为|到|的|并且|并|:)/g
 function widget(raw, names, today, quotes) {
   const entry = names.find(([word]) => raw.includes(word))
   if (!entry) fail('没有找到匹配的组件。可以尝试「右上角放天气，左侧放日历」。')
@@ -257,6 +322,7 @@ function widget(raw, names, today, quotes) {
   if (id === 'baidu') rest = rest.replace(/下载(?:进度|工具)?(?=小?组件)/, '')
   if (id === 'qq' || id === 'netease')
     rest = rest.replace(/(?:播放控制|遥控器?|播放器)(?=小?组件)/, '')
+  rest = appearance(rest, out)
   const label = rest.match(quoted)
   if (!label && /(?:写上|写入|写下|内容|标题|命名|名为|名称)/.test(rest))
     fail('请用引号标出要添加的文字。')
@@ -293,6 +359,7 @@ function widget(raw, names, today, quotes) {
   if (!out.size && (extra === '小' || extra === '大'))
     out.size = extra === '小' ? 'compact' : 'large'
   else if (extra) fail('无法确认全部设置，请检查位置、尺寸和组件名称，用引号标出文字内容。')
+  if (out.scale && out.size) fail('请在预设尺寸和按百分比缩放中选一种。')
   return out
 }
 
@@ -314,6 +381,11 @@ function splitWidgets(part, names) {
       return at >= 0 && at <= separator.index && at + name.length > separator.index
     })
     if (inLabel) continue
+    // 并放大 may modify this widget, while 并放大号日历 starts a new one.
+    if (separator[0] === '并') {
+      const tail = part.slice(separator.index + 1).split(joiner, 1)[0]
+      if (/^放(?:大|到|在)/.test(tail) && !names.some(([name]) => tail.includes(name))) continue
+    }
     pieces.push(part.slice(from, separator.index))
     from = separator.index + separator[0].length
   }
@@ -321,7 +393,8 @@ function splitWidgets(part, names) {
   return pieces
 }
 const continuation =
-  /^(?:再)?(?:写入|写上|写下|内容|日期|位置|调成|调整为|改为|设为|移到|放在|放到|放大|缩小|大号|小号|标准|紧凑|宽幅|高优先级|中优先级|低优先级|今天|明天|后天|\d{4}[年/-]|\d+天后)/
+  /^(?:再)?(?:写入|写上|写下|内容|日期|位置|调成|调整为|改为|改成|设为|设置为|切换为|移到|放在|放到|放大|缩小|缩放|等比|按比例|锁定|解锁|保持|固定|宽高比|比例|大号|小号|标准|紧凑|宽幅|高优先级|中优先级|低优先级|今天|明天|后天|\d{4}[年/-]|\d+天后)/
+const modifiers = [...positionTable, ...shapeTable, ...fitTable]
 
 export function readPlan(text, items, today, validate) {
   if (
@@ -381,7 +454,8 @@ export function readPlan(text, items, today, validate) {
         const split = splitWidgets(part, names)
         while (
           parts[i + 1] &&
-          continuation.test(parts[i + 1]) &&
+          (continuation.test(parts[i + 1]) ||
+            modifiers.some(([word]) => parts[i + 1].startsWith(word))) &&
           !names.some(([name]) => parts[i + 1].includes(name))
         ) {
           split[split.length - 1] += parts[++i]

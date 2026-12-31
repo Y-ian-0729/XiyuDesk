@@ -1,14 +1,25 @@
 import { openOrganizer } from './organize.js'
+import { isStyledWorkspace } from './workspace.js'
 
 const ticket = document.querySelector('meta[name="xiyu-desktop"]')?.content
 const host = ticket && window.chrome?.webview
 export const canSync = !!host
 const appearanceKey = 'xiyu.workspace.v1'
+const layoutKey = 'xiyu.workspace.v2'
 export const workspaceStorage = {
-  read: () => (host ? request('workspace.load') : localStorage.getItem(appearanceKey)),
+  read() {
+    if (host) return request('workspace.load')
+    const saved = localStorage.getItem(layoutKey)
+    if (saved !== null && !isStyledWorkspace(JSON.parse(saved))) throw new Error('无法读取布局设置')
+    return saved ?? localStorage.getItem(appearanceKey)
+  },
   write: (value) => {
-    if (host) return request('workspace.save', { value })
-    localStorage.setItem(appearanceKey, value)
+    // Old hosts reject the extra field instead of replacing a v1 document.
+    const layout = JSON.parse(value).version === 2
+    if (host) return request('workspace.save', layout ? { value, version: 2 } : { value })
+    const saved = localStorage.getItem(layoutKey)
+    if (saved !== null && (!layout || !isStyledWorkspace(JSON.parse(saved)))) return false
+    localStorage.setItem(layout ? layoutKey : appearanceKey, value)
     return true
   },
 }

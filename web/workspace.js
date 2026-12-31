@@ -24,6 +24,7 @@ const standard = {
   order: 'state',
   opening: 'last',
   frames: Object.freeze({}),
+  forms: Object.freeze({}),
 }
 export const presets = [
   standard,
@@ -146,11 +147,46 @@ function copyFrames(value) {
   }
   return frames
 }
+// Only declarative visual controls can cross the profile boundary. The page
+// and widget must already have a visible rectangle, including after a reset,
+// uninstall or profile-wide toggle. Slot reuse never inherits an orphan style.
+const formRules = {
+  ratio: (v) => int(v, 100, 1000000),
+  shape: oneOf('auto', 'square', 'round', 'pill', 'circle', 'custom'),
+  fit: oneOf('auto', 'contain', 'flow'),
+  radius: (v) => int(v, 0, 50),
+  zoom: (v) => int(v, 60, 160),
+}
+function copyForms(value, frames, strict) {
+  if (!validFields(value)) return null
+  const forms = {}
+  for (const [page, group] of Object.entries(value)) {
+    if (!pages.includes(page) || !validFields(group)) {
+      if (strict) return null
+      continue
+    }
+    for (const [id, form] of Object.entries(group)) {
+      if (
+        !widgets.includes(id) ||
+        !validFields(form) ||
+        !Object.entries(form).every(([k, v]) => Object.hasOwn(formRules, k) && formRules[k](v))
+      ) {
+        if (strict) return null
+        continue
+      }
+      if (!frames[page]?.[id] || !Object.keys(form).length) continue
+      forms[page] ??= {}
+      forms[page][id] = { ...form }
+    }
+  }
+  return forms
+}
 function profile(value, index, strict = false) {
-  const result = { ...presets[index], frames: {} }
+  const result = { ...presets[index], frames: {}, forms: {} }
   if (!validFields(value)) return strict ? null : result
   if (strict && Object.keys(value).some((key) => !Object.hasOwn(result, key))) return null
   for (const key of Object.keys(result)) {
+    if (key === 'forms') continue
     if (key === 'frames') {
       if (!Object.hasOwn(value, key)) continue // XIYU-1 codes from 0.10
       const frames = copyFrames(value.frames)
@@ -163,36 +199,42 @@ function profile(value, index, strict = false) {
       result[key] = value[key]
     else if (strict) return null
   }
+  if (Object.hasOwn(value, 'forms')) {
+    const forms = copyForms(value.forms, result.frames, strict)
+    if (!forms && strict) return null
+    result.forms = forms ?? {}
+  }
   return result
 }
 
 export const localComponent = (id) =>
   typeof id === 'string' && /^(?:netease|qq|baidu|app[0-4])$/.test(id)
-function publicAppearance(settings) {
-  if (settings)
+function omitComponents(settings, omit) {
+  if (settings) {
     for (const boxes of Object.values(settings.frames))
-      for (const key of Object.keys(boxes)) if (localComponent(key)) delete boxes[key]
+      for (const key of Object.keys(boxes)) if (omit(key)) delete boxes[key]
+    settings.forms = copyForms(settings.forms, settings.frames, false)
+  }
   return settings
 }
+const publicAppearance = (settings) => omitComponents(settings, localComponent)
 export const validateProfile = (value) => publicAppearance(profile(value, 0, true))
-const withoutExtensions = (settings) => {
-  if (settings)
-    for (const boxes of Object.values(settings.frames)) {
-      for (const key of Object.keys(boxes)) if (key.startsWith('ext')) delete boxes[key]
-    }
-  return settings
-}
+const withoutExtensions = (settings) => omitComponents(settings, (key) => key.startsWith('ext'))
 // A shared appearance is intentionally much smaller in scope than the persisted workspace.
+export const shareLimit = 32 * 1024
 export function shareCode(settings) {
   const safe = withoutExtensions(publicAppearance(profile(settings, 0)))
   if (!Object.keys(safe.frames).length) delete safe.frames
+  if (!Object.keys(safe.forms).length) delete safe.forms
   return 'XIYU-1 ' + JSON.stringify(safe)
 }
 export function readCode(text) {
-  if (typeof text !== 'string' || text.length > 6000 || !text.trim().startsWith('XIYU-1 '))
+  if (typeof text !== 'string' || text.length > shareLimit || !text.trim().startsWith('XIYU-1 '))
     return null
   try {
-    return withoutExtensions(validateProfile(JSON.parse(text.trim().slice(7))))
+    const result = withoutExtensions(validateProfile(JSON.parse(text.trim().slice(7))))
+    if (result && text.length > 6000 && !Object.keys(result.forms).length) return null
+    return result
   } catch {}
   return null
 }
@@ -221,6 +263,10 @@ const optionKeys = [
 // to fit the 16 KiB host limit alongside 64 bookmarks and eight long Chinese snippets.
 // Each page holds one dot-separated slot per widget, with four 3-digit base-36 numbers.
 function encodeSettings(state) {
+  // New layout documents have their own storage key. Retain the original
+  // compact v1 format for users who have not used per-frame styling yet.
+  if (state.version === 2) return JSON.stringify(state)
+  state = { ...state, profiles: state.profiles.map(({ forms, ...rest }) => rest) }
   const json = JSON.stringify(state)
   if (fits(json)) return json
   const profiles = state.profiles.map(({ frames, ...options }) => {
@@ -346,8 +392,16 @@ function expandFrames(packed) {
   }
   return frames
 }
+export function isStyledWorkspace(value) {
+  return (
+    value?.version === 2 &&
+    Array.isArray(value.profiles) &&
+    value.profiles.length === presets.length &&
+    value.profiles.every((p) => validFields(p?.forms) && validFields(p.frames))
+  )
+}
 export function cleanSettings(value) {
-  const data = validFields(value) && value.version === 1 ? value : {}
+  const data = validFields(value) && (value.version === 1 || isStyledWorkspace(value)) ? value : {}
   const result = {
     version: 1,
     active: int(data.active, 0, 2) ? data.active : 0,
@@ -427,20 +481,23 @@ export function cleanSettings(value) {
     )
       result.clock = { phase, duration, until, remaining, day, count }
   }
+  if (data.version === 2 || result.profiles.some((p) => Object.keys(p.forms).length))
+    result.version = 2
   return result
 }
 
-const fits = (value) => new TextEncoder().encode(value).length <= 16384
+const fits = (value, version = 1) =>
+  new TextEncoder().encode(value).length <= (version === 2 ? 128 : 16) * 1024
 export async function workspace(storage, notify) {
   let data,
     unavailable = false
   try {
     const value = await storage.read()
-    if (typeof value === 'string' && fits(value)) {
+    if (typeof value === 'string' && fits(value, 2)) {
       const stored = JSON.parse(value)
-      if (stored?.version > 1) unavailable = true
+      if (!isStyledWorkspace(stored) && (stored?.version > 1 || !fits(value))) unavailable = true
       else data = stored
-    }
+    } else if (value != null) unavailable = true
   } catch {
     unavailable = true
   }
@@ -467,9 +524,14 @@ export async function workspace(storage, notify) {
     }
   }
   function update(patch) {
-    const next = cleanSettings({ ...state, ...patch })
+    const candidate = { ...state, ...patch, version: state.version }
+    if (state.version === 2 && !isStyledWorkspace(candidate)) {
+      notify('方案数据不完整，已保留现有布局。')
+      return false
+    }
+    const next = cleanSettings(candidate)
     const encoded = encodeSettings(next)
-    if (!fits(encoded)) {
+    if (!fits(encoded, next.version)) {
       notify('偏好数据已满，请精简常用指令或星标。')
       return false
     }

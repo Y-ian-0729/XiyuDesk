@@ -56,7 +56,9 @@ function resize() {
   root.style.width = W + 'px'
   const shelf = document.body.classList.contains('catalog-open')
     ? $('#widget-library').offsetWidth + 24
-    : 0
+    : document.body.classList.contains('inspecting-frame')
+      ? $('#frame-inspector').offsetWidth + 24
+      : 0
   root.style.left = (w - shelf) / 2 + 'px'
   const area = editing
     ? Math.min((w - 32 - shelf) / W, (h - 112) / 1000)

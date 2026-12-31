@@ -5,6 +5,13 @@ import { arrange } from './widget-layout.js'
 export const slots = Array.from({ length: 6 }, (_, i) => 'ext' + i)
 export const limit = 2 * 1024 * 1024
 export const codePrefix = 'XIYU-DESK-1 '
+// Omit the optional styling map on disk and in exported themes when empty,
+// so existing v1 readers can still import unstyled desktops.
+export function encodeMarket(value) {
+  return JSON.stringify(value, (key, v) =>
+    key === 'forms' && !Object.keys(v).length ? undefined : v,
+  )
+}
 const bytes = (text) => new TextEncoder().encode(text).length
 const plain = (v) => v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype
 function label(s, max, required = true) {
@@ -159,15 +166,18 @@ export function resolveTheme(value, registry) {
     next[target] = manifest
     mapping[key] = target
   }
-  for (const boxes of Object.values(theme.profile.frames)) {
-    const additions = {}
-    for (const key of slots)
-      if (boxes[key]) {
-        additions[mapping[key]] = boxes[key]
-        delete boxes[key]
-      }
-    Object.assign(boxes, additions)
-  }
+  // A swap between occupied slots has to move the frame and its styling
+  // together. Build both permutations before overwriting any slot.
+  for (const pages of [theme.profile.frames, theme.profile.forms])
+    for (const boxes of Object.values(pages)) {
+      const additions = {}
+      for (const key of slots)
+        if (boxes[key]) {
+          additions[mapping[key]] = boxes[key]
+          delete boxes[key]
+        }
+      Object.assign(boxes, additions)
+    }
   return { registry: next, profile: theme.profile }
 }
 export function installSlot(registry, manifest) {

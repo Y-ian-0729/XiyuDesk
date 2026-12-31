@@ -64,7 +64,7 @@ async function run() {
       if (!process.env.XIYU_CAPTURE) return
       const r = await tray.boundingBox()
       await page.screenshot({
-        path: 'artifacts/ui17/' + name + '.png',
+        path: 'artifacts/ui18/' + name + '.png',
         clip: {
           x: Math.floor(r.x) - 120,
           y: Math.floor(r.y) - 120,
