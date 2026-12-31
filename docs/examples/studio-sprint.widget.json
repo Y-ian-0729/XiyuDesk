@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "studio-sprint",
+  "name": "深度工作",
+  "description": "专注 45 分钟，休息 10 分钟",
+  "author": "汐屿",
+  "type": "timer",
+  "accent": "iris",
+  "config": {
+    "minutes": 45,
+    "breakMinutes": 10
+  }
+}

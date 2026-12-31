@@ -6,6 +6,15 @@ const names = [
   'app.js',
   'canvas.js',
   'canvas.css',
+  'widget-sizes.js',
+  'extensions.js',
+  'extensions.css',
+  'extension-view.js',
+  'market.js',
+  'market.css',
+  'themes.js',
+  'market-store.js',
+  'theme-cards.js',
   'widgets.js',
   'widgets.css',
   'widget-layout.js',
@@ -61,12 +70,14 @@ export function routes(
   syncEnabled = false,
   enableMedia = false,
   enableWeather = false,
+  market = false,
+  community = false,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
   const weather = !!(enableWeather && desktopToken)
   const csp =
-    nonce || syncEnabled || media || weather
+    nonce || syncEnabled || media || weather || community
       ? policy.replace("connect-src 'none'", "connect-src 'self'")
       : policy
   const entries = new Map()
@@ -74,6 +85,8 @@ export function routes(
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (market && desktopToken ? '<meta name="xiyu-market" content="1">' : '') +
+        (community ? '<meta name="xiyu-community" content="' + community + '">' : '') +
         (weather ? '<meta name="xiyu-weather" content="1">' : '') +
         (media ? '<meta name="xiyu-media" content="1">' : '') +
         (nonce ? '<meta name="xiyu-live" content="' + nonce + '">' : '') +

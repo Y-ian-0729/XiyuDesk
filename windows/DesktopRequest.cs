@@ -6,6 +6,7 @@ namespace XiyuDesk;
 internal sealed record DesktopRequest(string Id, string Method, JsonElement Params)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 6 };
+    public MarketPackage? Export { get; private init; }
 
     public static bool Token(string? token) => DockLayout.IsApp(token);
 
@@ -18,7 +19,12 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
 
     public static DesktopRequest? Read(string input, string source, LocalSite site, string? ticket)
     {
-        if (!Token(ticket) || source != site.Root.AbsoluteUri || input.Length > 512 * 1024) return null;
+        // The value is an inner JSON string. A single byte can be transported
+        // as six characters after WebView escaping. The UTF-8 limits are
+        // checked again on the decoded value, independently of the envelope.
+        const int regular = 512 * 1024;
+        const int large = 6 * WindowSettings.MarketLimit + 4096;
+        if (!Token(ticket) || source != site.Root.AbsoluteUri || input.Length > large) return null;
         try
         {
             var data = JsonSerializer.Deserialize<JsonElement>(input, Json);
@@ -28,10 +34,15 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             var method = data.GetProperty("method").GetString();
             var args = data.GetProperty("params");
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
+            if (input.Length > regular && method is not ("market.save" or "market.export")) return null;
+            MarketPackage? export = null;
             bool valid = method switch
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
-                "workspace.load" or "widgets.load" or "system.sample" => Fields(args),
+                "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
+                "market.save" => WindowSettings.MarketBytes(args) != null,
+                "market.export" => Fields(args, "value", "kind") &&
+                    (export = MarketPackage.Read(args.GetProperty("kind").GetString(), args.GetProperty("value").GetString())) != null,
                 "widgets.save" => WindowSettings.WidgetBytes(args) != null,
                 "workspace.save" => WindowSettings.WorkspaceBytes(args) != null,
                 "background.save" => WindowSettings.BackgroundMode(args) != null,
@@ -45,7 +56,7 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
                 "organize.undo" => Fields(args, "token") && Hex(args.GetProperty("token").GetString()),
                 _ => false,
             };
-            return valid ? new DesktopRequest(id, method, args) : null;
+            return valid ? new DesktopRequest(id, method, args) { Export = export } : null;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {

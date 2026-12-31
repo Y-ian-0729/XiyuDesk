@@ -54,7 +54,18 @@ export function arrange(catalog, boxes, W, page, compact) {
     'index',
     'welcome',
   ].some(on)
-  if (n && (n >= 4 || !hasContent)) {
+  if (n > 6) {
+    // Three compact sections: header/controls, main workspace, two utility rows.
+    y = 88
+    h = 812
+    const cols = Math.ceil(n / 2)
+    const cell = (w - (cols - 1) * gap) / cols
+    extras.forEach((p, i) => {
+      const row = i >= cols
+      put(p.id, x + (i % cols) * (cell + gap), y + h - (row ? 144 : 332), cell, row ? 144 : 176)
+    })
+    h -= 348
+  } else if (n && (n >= 4 || !hasContent)) {
     const rows = hasContent || n <= 3 ? 1 : 2
     const rowHeight = hasContent ? 244 : Math.min(378, (h - gap * (rows - 1)) / rows)
     const cols = Math.ceil(n / rows)
@@ -101,7 +112,7 @@ export function arrange(catalog, boxes, W, page, compact) {
     x += width + gap
     w -= width + gap
   }
-  if (!hasContent && n) {
+  if (!hasContent && n && n <= 6) {
     // Centre an independent collection of utilities in the space beside the rail.
     const cols = Math.ceil(n / (n > 3 ? 2 : 1)),
       cell = Math.min(460, (w - (cols - 1) * gap) / cols)
@@ -112,9 +123,10 @@ export function arrange(catalog, boxes, W, page, compact) {
     return next
   }
   if (on('header')) {
-    put('header', x, y, w, 66)
-    y += 66 + gap
-    h -= 66 + gap
+    const header = n > 6 ? 50 : 66
+    put('header', x, y, w, header)
+    y += header + gap
+    h -= header + gap
   }
   if (page === 'flow') {
     const right = on('summary') || on('composer')
@@ -124,7 +136,7 @@ export function arrange(catalog, boxes, W, page, compact) {
       x += left + gap
       w -= left + gap
     }
-    const composer = on('summary') ? Math.min(202, Math.round(h * 0.345)) : h
+    const composer = on('summary') ? Math.min(202, h - 244 - gap, Math.round(h * 0.345)) : h
     put('composer', x, y + h - composer, w, composer)
     put('summary', x, y, w, on('composer') ? h - composer - gap : h)
   } else if (page === 'detail') {
@@ -139,7 +151,7 @@ export function arrange(catalog, boxes, W, page, compact) {
   } else if (page === 'welcome') put('welcome', x, y, w, h)
   else {
     if (on('cards')) {
-      const height = on('dial') || on('usage') ? Math.round(h * 0.39) : h
+      const height = on('dial') || on('usage') ? Math.max(173, Math.round(h * 0.39)) : h
       // With only one utility, extend project cards across the spare space below it.
       const fullWidth = n === 1 && (on('dial') || on('usage'))
       put('cards', x, y + h - height, fullWidth ? W - 46 - x : w, height)

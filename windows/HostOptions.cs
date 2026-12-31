@@ -81,8 +81,10 @@ internal sealed class WindowSettings(string directory)
     private readonly string background = Path.Combine(directory, "background-v1.json");
     private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
     private readonly string widgets = Path.Combine(directory, "widgets-v1.json");
+    private readonly string market = Path.Combine(directory, "market-v1.json");
     private const int WorkspaceLimit = 16 * 1024;
     private const int WidgetLimit = 64 * 1024;
+    internal const int MarketLimit = 8 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     private void Validate(string file)
@@ -151,6 +153,7 @@ internal sealed class WindowSettings(string directory)
 
     public static byte[]? WorkspaceBytes(JsonElement args) => DocumentBytes(args, WorkspaceLimit);
     public static byte[]? WidgetBytes(JsonElement args) => DocumentBytes(args, WidgetLimit);
+    public static byte[]? MarketBytes(JsonElement args) => DocumentBytes(args, MarketLimit);
 
     private static byte[]? DocumentBytes(JsonElement args, int limit)
     {
@@ -189,7 +192,7 @@ internal sealed class WindowSettings(string directory)
 
     // File.Exists also returns false for access errors. Only a genuinely missing
     // file may be treated as a new, writable store.
-    private static bool ExistsForWidgets(string entry)
+    private static bool ExistsForDocument(string entry)
     {
         try { _ = File.GetAttributes(entry); return true; }
         catch (FileNotFoundException) { return false; }
@@ -197,31 +200,43 @@ internal sealed class WindowSettings(string directory)
     }
 
     // A missing file is an empty collection. Parse or access errors are surfaced
-    // separately so the page can keep the previous notes and tasks intact.
-    public string? LoadWidgets()
+    // separately so the page can keep the previous collection intact.
+    public string? LoadWidgets() => ReadDocument(widgets, WidgetLimit);
+    public string? LoadMarket() => ReadDocument(market, MarketLimit);
+
+    private string? ReadDocument(string entry, int limit)
     {
-        Validate(widgets);
-        if (!ExistsForWidgets(directory)) return null;
+        Validate(entry);
+        if (!ExistsForDocument(directory)) return null;
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
-        if (!ExistsForWidgets(widgets)) return null;
-        using var handle = DesktopOrganizer.PinLocalData(widgets);
+        if (!ExistsForDocument(entry)) return null;
+        using var handle = DesktopOrganizer.PinLocalData(entry);
         using var file = new FileStream(handle, FileAccess.Read);
-        if (file.Length is 0 or > WidgetLimit) throw new InvalidDataException();
+        if (file.Length == 0 || file.Length > limit) throw new InvalidDataException();
         var bytes = new byte[(int)file.Length];
         file.ReadExactly(bytes);
         return IsDocument(bytes) ? Utf8.GetString(bytes) : throw new InvalidDataException();
     }
 
-    public bool SaveWidgets(JsonElement args)
+    public bool SaveWidgets(JsonElement args) => SaveDocument(widgets, WidgetBytes(args));
+    public bool SaveMarket(JsonElement args) => SaveDocument(market, MarketBytes(args));
+
+    private bool SaveDocument(string entry, byte[]? bytes)
     {
-        var bytes = WidgetBytes(args) ?? throw new InvalidDataException();
-        Validate(widgets);
+        if (bytes == null) throw new InvalidDataException();
+        Validate(entry);
         Directory.CreateDirectory(directory);
         using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
-        if (ExistsForWidgets(widgets))
-            DesktopOrganizer.PinLocalData(widgets).Dispose();
-        SaveFile(widgets, bytes);
+        WriteDocument(entry, bytes);
         return true;
+    }
+
+    // The caller keeps the destination directory pinned until replacement.
+    internal static void WriteDocument(string destination, ReadOnlySpan<byte> bytes)
+    {
+        bool replace = ExistsForDocument(destination);
+        if (replace) DesktopOrganizer.PinLocalData(destination).Dispose();
+        WriteAtomic(destination, bytes, replace);
     }
 
     private void SaveFile(string destination, ReadOnlySpan<byte> bytes)
@@ -229,19 +244,27 @@ internal sealed class WindowSettings(string directory)
         Validate(destination);
         Directory.CreateDirectory(directory);
         Validate(destination);
-        var temp = Path.Combine(directory, "window-" + Guid.NewGuid().ToString("N") + ".tmp");
+        WriteAtomic(destination, bytes, true);
+    }
+
+    private static void WriteAtomic(string destination, ReadOnlySpan<byte> bytes, bool replace)
+    {
+        var temp = Path.Combine(Path.GetDirectoryName(destination)!, "window-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool created = false;
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                created = true;
                 file.Write(bytes);
                 file.Flush(true);
             }
-            File.Move(temp, destination, true);
+            File.Move(temp, destination, replace);
+            created = false;
         }
         finally
         {
-            if (File.Exists(temp)) File.Delete(temp);
+            if (created) File.Delete(temp);
         }
     }
 }

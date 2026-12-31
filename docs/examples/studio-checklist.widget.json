@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "studio-checklist",
+  "name": "发布检查",
+  "description": "逐项核对内容发布前的准备工作",
+  "author": "汐屿",
+  "type": "checklist",
+  "accent": "tide",
+  "config": {
+    "items": [
+      "检查标题与封面",
+      "核对字幕及配音",
+      "确认素材使用权限",
+      "预览并安排发布时间"
+    ]
+  }
+}

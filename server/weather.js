@@ -158,7 +158,7 @@ function reply(res, status, data) {
 
 async function download(send, lat, lon, entry, now) {
   const headers = {
-    'User-Agent': 'XiyuDesk/0.12.0 github.com/Y-ian-0729/XiyuDesk',
+    'User-Agent': 'XiyuDesk/0.13.0 github.com/Y-ian-0729/XiyuDesk',
     Accept: 'application/json',
   }
   if (entry.rows.length && validDate(entry.modified) && Date.parse(entry.modified) <= now)

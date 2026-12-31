@@ -1,5 +1,6 @@
 import { createUtilities, createCatalog } from './widgets.js'
 import { arrange, freeSpace } from './widget-layout.js'
+import { fitWidgetSize, sizePicker } from './widget-sizes.js'
 
 // Component bounds are stored as fractions of the logical desktop, independent
 // of Windows display scaling. Editing adds transparent handles over the actual
@@ -25,7 +26,7 @@ const pageKey = () =>
 const dimensions = (compact, page) => ({
   // [selector, label, comfortable width and height, minimum width and height, max scale]
   brand: ['#mast .brand', '工作台标识', 284, 42, 196, 33, 1.55],
-  tools: ['#quick-open', '快捷操作', 123, 42, 93, 32, 1.6],
+  tools: ['.quick-actions', '快捷操作与市场', 228, 42, 153, 32, 1.6],
   search: ['#lookup', '项目搜索', 246, 43, 173, 33, 1.55],
   clock: ['.desk-time', '日期与时间', 186, 30, 140, 25, 3],
   controls: ['.desk-tools', '桌面工具', 419, 43, 293, 35, 1.5],
@@ -136,7 +137,7 @@ function magnet(points, stops, limit) {
 }
 
 export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
-  const utilities = createUtilities({ root, icon, notify })
+  const utilities = createUtilities({ root, icon, notify, prefs })
   const rescue = document.createElement('button')
   rescue.hidden = true
   rescue.id = 'widget-rescue'
@@ -379,7 +380,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     layer.setAttribute('aria-label', '移动或调整组件')
     help.id = 'board-help'
     help.innerHTML =
-      '<span class="board-size"></span><span class="board-tip">拖动组件移动 · 拉动边角缩放</span><span class="key-tip">方向键微调 · Alt + 方向键缩放</span><span class="board-warn" role="status"></span>'
+      '<span class="board-size"><b></b><span></span><small></small></span><div class="board-presets"></div><span class="board-tip">拖动移动 · 拉边缩放<span class="key-tip">　方向键微调 · Alt + 方向键缩放</span></span><span class="board-warn" role="status"></span>'
+    editor.sizes = sizePicker(help.querySelector('.board-presets'), setSize)
     for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = true
     document.body.append(bar, help, editor.library.panel)
     bar.querySelector('[data-cmd=library]').setAttribute('aria-controls', 'widget-library')
@@ -407,49 +409,51 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     const { layer, id } = editor
     const list = $('#board-select')
     list.disabled = !pieces.length
-    const names = pieces.map((p) => p.id).join('-')
+    const names = JSON.stringify(pieces.map((p) => [p.id, p.name]))
     if (list.dataset.set !== names) {
-      list.innerHTML = pieces
-        .map((p) => '<option value="' + p.id + '">' + p.name + '</option>')
-        .join('')
-      if (!names) list.innerHTML = '<option>未添加组件</option>'
+      list.replaceChildren(...pieces.map((p) => new Option(p.name, p.id)))
+      if (!pieces.length) list.add(new Option('未添加组件', ''))
       list.dataset.set = names
       list.value = id
-      layer.innerHTML =
-        pieces
-          .map(
-            (p) =>
-              '<button type="button" class="frame" data-frame="' +
-              p.id +
-              '" aria-label="' +
-              p.name +
-              '">' +
-              '<span class="tag">' +
-              icon('layout', 14) +
-              p.name +
-              '</span><span title="移除组件 (Delete)" data-remove-widget>−</span>' +
-              cursors
-                .map(
-                  (edge) =>
-                    '<i class="grip" data-edge="' +
-                    edge +
-                    '" style="--gx:' +
-                    (edge.includes('e') ? 100 : edge.includes('w') ? 0 : 50) +
-                    '%;--gy:' +
-                    (edge.includes('s') ? 100 : edge.includes('n') ? 0 : 50) +
-                    '%;cursor:' +
-                    edge +
-                    '-resize"></i>',
-                )
-                .join('') +
-              '</button>',
-          )
-          .join('') + '<i class="guide line-x" hidden></i><i class="guide line-y" hidden></i>'
+      const grips = cursors
+        .map(
+          (edge) =>
+            '<i class="grip" data-edge="' +
+            edge +
+            '" style="--gx:' +
+            (edge.includes('e') ? 100 : edge.includes('w') ? 0 : 50) +
+            '%;--gy:' +
+            (edge.includes('s') ? 100 : edge.includes('n') ? 0 : 50) +
+            '%;cursor:' +
+            edge +
+            '-resize"></i>',
+        )
+        .join('')
+      const markup =
+        '<span class="tag">' +
+        icon('layout', 14) +
+        '</span>' +
+        '<span title="移除组件 (Delete)" data-remove-widget>−</span>' +
+        grips
+      layer.innerHTML = '<i class="guide line-x" hidden></i><i class="guide line-y" hidden></i>'
+      for (const p of pieces) {
+        // Names can come from an imported extension. Only the fixed handles
+        // use HTML. Labels and identifiers are assigned as plain text.
+        const frame = document.createElement('button')
+        frame.type = 'button'
+        frame.className = 'frame'
+        frame.dataset.frame = p.id
+        frame.setAttribute('aria-label', p.name)
+        frame.innerHTML = markup
+        frame.querySelector('.tag').append(p.name)
+        layer.append(frame)
+      }
     }
-    for (const p of pieces) {
-      p.hit = layer.querySelector('[data-frame="' + p.id + '"]')
+    const frames = layer.querySelectorAll('[data-frame]')
+    pieces.forEach((p, i) => {
+      p.hit = frames[i]
       p.hit.setAttribute('aria-pressed', String(id === p.id))
-    }
+    })
   }
   function choose(id, focus = false) {
     if (!editor || !byId(id)) return
@@ -463,17 +467,14 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     const { boxes, bar, id, help } = editor
     const [x, y, w, h] = boxes[id] || []
 
-    help.querySelector('.board-size').textContent = !byId(id)
-      ? '点击组件库，添加第一个组件'
-      : byId(id).name +
-        '　' +
-        Math.round(w) +
-        ' × ' +
-        Math.round(h) +
-        '　·　X ' +
-        Math.round(x) +
-        '　Y ' +
-        Math.round(y)
+    const item = byId(id)
+    const size = help.querySelector('.board-size')
+    size.querySelector('b').textContent = item?.name || '点击组件库，添加第一个组件'
+    size.querySelector('span').textContent = item ? Math.round(w) + ' × ' + Math.round(h) : ''
+    size.querySelector('small').textContent = item
+      ? 'X ' + Math.round(x) + '　Y ' + Math.round(y)
+      : ''
+    editor.sizes.update(item, W, w, h)
     const hit = new Set()
     for (let i = 0; i < pieces.length; i++)
       for (let j = i + 1; j < pieces.length; j++) {
@@ -517,6 +518,18 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
         panel.querySelector('[data-tab=extra]')
       active.focus({ preventScroll: true })
     } else toggle.focus({ preventScroll: true })
+  }
+  function setSize(size) {
+    if (!editor || !editor.id || editor.drag || editor.layer.inert || !size) return
+    const { id, boxes } = editor
+    const [, , w, h] = boxes[id]
+    if (Math.abs(w - size.w) < 0.5 && Math.abs(h - size.h) < 0.5) return
+    const old = snapshot()
+    const item = byId(id)
+    boxes[id] = bound(item, fitWidgetSize(id, size, boxes, W))
+    editor.reset = false
+    place(item, boxes[id])
+    record(old)
   }
   function autoArrange() {
     const values = arrange(catalog, editor.boxes, W, current, root.classList.contains('compact'))
@@ -762,6 +775,18 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
       if (!e.repeat) command(k === 'enter' ? 'save' : k === 'y' || e.shiftKey ? 'redo' : 'undo')
       return
     }
+    if (
+      !ctrl &&
+      !e.altKey &&
+      !e.shiftKey &&
+      editor.id &&
+      !editor.layer.inert &&
+      /^[1-4]$/.test(k)
+    ) {
+      e.preventDefault()
+      if (!e.repeat) editor.sizes.pick(Number(k) - 1)
+      return
+    }
     if (k === 'delete' && editor.id && !editor.layer.inert && !e.repeat) {
       e.preventDefault()
       toggle([editor.id])
@@ -770,7 +795,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer }) {
     if (k === 'tab') {
       const nodes = [
         ...document.querySelectorAll(
-          '#board-tools button:enabled,#board-tools select:enabled,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) button:enabled',
+          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) button:enabled',
         ),
       ]
       e.preventDefault()

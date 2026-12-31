@@ -1,3 +1,6 @@
+import { market } from './market-store.js'
+import { palettes } from './workspace.js'
+import { createExtensionView } from './extension-view.js'
 import { openWidgetStore } from './widget-store.js'
 import { widgetStorage, sampleResources } from './desktop.js'
 import { createPlanner } from './planner.js'
@@ -148,7 +151,8 @@ function createCountdown(node, icon, store) {
 export function createUtilities({ root, icon, notify }) {
   const container = root.querySelector('#utilities'),
     nodes = {}
-  const items = extras.map(([id, name, desc, glyph, color, mw, mh]) => {
+  const views = new Map()
+  function card([id, name, desc, glyph, color, mw, mh]) {
     const node = document.createElement('section')
     node.className = 'utility-card'
     node.hidden = true
@@ -167,12 +171,39 @@ export function createUtilities({ root, icon, notify }) {
       mh,
       node,
       minW: 220,
-      minH: Math.round(mh * 0.68),
+      minH: Math.round(mh * 0.55),
       cap: 1.35,
       base: 0,
       extra: true,
     }
-  })
+  }
+  const items = extras.map(card)
+  function reconcile() {
+    const registry = market.state.extensions
+    for (const [id, entry] of views)
+      if (registry[id]?.id !== entry.manifest.id) {
+        entry.controller?.destroy()
+        entry.item.node.remove()
+        items.splice(items.indexOf(entry.item), 1)
+        views.delete(id)
+      }
+    for (const [id, manifest] of Object.entries(registry))
+      if (!views.has(id)) {
+        const glyph = { 'world-clock': 'world', timer: 'clock', checklist: 'list' }[manifest.type]
+        const item = card([
+          id,
+          manifest.name,
+          '扩展 · ' + manifest.author,
+          glyph,
+          palettes[manifest.accent][1],
+          320,
+          240,
+        ])
+        items.push(item)
+        views.set(id, { manifest, item })
+      }
+    return items
+  }
   // Never interpret typing or clicking in a widget as a session action.
   for (const event of [
     'input',
@@ -205,6 +236,16 @@ export function createUtilities({ root, icon, notify }) {
   function update() {
     const enabled = (id) => active.has(id)
     const ctx = { store, icon, notify }
+    for (const [id, entry] of views) {
+      if (enabled(id))
+        entry.controller ??= createExtensionView({
+          node: entry.item.node,
+          manifest: entry.manifest,
+          icon,
+          notify,
+        })
+      entry.controller?.setActive(enabled(id) && !editing)
+    }
     if (enabled('resources'))
       resources ??= createResources({ ...ctx, node: nodes.resources, sample: sampleResources })
     resources?.setActive(enabled('resources') && !editing)
@@ -222,13 +263,16 @@ export function createUtilities({ root, icon, notify }) {
     countdown?.setActive(enabled('countdown'))
   }
   return {
-    items,
+    get items() {
+      return reconcile()
+    },
     sync(boxes, edit) {
+      reconcile()
       active = new Set(items.filter((p) => boxes[p.id]).map((p) => p.id))
       for (const item of items) item.node.hidden = !active.has(item.id)
       editing = edit
       container.inert = edit
-      if (!loading && [...active].some((id) => id !== 'resources')) {
+      if (!loading && [...active].some((id) => id !== 'resources' && !views.has(id))) {
         loading = openWidgetStore(widgetStorage, notify).then((data) => {
           store = data
           update()
@@ -239,6 +283,12 @@ export function createUtilities({ root, icon, notify }) {
   }
 }
 
+const escapeText = (value) =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 const builtinIcons = {
   side: 'sidebar',
   focus: 'clock',
@@ -296,9 +346,9 @@ export function createCatalog(icon, page, toggle, close) {
       rows
         .map((p) => {
           const on = !!boxes[p.id],
-            label = (on ? '移除' : '添加') + p.name
+            label = (on ? '移除' : '添加') + escapeText(p.name)
           return `<button type="button" class="shelf-entry" data-toggle="${p.id}" title="${label}" aria-label="${label}" aria-pressed="${on}" style="--tint:${p.color || '#9cb9d8'}">
-       <i>${icon(p.glyph || builtinIcons[p.id] || 'layout', p.extra ? 23 : 18)}</i><span><b>${p.name}</b>${p.desc ? '<small>' + p.desc + '</small>' : ''}</span>
+       <i>${icon(p.glyph || builtinIcons[p.id] || 'layout', p.extra ? 23 : 18)}</i><span><b>${escapeText(p.name)}</b>${p.desc ? '<small>' + escapeText(p.desc) + '</small>' : ''}</span>
        <em>${on ? icon('check', 16) : icon('plus', 16)}</em></button>`
         })
         .join('') || '<p>本页还没有组件</p>'

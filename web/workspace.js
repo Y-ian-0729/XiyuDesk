@@ -99,6 +99,12 @@ const widgets = [
   'notes',
   'resources',
   'countdown',
+  'ext0',
+  'ext1',
+  'ext2',
+  'ext3',
+  'ext4',
+  'ext5',
 ]
 function copyFrames(value) {
   if (!validFields(value)) return null
@@ -146,9 +152,17 @@ function profile(value, index, strict = false) {
   return result
 }
 
+export const validateProfile = (value) => profile(value, 0, true)
+const withoutExtensions = (settings) => {
+  if (settings)
+    for (const boxes of Object.values(settings.frames)) {
+      for (const key of Object.keys(boxes)) if (key.startsWith('ext')) delete boxes[key]
+    }
+  return settings
+}
 // A shared appearance is intentionally much smaller in scope than the persisted workspace.
 export function shareCode(settings) {
-  const safe = profile(settings, 0)
+  const safe = withoutExtensions(profile(settings, 0))
   if (!Object.keys(safe.frames).length) delete safe.frames
   return 'XIYU-1 ' + JSON.stringify(safe)
 }
@@ -156,7 +170,7 @@ export function readCode(text) {
   if (typeof text !== 'string' || text.length > 6000 || !text.trim().startsWith('XIYU-1 '))
     return null
   try {
-    return profile(JSON.parse(text.trim().slice(7)), 0, true)
+    return withoutExtensions(validateProfile(JSON.parse(text.trim().slice(7))))
   } catch {}
   return null
 }
@@ -175,6 +189,7 @@ function encodeSettings(state) {
           boxes[key] === 0 ? '-' : boxes[key]?.map((n) => n.toString(36).padStart(3, '0')).join(''),
         )
         .join('.')
+        .replace(/\.+$/, '')
     }
     return { ...options, frames36 }
   })
@@ -196,7 +211,8 @@ function expandFrames(packed) {
   for (const [page, text] of Object.entries(packed)) {
     if (!pages.includes(page) || typeof text !== 'string') return null
     const parts = text.split('.')
-    if (parts.length > widgets.length) return null
+    // Through v0.12 a compact page could include trailing empty slots (27 total).
+    if (parts.length > widgets.length || (parts.length > 27 && !parts.at(-1))) return null
     frames[page] = {}
     for (const [i, rect] of parts.entries()) {
       if (!rect) continue

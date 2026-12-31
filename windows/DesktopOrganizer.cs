@@ -271,7 +271,23 @@ internal sealed class DesktopOrganizer(string desktopPath, string stateDirectory
         }
     }
 
-    // Reuse the same no-follow, single-link file checks for the separate widget store.
+    // For a native save dialog destination, do not follow directory links.
+    internal static IDisposable PinExportFolder(string path)
+    {
+        var pins = new DirectoryPins();
+        try
+        {
+            pins.Pin(path, create: false);
+            return pins;
+        }
+        catch
+        {
+            pins.Dispose();
+            throw;
+        }
+    }
+
+    // Reuse the same no-follow, single-link file checks for local data.
     internal static SafeFileHandle PinLocalData(string path, bool directory = false) =>
         Open(path, directory: directory, read: !directory);
 

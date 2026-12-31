@@ -16,5 +16,6 @@
     <Compile Include="../SystemResources.cs" Link="SystemResources.cs" />
     <Compile Include="../DesktopService.cs" Link="DesktopService.cs" />
     <Compile Include="../DesktopRequest.cs" Link="DesktopRequest.cs" />
+    <Compile Include="../MarketPackage.cs" Link="MarketPackage.cs" />
   </ItemGroup>
 </Project>

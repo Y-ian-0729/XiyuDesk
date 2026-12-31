@@ -1,4 +1,6 @@
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
+import { openMarket } from './market.js'
+import { market } from './market-store.js'
 import { createCanvas } from './canvas.js'
 import { sampleOverview } from './overview.js'
 import {
@@ -250,7 +252,7 @@ function toggleStar(i) {
 const mast = $('#mast')
 mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工作台</span>
     <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
-  <button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button>
+  <div class="quick-actions row"><button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button><button class="row" id="market-open" data-act="market" title="主题市场与组件扩展">${icon('spark', 18)}主题市场</button></div>
   <div id="lookup"></div>
   <div class="row mast-end">
     <div class="desk-time row"><span id="desk-date"></span><span id="desk-clock" class="time number"></span></div>
@@ -1309,6 +1311,17 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'market':
+      return openMarket({
+        prefs,
+        modal,
+        dismiss,
+        notify,
+        apply: applyPreferences,
+        icon,
+        esc,
+        openLibrary: () => canvas.open(true),
+      })
     case 'widgets':
       return canvas.open(true)
     case 'layout':
@@ -1710,6 +1723,13 @@ function commandMenu() {
     () => act('widgets'),
     '天气 日历 待办 便签 系统资源监控 倒数日',
   )
+  add(
+    '主题市场',
+    'spark',
+    '浏览、一键套用、分享桌面与安装扩展',
+    () => act('market'),
+    '市场 分享 组件 导入 扩展',
+  )
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
   add('整理桌面', 'model', '查看分类与整理预览', () => desktopTools.launch('7'))
@@ -1793,6 +1813,7 @@ let canvas
 async function startWorkspace() {
   root.inert = true
   prefs = await workspace(workspaceStorage, notify)
+  await market.ready()
   focusTimer = createFocus({
     icon,
     notify,

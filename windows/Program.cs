@@ -93,6 +93,7 @@ internal sealed partial class Workbench : Form
     private readonly string? sessionKey;
     private DesktopService? desktop;
     private ulong navigation;
+    private bool exporting;
 
     public Workbench(LocalSite site, string? token, string? syncToken = null)
     {
@@ -231,6 +232,8 @@ internal sealed partial class Workbench : Form
     {
         if (IsDisposed || Disposing || activeWeb == null || !ReferenceEquals(sender, activeWeb)) return;
         var page = navigation;
+        bool Current() => !IsDisposed && !Disposing && navigation == page && activeWeb != null &&
+            ReferenceEquals(sender, activeWeb) && activeWeb.Source == site.Root.AbsoluteUri;
         try
         {
             var request = DesktopRequest.Read(args.WebMessageAsJson, args.Source, site, ticket);
@@ -241,14 +244,43 @@ internal sealed partial class Workbench : Form
                 // Only the trusted WebView receives the session credential.
                 reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
             }
+            else if (request.Export is { } package)
+            {
+                if (exporting) reply = JsonSerializer.Serialize(new { id = request.Id, error = "请先完成上一次导出。" });
+                else
+                {
+                    exporting = true;
+                    try
+                    {
+                        // Leave the WebView callback before opening a modal UI.
+                        // A pinned workbench is a child of Explorer, which must
+                        // never become the owner of our Save As dialog.
+                        await Task.Yield();
+                        if (!Current()) return;
+                        using var detachedOwner = layer == null ? null : new Form
+                        {
+                            ShowInTaskbar = false,
+                            StartPosition = FormStartPosition.Manual,
+                            Bounds = Screen.FromHandle(Handle).WorkingArea
+                        };
+                        var destination = package.Choose(detachedOwner ?? this);
+                        if (!Current()) return;
+                        var result = await Task.Run(() => package.Write(destination));
+                        reply = JsonSerializer.Serialize(new { id = request.Id, result });
+                    }
+                    catch (Exception)
+                    {
+                        reply = JsonSerializer.Serialize(new { id = request.Id, error = "导出失败，请选择可写入的本机文件夹。" });
+                    }
+                    finally { exporting = false; }
+                }
+            }
             else
             {
                 desktop ??= new DesktopService();
                 reply = await desktop.Handle(request);
             }
-            if (!IsDisposed && !Disposing && navigation == page && activeWeb != null &&
-                ReferenceEquals(sender, activeWeb) && activeWeb.Source == site.Root.AbsoluteUri)
-                activeWeb.PostWebMessageAsJson(reply);
+            if (Current()) activeWeb!.PostWebMessageAsJson(reply);
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or
             System.Runtime.InteropServices.COMException) { }

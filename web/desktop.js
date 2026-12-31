@@ -12,6 +12,27 @@ export const workspaceStorage = {
     return true
   },
 }
+const nativeMarket = host && document.querySelector('meta[name="xiyu-market"]')
+const marketKey = 'xiyu.market.v1'
+export const marketStorage = {
+  read: () => (nativeMarket ? request('market.load') : localStorage.getItem(marketKey)),
+  write(value) {
+    if (nativeMarket) return request('market.save', { value })
+    localStorage.setItem(marketKey, value)
+    return true
+  },
+  async download(value, kind) {
+    if (nativeMarket) return request('market.export', { value, kind })
+    if (host) throw new Error('请更新 Windows 宿主，或复制分享码。')
+    const url = URL.createObjectURL(new Blob([value], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.download = kind === 'theme' ? '汐屿桌面.xiyu.json' : '汐屿组件.widget.json'
+    a.href = url
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+    return true
+  },
+}
 const widgetKey = 'xiyu.widgets.v1'
 export const widgetStorage = {
   read: () => (host ? request('widgets.load') : localStorage.getItem(widgetKey)),
@@ -47,7 +68,13 @@ function request(method, params = {}) {
         pending.delete(id)
         reject(new Error('未收到桌面响应，请核对操作结果后刷新。'))
       },
-      method === 'workspace.load' ? 2200 : method.startsWith('organize.') ? 180000 : 30000,
+      method === 'workspace.load'
+        ? 2200
+        : method === 'market.export'
+          ? 600000
+          : method.startsWith('organize.')
+            ? 180000
+            : 30000,
     )
     pending.set(id, { resolve, reject, timer })
     try {
