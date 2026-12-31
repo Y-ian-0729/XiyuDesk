@@ -8,7 +8,7 @@ if errorlevel 1 (
 )
 where.exe dotnet.exe >nul 2>nul
 if errorlevel 1 (
-    echo Install the .NET 8 SDK, or use npm start for browser mode.
+    echo Install the .NET 8 Desktop Runtime for the ZIP, or the .NET 8 SDK for source.
     goto fail
 )
 echo Starting XiyuDesk. Close the workbench to stop the local server.

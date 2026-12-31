@@ -1,0 +1,117 @@
+.modal:has(#organizer) {
+  width: 784px;
+}
+.modalBody:has(#organizer) {
+  white-space: normal;
+  max-height: none;
+  overflow: visible;
+}
+#organizer {
+  line-height: 1.55;
+}
+#organizer .org-target {
+  padding: 16px 18px;
+  border: 1px solid #68d7fb33;
+  border-radius: 17px;
+  gap: 16px;
+  background: linear-gradient(120deg, #16426288, #1a325155);
+}
+#organizer .org-target > span {
+  color: var(--blue);
+  background: #6be3ff15;
+  border-radius: 14px;
+  padding: 12px;
+}
+#organizer .org-target p {
+  margin-top: 3px;
+}
+#organizer .org-message {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 42px 0;
+}
+#organizer .org-message > svg,
+#organizer .org-result {
+  color: var(--mint);
+}
+#organizer .org-message.org-warning > svg {
+  color: var(--orange);
+}
+#organizer .org-result {
+  padding: 15px 6px 0;
+  font-size: 16px;
+}
+#organizer .org-toolbar {
+  padding: 8px 2px 8px 17px;
+  gap: 20px;
+}
+#organizer label {
+  cursor: pointer;
+}
+#organizer input {
+  height: 17px;
+  width: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+#organizer .org-list {
+  max-height: 324px;
+  border-radius: 16px;
+  border: 1px solid var(--hair);
+  overflow-y: auto;
+  background: #05142860;
+  scrollbar-width: thin;
+  scrollbar-color: #426082 transparent;
+  overscroll-behavior: contain;
+}
+#organizer .org-group,
+#organizer .org-file {
+  padding: 9px 18px 9px 16px;
+  gap: 12px;
+}
+#organizer .org-group {
+  background: #1c3450;
+  color: #eef7ff;
+}
+#organizer .org-group svg {
+  color: var(--blue);
+}
+#organizer .org-file {
+  font-size: 16px;
+}
+#organizer .org-file svg {
+  color: var(--dim);
+  margin-left: 15px;
+}
+#organizer .org-file bdi {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#organizer .org-file:hover,
+#organizer .org-group:hover {
+  background: #204160;
+}
+#organizer .org-file + .org-file {
+  border-top: 1px solid #ffffff0b;
+}
+#organizer .org-safety {
+  margin: 17px 2px;
+}
+#organizer .org-safety svg {
+  color: var(--mint);
+}
+#organizer .org-footer {
+  border-top: 1px solid var(--hair);
+  padding-top: 20px;
+}
+#organizer .org-footer .textbtn {
+  margin-left: -11px;
+}
+#organizer .org-result.partial {
+  color: var(--orange);
+}

@@ -1,0 +1,102 @@
+using System.Text.Json;
+
+namespace XiyuDesk;
+
+internal static class DesktopChecks
+{
+    public static void Run(LocalSite site)
+    {
+        int count = 0;
+        void Check(bool condition, string label)
+        {
+            if (!condition) throw new InvalidOperationException(label);
+            count++;
+        }
+        var ticket = new string('b', 64);
+        var app = new string('a', 64);
+        var token = Guid.NewGuid().ToString("N");
+        var id = Guid.NewGuid().ToString();
+        var root = site.Root.AbsoluteUri;
+        string Frame(string method, object args) =>
+            JsonSerializer.Serialize(new { ticket, method, id, @params = args });
+        bool Accept(string method, object args) =>
+            DesktopRequest.Read(Frame(method, args), root, site, ticket) != null;
+        var frame = Frame("apps.list", new { });
+        foreach (var url in new[] { root + "file", root + "#hash", "file:///test", "http://localhost:51632/" })
+            Check(DesktopRequest.Read(frame, url, site, ticket) == null, "untrusted document");
+        foreach (var wrong in new[] { null, "", app, "not-a-ticket" })
+            Check(DesktopRequest.Read(frame, root, site, wrong) == null, "wrong ticket");
+        foreach (var bad in new[] { "{}", "broken", "null", "[]", new string('x', 530000),
+            frame.Replace("\"params\":", "\"params\":{},\"params\":") })
+            Check(DesktopRequest.Read(bad, root, site, ticket) == null, "bad frame");
+        Check(Accept("apps.list", new { }), "catalog");
+        Check(Accept("apps.icon", new { id = app }), "icon");
+        Check(Accept("apps.launch", new { id = app }), "launch by id");
+        Check(!Accept("apps.launch", new { id = "test.exe" }), "no paths");
+        Check(!Accept("apps.launch", new { id = app, args = "x" }), "no arguments");
+        Check(!Accept("launch", new { id = app }), "unknown operation");
+        Check(!Accept("organize.preview", new { desktop = "/" }), "no root selection");
+        Check(Accept("organize.apply", new { token, ids = new[] { token } }), "selection");
+        Check(!Accept("organize.apply", new { token, ids = new[] { token, token } }), "duplicate selection");
+        Check(!Accept("organize.apply", new { token, ids = new[] { "../a" } }), "no file paths");
+        Check(!Accept("organize.undo", new { token, target = "desktop" }), "no undo target override");
+        Check(Accept("organize.undo", new { token }), "undo");
+        Check(Accept("dock.load", new { }), "load");
+        var groups = new Dictionary<string, string> { [app] = "创作" };
+        Check(Accept("dock.save", new { order = new[] { app, "0" }, groups }), "save");
+        foreach (var invalid in new[] { new[] { "1" }, ["0", "0"], ["0", "2", "xyz"], ["0", "9"] })
+            Check(!Accept("dock.save", new { order = invalid, groups }), "invalid dock");
+        Check(!Accept("dock.save", new { order = new[] { "0" }, groups = new { path = "X" } }), "invalid key");
+        var folder = Directory.CreateTempSubdirectory("xiyu-settings-");
+        try
+        {
+            var store = new DockSettings(folder.FullName);
+            Check(store.Load() == null, "new profile");
+            store.Save(new DockLayout(["1", app, "0"], groups));
+            store.Save(new DockLayout([app, "0", "1"], groups));
+            var saved = new DockSettings(folder.FullName).Load();
+            Check(saved != null && saved.Order.SequenceEqual([app, "0", "1"]) &&
+                saved.Groups[app] == "创作", "settings across restarts");
+            Check(folder.GetFiles().Length == 1, "no scratch settings");
+            var opened = 0;
+            var item = new AppCatalog.Source("local", "测试工具", () => opened++, () => null, () => { });
+            var desktop = folder.CreateSubdirectory("Desktop").FullName;
+            File.WriteAllText(Path.Combine(desktop, "test.txt"), "fixture");
+            using var service = new DesktopService(folder.FullName, () => desktop, () => new AppCatalog(() => [item]));
+            JsonElement Request(string method, object args)
+            {
+                var request = DesktopRequest.Read(Frame(method, args), root, site, ticket)!;
+                var reply = service.Handle(request).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                var message = JsonSerializer.Deserialize<JsonElement>(reply);
+                Check(message.GetProperty("id").GetString() == id, "matching response");
+                return message.GetProperty("result");
+            }
+            var key = Request("apps.list", new { })[0].GetProperty("id").GetString();
+            Check(Request("apps.launch", new { id = key }).GetBoolean() && opened == 1, "STA application launch");
+            Check(!Request("apps.launch", new { id = app }).GetBoolean() && opened == 1, "unknown application");
+            Check(Request("dock.save", new { order = new[] { "0", key }, groups }).GetBoolean(), "save layout");
+            Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "restore layout");
+            var plan = Request("organize.preview", new { });
+            Check(plan.GetProperty("files").GetArrayLength() == 1, "synthetic preview");
+            var outcome = Request("organize.apply", new
+            {
+                token = plan.GetProperty("token").GetString(),
+                ids = new[] { plan.GetProperty("files")[0].GetProperty("id").GetString() }
+            });
+            Check(outcome.GetProperty("moved").GetInt32() == 1, "synthetic move");
+            var undo = Request("organize.undo", new { token = outcome.GetProperty("undo").GetProperty("token").GetString() });
+            Check(undo.GetProperty("moved").GetInt32() == 1, "synthetic undo");
+            // WinForms closes a Form on exit and the enclosing using scope disposes it again.
+            service.Dispose();
+        }
+        finally
+        {
+            if (folder.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath())
+                && folder.Name.StartsWith("xiyu-settings-", StringComparison.Ordinal) && folder.LinkTarget == null)
+            {
+                Directory.Delete(folder.FullName, recursive: true);
+            }
+        }
+        Console.WriteLine($"Passed {count} desktop bridge and Dock checks.");
+    }
+}

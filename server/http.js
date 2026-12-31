@@ -6,7 +6,7 @@ import { routes } from './assets.js'
 export function createWorkbench(options = {}) {
   const nonce = options.live ? randomBytes(32).toString('hex') : null
   const api = nonce ? liveApi(nonce, options.live) : null
-  const app = routes('/', nonce)
+  const app = routes('/', nonce, options.desktopToken)
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)

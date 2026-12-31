@@ -78,7 +78,7 @@ test('only allowlisted static GET and HEAD requests reach the loopback app', asy
   assert.equal((await fetch(base + '/app.js', { method: 'HEAD' })).status, 200)
   assert.equal((await fetch(base + '/server/plugin.js')).status, 404)
   assert.equal((await fetch(base + '/api/live/turn', { method: 'POST' })).status, 404)
-  assert.doesNotMatch(await (await fetch(base)).text(), /xiyu-live/)
+  assert.doesNotMatch(await (await fetch(base)).text(), /xiyu-live|xiyu-desktop/)
   assert.equal((await fetch(base + '/', { method: 'POST' })).status, 405)
   const code = await new Promise((resolve, reject) => {
     const req = request(base, { headers: { host: 'example.invalid' } }, (res) => {
@@ -115,4 +115,20 @@ test('DSH plugin registers exact asset routes and disposes them cleanly', () => 
   assert.ok(paths.has('/xiyudesk/') && paths.has('/xiyudesk/app.js'))
   stop()
   assert.equal(paths.size, 0)
+})
+
+test('desktop markup does not expose shell operations over HTTP', async (t) => {
+  const desktopToken = 'c'.repeat(64)
+  const server = createWorkbench({ desktopToken }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.shutdown())
+  const url = 'http://127.0.0.1:' + server.address().port
+  const page = await fetch(url)
+  assert.match(page.headers.get('content-security-policy'), /connect-src 'none'/)
+  assert.ok((await page.text()).includes('name="xiyu-desktop" content="' + desktopToken + '"'))
+  for (const name of ['apps.launch', 'organize.apply', 'dock.save']) {
+    const result = await fetch(url + '/api/' + name, { method: 'POST' })
+    assert.equal(result.status, 404)
+  }
+  assert.throws(() => createWorkbench({ desktopToken: '<script>' }))
 })

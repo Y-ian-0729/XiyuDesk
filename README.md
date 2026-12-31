@@ -5,13 +5,21 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.2.0 开发版** 新增可选的 Windows 实时模式，支持独立 DSH 项目的多轮追问、执行记录与用量统计。默认启动仍为离线模式，示例和导入记录均不会调用模型。
+**0.3.0 开发版** 新增 Windows 应用库、应用启动、Dock 固定与排序保存、桌面分类预览和撤销。默认离线启动，示例与导入记录均不会调用模型。
 
 ![实时项目总览，使用本地模拟数据](docs/live.png)
 
 ## 启动
 
-需要 Node.js 22.15 或更高版本，建议使用 Node.js 24。浏览器版无需安装依赖。
+### Windows x64 免编译版
+
+从 [GitHub Actions](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/check.yml) 中选择该版本成功的运行记录，在页面下方下载 `XiyuDesk-windows-x64` 构建产物。解压到能看到 `start.cmd` 的目录。需要 Windows 10 22H2 或 Windows 11、[Node.js](https://nodejs.org/) 22.15 或更高版本、[.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) 和 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+
+双击 [`start.cmd`](start.cmd) 即可使用应用库、桌面整理和离线工作台。首次使用无需提供 API 密钥。双击 [`start-live.cmd`](start-live.cmd) 可另外启用 DSH 实时对话。请使用启动脚本打开工作台，`windows/XiyuDesk.exe` 需要启动脚本提供本地服务。
+
+### 从源码启动
+
+需要 Node.js 22.15 或更高版本，建议使用 Node.js 24。浏览器预览无需安装项目依赖。
 
 ```powershell
 git clone https://github.com/Y-ian-0729/XiyuDesk.git
@@ -24,6 +32,27 @@ npm start
 Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
 
 默认打开普通窗口。右键托盘图标可以选择实验性的「固定到桌面」，双击托盘图标恢复窗口。固定模式用于查看，输入前先还原。部分 Explorer 版本可能遮挡固定层。详见 [Windows 宿主](windows/README.md)。
+
+## 应用库与 Dock
+
+![应用库、分类与 Dock，图中为模拟应用及图标](docs/library.png)
+
+1. 点击 Dock 上的四格图标，打开「应用库」。Windows 桌面版读取系统应用文件夹中已注册的传统桌面应用和商店应用。安装新应用后可点「刷新应用」。未注册的便携程序不会自动收录。
+2. 输入名称或选择分类查找应用。默认分类根据应用名称判断。点击应用名下方的分类可调整分组、新建分类或恢复自动分类。修改仅影响汐屿中的分组。
+3. 点击应用图标启动它。点击右上角的加号或将图标拖到「我的 Dock」即可固定。点击移除按钮只会取消固定，应用仍保留在 Windows 中。
+4. 在底部或应用库中拖动已固定的图标可调整顺序。也可用 Tab 选中后按 Alt + ← 或 Alt + → 移动。Dock 最多放置 13 个图标，应用库入口始终保留。「恢复默认」只重置 Dock。
+
+Windows 桌面版将图标顺序、固定应用的标识和分类调整保存在 `%LOCALAPPDATA%\XiyuDesk\dock-v1.json`。应用清单和图标只在内存中使用。独立浏览器版和 DSH 静态插件只提供汐屿内置工具，使用当前站点的本地存储记住 Dock 布局。
+
+## 桌面文件整理
+
+![桌面整理预览，图中为测试文件](docs/organizer.png)
+
+- 从 Dock 或应用库打开「整理桌面」。预览仅列出当前用户桌面顶层可处理的文件。可按分类或单个文件勾选，点击「移动 N 个文件」后才会真正移动。默认全选，操作前请核对清单。
+- 文件保留原名，移动到 `桌面\汐屿整理\分类名`。按扩展名归入文档、表格、演示、图片、音频、视频、压缩包、设计和代码。预览有效期 15 分钟，单次最多列出 1,000 个文件。
+- 只支持本地固定磁盘上的普通目录。跳过文件夹、快捷方式、可执行文件、隐藏或系统文件、只读文件、链接、离线文件和未知格式。遇到目标重名、文件被占用或与预览时不一致时会跳过。使用云同步桌面时，文件移动可能由同步软件同步到其他设备。
+- 点击「撤销上次整理」可按批次依次还原，重启后仍可用。已改动、移走或出现同名冲突的文件会保留待处理记录，解决冲突后可重试。撤销不会删除空目录。
+- 整理日志位于 `%LOCALAPPDATA%\XiyuDesk\Organizer`，含文件名、文件标识和时间等元数据，供撤销与中断恢复使用。日志不包含文件内容。请勿将个人整理日志或应用列表提交到仓库。
 
 ## 实时对话（Windows）
 
@@ -61,8 +90,8 @@ Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`star
 ## 示例与功能边界
 
 - 离线模式的[初始四个项目](docs/overview.png)是合成示例，可试用流程分支、筛选、统计、模拟追问与视图联动。导入后可从左下角在示例和快照之间切换。
-- 拖拽 Dock 图标可以调整顺序。点击音乐图标选择本地音频，关闭面板后可继续播放。其他应用入口用于演示，暂不启动外部程序或移动桌面文件。
-- 真实快照的流程按轮次展示，不能从历史记录可靠还原的并行依赖不会凭空补齐。工具审批回传、桌面文件分类与已有 DSH 会话同步仍在计划中。
+- 点击音乐图标选择本地音频，关闭面板后可继续播放。桌面版在示例、导入、实时三个工作区中都能启动应用和整理真实文件。
+- 真实快照的流程按轮次展示，不能从历史记录可靠还原的并行依赖不会凭空补齐。工具审批回传与已有 DSH 会话同步仍在计划中。
 
 | 流程图 | 会话详情 |
 | --- | --- |
@@ -90,7 +119,10 @@ npm run test:ui
 dotnet restore windows/XiyuDesk.csproj --locked-mode
 dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
 dotnet run --project windows/tests/EndpointTests.csproj -c Release
+./windows/package.ps1
 ```
+
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 8 SDK 环境下生成 `artifacts/XiyuDesk-0.3.0-win-x64.zip`。
 
 ## 开源许可
 

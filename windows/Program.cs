@@ -17,7 +17,9 @@ internal static class Program
             return 2;
         }
 
-        using var window = new Workbench(site);
+        var token = Environment.GetEnvironmentVariable("XIYU_DESKTOP_TOKEN");
+        Environment.SetEnvironmentVariable("XIYU_DESKTOP_TOKEN", null);
+        using var window = new Workbench(site, token);
         Application.Run(window);
         return 0;
     }
@@ -33,9 +35,14 @@ internal sealed class Workbench : Form
     private DesktopLayer? layer;
     private readonly LocalSite site;
 
-    public Workbench(LocalSite site)
+    private readonly string? ticket;
+    private DesktopService? desktop;
+    private ulong navigation;
+
+    public Workbench(LocalSite site, string? token)
     {
         this.site = site;
+        ticket = DesktopRequest.Token(token) ? token : null;
         Text = "汐屿桌面";
         BackColor = Color.FromArgb(10, 23, 43);
         StartPosition = FormStartPosition.CenterScreen;
@@ -74,12 +81,17 @@ internal sealed class Workbench : Form
             if (IsDisposed) return;
             var web = browser.CoreWebView2;
             web.Settings.AreHostObjectsAllowed = false;
-            web.Settings.IsWebMessageEnabled = false;
+            web.Settings.IsWebMessageEnabled = ticket != null;
+            if (ticket != null) web.WebMessageReceived += OnRequest;
             web.Settings.AreDevToolsEnabled = false;
             web.Settings.AreDefaultContextMenusEnabled = false;
             web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.IsGeneralAutofillEnabled = false;
-            web.NavigationStarting += (_, args) => args.Cancel = !site.AllowsResource(args.Uri);
+            web.NavigationStarting += (_, args) =>
+            {
+                args.Cancel = args.Uri != site.Root.AbsoluteUri;
+                if (!args.Cancel) navigation = args.NavigationId;
+            };
             web.FrameNavigationStarting += (_, args) => args.Cancel = true;
             web.NewWindowRequested += (_, args) => args.Handled = true;
             web.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
@@ -107,6 +119,24 @@ internal sealed class Workbench : Form
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
+    }
+
+    private async void OnRequest(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (IsDisposed || Disposing) return;
+        var page = navigation;
+        try
+        {
+            var request = DesktopRequest.Read(args.WebMessageAsJson, args.Source, site, ticket);
+            if (request == null) return;
+            if (layer != null && request.Method is not ("dock.load" or "apps.list" or "apps.icon")) return;
+            desktop ??= new DesktopService();
+            var reply = await desktop.Handle(request);
+            if (!IsDisposed && !Disposing && navigation == page && browser.CoreWebView2?.Source == site.Root.AbsoluteUri)
+                browser.CoreWebView2.PostWebMessageAsJson(reply);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or
+            System.Runtime.InteropServices.COMException) { }
     }
 
     private void Pin()
@@ -148,6 +178,7 @@ internal sealed class Workbench : Form
     {
         if (disposing)
         {
+            desktop?.Dispose();
             tray.Dispose();
             menu.Dispose();
         }

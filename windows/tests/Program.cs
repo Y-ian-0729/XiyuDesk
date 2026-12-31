@@ -32,3 +32,7 @@ Check(!site.AllowsResource(blob), "blob navigation");
 Check(!site.AllowsResource(blob.Replace("51632", "51633"), true), "cross-origin blob");
 Check(!site.AllowsResource("blob:" + root + "invalid", true), "non-UUID blob");
 Console.WriteLine($"Passed {count} endpoint checks.");
+
+DesktopChecks.Run(site);
+CatalogChecks.Run();
+OrganizerChecks.Run();

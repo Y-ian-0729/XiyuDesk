@@ -1,6 +1,7 @@
 import { live, setup, createProject, liveComposer, sendLive, endProject, liveGraph } from './live.js'
 import { liveDashboard } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
+import { createDesktop } from './desktop.js'
 import { openMusic } from './music.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
 const $ = (s) => document.querySelector(s),
@@ -1451,41 +1452,16 @@ function showOptions(which, p) {
       .join('') + '<div class="muted small" style="padding:10px 14px">仅用于本项目的界面演示。</div>',
   )
 }
-const apps = [
-  ['应用库', 'home', '#4b607c', '#273c56'],
-  ['DSH', 'dsh', '#36acff', '#365ae3'],
-  ['文件', 'folder', '#ffd071', '#ec8e31'],
-  ['聊天', 'chat', '#41dea0', '#0ab963'],
-  ['浏览器', 'world', '#7cbcff', '#1269ea'],
-  ['笔记', 'pen', '#aa91fc', '#5943d8'],
-  ['开发工具', 'term', '#5d758e', '#273c56'],
-  ['整理桌面', 'model', '#40758a', '#1a4758'],
-  ['音乐', 'music', '#ff9383', '#e92957'],
-]
-let order = apps.map((_, i) => i),
-  dragged = null
-function appicon(i, drag = true) {
-  const [name, ico, a, b] = apps[i]
-  return (
-    '<button class="appIcon ' +
-    (i === 1 && drag ? 'active' : '') +
-    '" data-app="' +
-    i +
-    '" draggable="' +
-    drag +
-    '" title="' +
-    name +
-    '" aria-label="' +
-    name +
-    '" style="--c1:' +
-    a +
-    ';--c2:' +
-    b +
-    '">' +
-    (i === 1 ? mark(32) : icon(ico, 27, 1.9)) +
-    '</button>'
-  )
-}
+const desktopTools = createDesktop({
+  modal,
+  notify,
+  dismiss,
+  icon,
+  mark,
+  esc,
+  redraw: dock,
+  onTool: openApp,
+})
 function updateTime() {
   const now = new Date()
   $('#desk-date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
@@ -1502,41 +1478,14 @@ function dock() {
         ? '本地快照　·　仅本页可见'
         : '示例项目　·　未连接 DSH') +
     '</span><div id="dock" class="row">' +
-    order.map((a, i) => (i === 1 || i === 7 ? '<i class="split"></i>' : '') + appicon(a)).join('') +
+    desktopTools.dockHTML() +
     '</div><div class="row" style="gap:18px"><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
   updateTime()
 }
 function openApp(i) {
   dismiss()
-  if (!i) {
-    modal(
-      '应用库',
-      '<div class="appGrid">' +
-        apps
-          .slice(1)
-          .map((e, k) => '<div>' + appicon(k + 1, false) + e[0] + '</div>')
-          .join('') +
-        '</div>',
-      '<button class="btn" data-act="resetDock">恢复 Dock 顺序</button>',
-    )
-    return
-  }
-  if (i === 1) {
-    navigate(-1)
-    return
-  }
-  if (inLibrary() && i === 2) {
-    act('import')
-    return
-  }
-  if (inLibrary() && ![3, 8].includes(i)) {
-    notify('此入口仅用于示例工作区。')
-    return
-  }
-  if (i === 2 || i === 7) {
-    navigate(1)
-    return
-  }
+  if (i === 1) return navigate(-1)
+  if (i === 2) return act('import')
   if (i === 3) {
     if (isLive() && !projects.length) return act('newLive')
     if (current < 0) navigate(0)
@@ -1544,19 +1493,7 @@ function openApp(i) {
     $('#draft').focus()
     return
   }
-  if (i === 5) {
-    navigate(3)
-    return
-  }
-  if (i === 6) {
-    navigate(2)
-    return
-  }
-  if (i === 8) {
-    openMusic(modal)
-    return
-  }
-  notify('这是桌面演示，不会启动外部浏览器。')
+  if (i === 8) openMusic(modal)
 }
 function act(key) {
   const p = projects[current],
@@ -1692,11 +1629,6 @@ function act(key) {
       p.focus = -1
       project()
       break
-    case 'resetDock':
-      order = apps.map((_, i) => i)
-      dock()
-      dismiss()
-      break
   }
 }
 root.addEventListener('click', (e) => {
@@ -1710,7 +1642,7 @@ root.addEventListener('click', (e) => {
   if (eventActions(d, el)) return
   if (d.act) return act(d.act)
   if (d.proj !== undefined) return navigate(+d.proj)
-  if (d.app !== undefined) return openApp(+d.app)
+  if (d.app !== undefined) return desktopTools.launch(d.app)
   if (d.time !== undefined) {
     week = !!+d.time
     dashboard()
@@ -1799,37 +1731,9 @@ document.addEventListener('keydown', (e) => {
     btns[(idx + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus()
   }
 })
-foot.addEventListener('dragstart', (e) => {
-  const a = e.target.closest('[data-app]')
-  if (!a) return
-  dragged = +a.dataset.app
-  e.dataTransfer.setData('text/plain', String(dragged))
-  e.dataTransfer.effectAllowed = 'move'
-  a.classList.add('drag')
-})
-foot.addEventListener('dragover', (e) => {
-  const a = e.target.closest('[data-app]')
-  if (dragged === null || !a) return
-  e.preventDefault()
-  foot.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop'))
-  a.classList.add('drop')
-})
-foot.addEventListener('drop', (e) => {
-  const a = e.target.closest('[data-app]')
-  if (dragged === null || !a) return
-  e.preventDefault()
-  const k = order.indexOf(+a.dataset.app)
-  order.splice(order.indexOf(dragged), 1)
-  order.splice(k, 0, dragged)
-  dragged = null
-  dock()
-})
-foot.addEventListener('dragend', () => {
-  dragged = null
-  dock()
-})
 addEventListener('resize', () => {
   if (current < 0) dashboard()
 })
 navigate(-1)
 dock()
+void desktopTools.start()

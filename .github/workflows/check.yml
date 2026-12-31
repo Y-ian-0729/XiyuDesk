@@ -34,3 +34,10 @@ jobs:
       - run: dotnet restore windows/XiyuDesk.csproj --locked-mode
       - run: dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
       - run: dotnet run --project windows/tests/EndpointTests.csproj -c Release
+      - run: ./windows/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XiyuDesk-windows-x64
+          path: artifacts/XiyuDesk-*-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
