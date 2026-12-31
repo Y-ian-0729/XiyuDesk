@@ -1,0 +1,172 @@
+.live-welcome {
+  height: 682px;
+  padding: 0 5% 46px;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background:
+    radial-gradient(ellipse 45% 50% at 72% 34%, #11739a42, transparent),
+    linear-gradient(132deg, #112d45f2, #0e1c35ee 70%);
+}
+.live-intro {
+  display: grid;
+  grid-template-columns: 1fr 50%;
+  align-items: center;
+}
+.live-intro h2 {
+  font-size: 39px;
+  letter-spacing: -1px;
+}
+.live-intro p {
+  margin: 18px 0 32px;
+  line-height: 1.95;
+  font-size: 18px;
+  color: #bfd1e6;
+}
+.live-intro .btn {
+  padding: 14px 23px;
+  font-size: 18px;
+}
+.live-illustration {
+  width: 100%;
+  max-height: 420px;
+  background: radial-gradient(#6be3ff27 1px, transparent 1px) center / 18px 18px;
+  mask-image: radial-gradient(ellipse, #000 60%, transparent 86%);
+}
+.live-notes {
+  border-top: 1px solid var(--hair);
+  padding-top: 34px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5%;
+}
+.live-notes svg {
+  color: var(--blue);
+}
+.live-notes p {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.8;
+  margin-top: 10px;
+}
+.live-stats {
+  display: grid;
+  height: 242px;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 22px;
+  margin-bottom: 22px;
+}
+.live-stats .trend {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.live-stats .trend .row:last-child .dot:not(.blue) {
+  color: var(--lilac);
+}
+.live-bar {
+  display: flex;
+  border-radius: 12px;
+  background: #293e5a;
+  height: 14px;
+  overflow: hidden;
+}
+.live-bar i {
+  background: var(--blue);
+}
+.live-bar i + i {
+  background: var(--lilac);
+}
+.live-rounds {
+  display: flex;
+  gap: 8%;
+  align-items: center;
+}
+.live-rounds .row {
+  color: var(--muted);
+  font-size: 16px;
+  margin-top: 14px;
+}
+.live-rounds b {
+  color: #f2f7ff;
+  font-size: 19px;
+}
+.live-ring {
+  position: relative;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  width: 45%;
+  max-width: 185px;
+  aspect-ratio: 1;
+}
+.live-ring b {
+  font-size: 34px;
+}
+.live-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+.live-projects {
+  display: flex;
+  flex-direction: column;
+  height: 418px;
+}
+.live-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 147px;
+  gap: 16px;
+  margin: 14px -8px -8px;
+  padding: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #426082 transparent;
+}
+.live-card {
+  display: grid;
+  gap: 13px;
+  text-align: left;
+  padding: 19px 22px;
+  background: #18304a85;
+  border: 1px solid var(--hair);
+  border-radius: 18px;
+}
+.live-card:hover {
+  background: #203d59b0;
+  border-color: color-mix(in srgb, var(--p) 53%, transparent);
+}
+.live-card > .row,
+.live-card .grow {
+  min-width: 0;
+}
+.live-card b {
+  display: block;
+  font-size: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-card .live-bar {
+  height: 6px;
+}
+.live-stats.live-few,
+.live-few + .live-projects {
+  height: 330px;
+}
+.live-few .panel {
+  padding-block: 42px;
+}
+.live-few .live-ring {
+  max-width: 225px;
+}
+.live-few + .live-projects .live-cards {
+  grid-auto-rows: 222px;
+}
+.live-few + .live-projects .live-card {
+  padding: 28px;
+  gap: 16px;
+}
+.live-card:only-child {
+  grid-column: 1 / -1;
+}

@@ -15,7 +15,7 @@ export async function addFiles(library, files, palette) {
       const { events, summary, ...data } = session
       library.projects.push({
         ...data,
-        imported: true,
+        recorded: true,
         name: session.title,
         ico: 'doc',
         c: palette[i % palette.length],

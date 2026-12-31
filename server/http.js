@@ -1,12 +1,20 @@
 import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { liveApi } from './live.js'
 import { routes } from './assets.js'
 
-export function createWorkbench() {
-  const app = routes('/')
-  return createServer((req, res) => {
+export function createWorkbench(options = {}) {
+  const nonce = options.live ? randomBytes(32).toString('hex') : null
+  const api = nonce ? liveApi(nonce, options.live) : null
+  const app = routes('/', nonce)
+  const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)
       res.end()
+      return
+    }
+    if (api && ['/api/live/turn', '/api/live/stop'].includes(req.url)) {
+      api.handle(req, res, req.url).catch(() => res.destroy())
       return
     }
     const handler = app.get(req.url.split('?')[0])
@@ -17,4 +25,11 @@ export function createWorkbench() {
     }
     handler(req, res)
   })
+  if (api) server.once('close', () => void api.close())
+  server.shutdown = async () => {
+    server.close()
+    await api?.close()
+    server.closeAllConnections()
+  }
+  return server
 }

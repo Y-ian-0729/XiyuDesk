@@ -77,6 +77,8 @@ test('only allowlisted static GET and HEAD requests reach the loopback app', asy
   await res.text()
   assert.equal((await fetch(base + '/app.js', { method: 'HEAD' })).status, 200)
   assert.equal((await fetch(base + '/server/plugin.js')).status, 404)
+  assert.equal((await fetch(base + '/api/live/turn', { method: 'POST' })).status, 404)
+  assert.doesNotMatch(await (await fetch(base)).text(), /xiyu-live/)
   assert.equal((await fetch(base + '/', { method: 'POST' })).status, 405)
   const code = await new Promise((resolve, reject) => {
     const req = request(base, { headers: { host: 'example.invalid' } }, (res) => {

@@ -7,10 +7,15 @@ const messageText = (blocks) =>
         .join('\n')
         .trim()
     : ''
+const clockFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
 function clock(time) {
   const date = new Date(time)
   if (!Number.isFinite(time) || !Number.isFinite(date.getTime())) return '—'
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return clockFormat.format(date)
 }
 const endLabels = {
   completed: '已完成',
@@ -37,6 +42,15 @@ export function parseSession(text) {
   }
   const header = read(lines.shift(), 1)
   if (header?.type !== 'session') throw new Error('缺少 DSH 会话头。请选择 /export 导出的原始记录。')
+  function* records() {
+    for (const [index, line] of lines.entries()) {
+      if (line.trim()) yield read(line, index + 2)
+    }
+  }
+  return projectEvents(records())
+}
+
+export function projectEvents(records, live = false) {
   const events = [],
     turns = [],
     tools = new Map()
@@ -55,9 +69,7 @@ export function parseSession(text) {
     if (events.length >= 5000) throw new Error('单次最多显示 5,000 条消息。请导入较短的会话。')
     events.push([clock(time), kind, turn.number - 1, body, hint, detail])
   }
-  for (const [index, line] of lines.entries()) {
-    if (!line.trim()) continue
-    const event = read(line, index + 2)
+  for (const event of records) {
     if (!event || typeof event.type !== 'string') continue
     const { type, time, surfaceOp } = event,
       data = event.data ?? {}
@@ -70,7 +82,13 @@ export function parseSession(text) {
         add(time, 'plan', '开始第 ' + turn.number + ' 轮', '', '收到新一轮任务。')
         break
       case 'step/start':
-        add(time, 'plan', '开始模型步骤', '执行记录', '模型调用与工具执行已开始。')
+        add(
+          time,
+          'plan',
+          '开始模型步骤',
+          '执行记录',
+          live ? '模型正在处理这轮请求。' : '模型调用与工具执行已开始。',
+        )
         break
       case 'step/end':
         add(time, 'ok', '模型步骤结束', '执行记录', '已收到步骤结束事件。')
@@ -100,6 +118,7 @@ export function parseSession(text) {
         const u = data.usage
         if (u && [u.inputTokens, u.outputTokens].every((t) => Number.isSafeInteger(t) && t >= 0)) {
           usage ??= { input: 0, output: 0 }
+          if (turn) turn.tokens = (turn.tokens ?? 0) + u.inputTokens + u.outputTokens
           usage.input += u.inputTokens
           usage.output += u.outputTokens
         }
@@ -142,7 +161,7 @@ export function parseSession(text) {
           reason === 'completed' ? 'end' : 'info',
           '本轮结束',
           label,
-          '导出记录中的结束状态为「' + label + '」。',
+          '本轮状态为「' + label + '」。',
         )
         turn.state = Object.hasOwn(endLabels, reason) ? reason : 'unknown'
         break
@@ -160,7 +179,9 @@ export function parseSession(text) {
       t.tools ? 'term' : 'chat',
       t.state === 'completed' ? 2 : t.state === 'unknown' ? 3 : 0,
       endLabels[t.state] ?? '未记录结束',
-      [t.prompt, t.last, '工具调用 ' + t.tools + ' 次'].filter(Boolean).join('\n'),
+      [t.prompt, t.last, live && !t.tools ? '' : '工具调用 ' + t.tools + ' 次']
+        .filter(Boolean)
+        .join('\n'),
     ])
   for (const row of events) row[2] = Math.max(-1, row[2] - offset)
   const last = turns.at(-1)
@@ -176,6 +197,7 @@ export function parseSession(text) {
     usage,
     events,
     nodes,
-    summary: answer || '导出中没有可展示的助手文本。',
+    rounds: turns.slice(offset).map(({ number, prompt, tokens }) => ({ number, prompt, tokens })),
+    summary: answer || (live ? '' : '导出中没有可展示的助手文本。'),
   }
 }

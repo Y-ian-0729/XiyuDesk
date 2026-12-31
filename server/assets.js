@@ -4,6 +4,10 @@ const types = { css: 'text/css', js: 'text/javascript', html: 'text/html' }
 const names = [
   'index.html',
   'app.js',
+  'live.js',
+  'live.css',
+  'live-dashboard.js',
+  'live-dashboard.css',
   'library.js',
   'sessions.js',
   'archive.js',
@@ -16,10 +20,15 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'"
 
 // Only these public assets can be served. Never resolve URLs against the filesystem.
-export function routes(base) {
+export function routes(base, nonce) {
+  const csp = nonce ? policy.replace("connect-src 'none'", "connect-src 'self'") : policy
   const entries = new Map()
   for (const name of names) {
-    const buffer = readFileSync(new URL('../web/' + name, import.meta.url))
+    let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
+    if (nonce && name === 'index.html')
+      buffer = Buffer.from(
+        buffer.toString().replace('<head>', '<head><meta name="xiyu-live" content="' + nonce + '">'),
+      )
     const type = types[name.split('.').at(-1)]
     entries.set(base + (name === 'index.html' ? '' : name), (req, res) => {
       if (!['GET', 'HEAD'].includes(req.method)) {
@@ -33,7 +42,7 @@ export function routes(base) {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': policy,
+        'Content-Security-Policy': csp,
       })
       res.end(req.method === 'HEAD' ? undefined : buffer)
     })

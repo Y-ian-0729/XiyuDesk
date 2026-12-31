@@ -1,3 +1,5 @@
+import { live, setup, createProject, liveComposer, sendLive, endProject, liveGraph } from './live.js'
+import { liveDashboard } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
 import { openMusic } from './music.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
@@ -125,9 +127,10 @@ let current = -1,
 
 const sample = sampleWorkspace(hue)
 let archive = emptyLibrary()
-let { projects, content, sessions } = sample
-const graphData = (p, i) => (p.imported ? p.nodes : sample.graphData(p, i))
-const imported = () => projects !== sample.projects
+let { projects, content, sessions } = live ?? sample
+const isLive = () => projects === live?.projects
+const graphData = (p, i) => (p.recorded ? p.nodes : sample.graphData(p, i))
+const inLibrary = () => projects !== sample.projects
 function selectWorkspace(lib) {
   projects = lib.projects
   content = lib.content
@@ -152,7 +155,7 @@ $('#import-log').addEventListener('change', async (e) => {
 })
 function dropNotes() {
   archive = emptyLibrary()
-  selectWorkspace(sample)
+  selectWorkspace(live ?? sample)
 }
 function appendNote(p, text) {
   const a = sessions[current]
@@ -197,9 +200,15 @@ function renderSide() {
     icon('home', 22) +
     '项目总览</button><div class="row group">我的项目 <span class="number">' +
     projects.length +
-    '</span><i class="grow"></i><button data-act="import" class="chip import" title="导入 DSH 导出包">' +
-    icon('plus', 15) +
-    '导入</button><button data-act="search" class="iconBtn" aria-label="搜索项目">' +
+    '</span><i class="grow"></i>' +
+    (isLive()
+      ? '<button data-act="newLive" class="chip import">' +
+        icon('plus', 15) +
+        '新建</button><button data-act="import" class="chip import">导入</button>'
+      : '<button data-act="import" class="chip import" title="导入 DSH 导出包">' +
+        icon('plus', 15) +
+        '导入</button>') +
+    '<button data-act="search" class="iconBtn" aria-label="搜索项目">' +
     icon(searchOn ? 'x' : 'search', 19) +
     '</button></div>' +
     (searchOn
@@ -247,13 +256,26 @@ function renderList() {
   })
   $('#plist').innerHTML =
     rows ||
-    '<div class="empty">没有匹配的项目<button class="chip" data-act="clear">清除筛选</button></div>'
+    (isLive() && !projects.length
+      ? '<div class="live-empty">新建项目后，可在这里切换对话和查看进度。</div>'
+      : '<div class="empty">没有匹配的项目<button class="chip" data-act="clear">清除筛选</button></div>')
+  if (live) {
+    const btn = (key, label, selected) =>
+      '<button data-act="' + key + '" aria-pressed="' + selected + '">' + label + '</button>'
+    $('#sideFooter').innerHTML =
+      '<div class="live-tabs">' +
+      btn('goLive', '实时', isLive()) +
+      (archive.projects.length ? btn('goArchive', '已导入', projects === archive.projects) : '') +
+      btn('goSample', '示例', !inLibrary()) +
+      '</div>'
+    return
+  }
   if (archive.projects.length) {
     $('#sideFooter').innerHTML =
       '<div id="local-source"><span class="muted small">' +
-      (imported() ? '本地会话' : '示例项目') +
+      (inLibrary() ? '本地会话' : '示例项目') +
       '</span><button data-act="switch">' +
-      (imported() ? '切换到示例' : '返回导入记录') +
+      (inLibrary() ? '切换到示例' : '返回导入记录') +
       '</button></div>'
     return
   }
@@ -273,7 +295,11 @@ function renderList() {
 }
 
 function dashboard() {
-  if (imported()) {
+  if (isLive()) {
+    main.innerHTML = liveDashboard(projects, esc, fmt, icon)
+    return
+  }
+  if (inLibrary()) {
     main.innerHTML = archiveDashboard(projects, esc, fmt, icon)
     return
   }
@@ -559,8 +585,13 @@ function plot(iTotal, oTotal) {
 }
 
 function nodeGraph(p, i) {
+  if (p.live && !p.max)
+    return (
+      '<div class="live-first">' + icon('flow', 31) + '发送消息后，每轮对话将成为一个流程节点。</div>'
+    )
+  if (p.live) return liveGraph(p, icon, esc, fmt, colorState)
   const nodes = graphData(p, i),
-    fork = !p.imported && i === 0
+    fork = !p.recorded && i === 0
   const xy = fork
     ? [
         [8, 50],
@@ -661,7 +692,7 @@ function summary(p, i) {
   const last = p.log.filter((r) => !r.custom).at(-1),
     message = hasNode ? nd[4] : last ? last.answer : data.summary
   const title =
-    p.imported && !hasNode
+    p.recorded && !hasNode
       ? '最近的助手回复'
       : hasNode
         ? nd[0] + ' · 步骤详情'
@@ -767,7 +798,7 @@ function navHeader(p) {
     dot(colorState[p.state]) +
     esc(p.status ?? states[p.state]) +
     '</span></div><div class="row" style="gap:23px"><span class="caption">' +
-    (p.imported
+    (p.recorded
       ? p.usage
         ? fmt(p.usage.input + p.usage.output) + ' Tokens'
         : '无用量记录'
@@ -779,7 +810,8 @@ function navHeader(p) {
   )
 }
 function composer(p, compact) {
-  if (p.imported) return localComposer(icon, compact)
+  if (p.live) return liveComposer(p, compact, icon)
+  if (p.recorded) return localComposer(icon, compact)
   const step = p.focus < 0 ? '' : graphData(p, current)[p.focus][0]
   const sample =
     '<button class="textbtn" data-act="sample" style="color:var(--blue)">' +
@@ -905,7 +937,7 @@ function drawLine(e, idx, p, i) {
       '<span class="aiMark">' +
       mark(22) +
       '</span><div class="row byline"><b>' +
-      (p.imported ? '助手' : 'DeepSeek') +
+      (p.recorded && !p.live ? '助手' : 'DeepSeek') +
       '</b>' +
       a +
       rowTime +
@@ -997,7 +1029,7 @@ function drawLine(e, idx, p, i) {
     '</article>'
   )
 }
-const initialCount = sessions.map((s) => s.length)
+const initialCount = sample.sessions.map((s) => s.length)
 
 function visibleMessages(i, p) {
   const search = p.term.toLowerCase().trim(),
@@ -1005,11 +1037,11 @@ function visibleMessages(i, p) {
   sessions[i].forEach((e, j) => {
     const [time, kind, step, name, hint, detail, f] = e,
       proc = !!progressNames[kind]
-    if (p.category === 3 && p.imported && kind !== 'ai') return
+    if (p.category === 3 && p.recorded && kind !== 'ai') return
     if (
       (p.category === 1 && proc) ||
       (p.category === 2 && !proc) ||
-      (p.category === 3 && !p.imported && !(kind === 'write' || kind === 'diff' || kind === 'answer'))
+      (p.category === 3 && !p.recorded && !(kind === 'write' || kind === 'diff' || kind === 'answer'))
     )
       return
     const values = [
@@ -1036,7 +1068,13 @@ function paintThread(reset = false) {
   const before = reset ? 0 : p.threadTop
   log.innerHTML =
     a.map((k) => drawLine(sessions[i][k], k, p, i)).join('') ||
-    '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>'
+    (p.live && !p.max
+      ? '<div class="live-first">' +
+        mark(50) +
+        '<h2>' +
+        (p.closed ? '会话已结束' : '开始一段新对话') +
+        '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
+      : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
   if ($('#hits8')) $('#hits8').textContent = a.length + ' 条匹配'
   const exp = $('[data-act="expandAll8"]')
   const items = a.filter((k) => progressNames[sessions[i][k][1]])
@@ -1077,7 +1115,7 @@ function renderConversation(p, i) {
     icon(g, 19) +
     '</button>'
   const full = root.classList.contains('reading')
-  const filters = ['全部', '对话', '过程', p.imported ? '回复' : '成果']
+  const filters = ['全部', '对话', '过程', p.recorded ? '回复' : '成果']
     .map(
       (f, j) =>
         '<button data-cat="' +
@@ -1100,8 +1138,8 @@ function renderConversation(p, i) {
       icon('x', 17) +
       '</button></div>'
     : ''
-  const ask = p.imported ? null : p.rev && i < 2 ? null : i === 0 ? 3 : i === 1 ? 2 : i === 2 ? 2 : null
-  let hint = p.imported
+  const ask = p.recorded ? null : p.rev && i < 2 ? null : i === 0 ? 3 : i === 1 ? 2 : i === 2 ? 2 : null
+  let hint = p.recorded
     ? '最新消息'
     : ask === null
       ? '查看最新结论'
@@ -1114,7 +1152,7 @@ function renderConversation(p, i) {
     ' 条消息</span>' +
     (full
       ? '<span class="badge" style="--p:var(--orange);font-size:14px">' +
-        (p.imported ? '本地快照' : '本地演示') +
+        (p.live ? '实时项目' : p.recorded ? '本地快照' : '本地演示') +
         '</span>'
       : '') +
     '<div class="grow"></div><div class="row convoFilters">' +
@@ -1131,7 +1169,7 @@ function renderConversation(p, i) {
     '</div></div>' +
     '<div class="task8 row"><button class="chip" data-view="flow" title="查看流程图">' +
     icon('flow', 17) +
-    (p.imported
+    (p.recorded
       ? '已完成 ' + p.done + ' / ' + p.max + ' 轮'
       : '已完成 ' + p.done + ' / ' + p.max + ' 步') +
     '</button>' +
@@ -1160,7 +1198,7 @@ function project() {
       : '<div class="detail"><section class="surface graph"><div class="row sb"><div class="row"><h2>任务流程</h2><span class="caption"> /　' +
         esc(p.title) +
         '</span></div><div class="row"><span class="caption">' +
-        (p.imported
+        (p.recorded
           ? p.max > 4
             ? '最近 4 轮 · 共 ' + p.max + ' 轮'
             : '共 ' + p.max + ' 轮'
@@ -1175,7 +1213,7 @@ function project() {
         composer(p, false) +
         '</div>')
   $('#draft').value = p.draft
-  $('#send').disabled = !p.draft.trim()
+  $('#send').disabled = !!(p.busy || p.closed || !p.draft.trim())
   if (thread) {
     paintThread()
     $('#log8').onscroll = syncScroll
@@ -1185,7 +1223,7 @@ function jumpToStep(step) {
   const i = current,
     p = projects[i],
     rows = sessions[i]
-  if (step === -1 && p.imported) {
+  if (step === -1 && p.recorded) {
     switchView('detail', rows.length - 1)
     return
   }
@@ -1305,13 +1343,41 @@ function navigate(i) {
   if (i < 0) dashboard()
   else project()
 }
+// A background project should never replace the active conversation or steal focus.
+let composing = false
+root.addEventListener('compositionstart', () => {
+  composing = true
+})
+root.addEventListener('compositionend', () => {
+  composing = false
+  const p = projects[current]
+  if (p?.live) requestAnimationFrame(() => refreshLive(p))
+})
+function refreshLive(p) {
+  if (!isLive()) return
+  renderList()
+  if (current < 0) return dashboard()
+  if (p !== projects[current] || composing) return
+  const el = document.activeElement
+  const keep = el.id === 'draft' || el.id === 'threadSearch'
+  const selection = keep ? [el.selectionStart, el.selectionEnd, el.scrollTop] : null
+  project()
+  if (keep) {
+    const target = $('#' + el.id)
+    target?.focus({ preventScroll: true })
+    target?.setSelectionRange(selection[0], selection[1])
+    if (target) target.scrollTop = selection[2]
+  }
+}
+
 function send() {
   if (current < 0) return
   let p = projects[current],
     data = content[current],
     text = p.draft.trim()
   if (!text) return
-  if (p.imported) return appendNote(p, text)
+  if (p.live) return sendLive(p, refreshLive, notify)
+  if (p.recorded) return appendNote(p, text)
   const custom = text !== data.example,
     step = p.focus < 0 ? '' : graphData(p, current)[p.focus][0]
   if (!custom) {
@@ -1429,9 +1495,12 @@ setInterval(updateTime, 15000)
 function dock() {
   foot.innerHTML =
     '<span class="row demo">' +
-    dot('var(--orange)') +
-    '' +
-    (imported() ? '本地快照　·　仅本页可见' : '示例项目　·　未连接 DSH') +
+    dot(isLive() ? 'var(--mint)' : 'var(--orange)') +
+    (isLive()
+      ? '实时模式　·　仅对话'
+      : inLibrary()
+        ? '本地快照　·　仅本页可见'
+        : '示例项目　·　未连接 DSH') +
     '</span><div id="dock" class="row">' +
     order.map((a, i) => (i === 1 || i === 7 ? '<i class="split"></i>' : '') + appicon(a)).join('') +
     '</div><div class="row" style="gap:18px"><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
@@ -1456,11 +1525,11 @@ function openApp(i) {
     navigate(-1)
     return
   }
-  if (imported() && i === 2) {
+  if (inLibrary() && i === 2) {
     act('import')
     return
   }
-  if (imported() && ![3, 8].includes(i)) {
+  if (inLibrary() && ![3, 8].includes(i)) {
     notify('此入口仅用于示例工作区。')
     return
   }
@@ -1469,6 +1538,7 @@ function openApp(i) {
     return
   }
   if (i === 3) {
+    if (isLive() && !projects.length) return act('newLive')
     if (current < 0) navigate(0)
     switchView('detail')
     $('#draft').focus()
@@ -1495,8 +1565,49 @@ function act(key) {
     case 'home':
       navigate(-1)
       break
+    case 'goLive':
+      return selectWorkspace(live)
+    case 'goSample':
+      return selectWorkspace(sample)
+    case 'goArchive':
+      return selectWorkspace(archive)
+    case 'newLive':
+      if (!live) return
+      if (live.projects.length >= 16)
+        return notify('每页最多 16 个实时项目。刷新会清空所有项目，请先保存需要的内容。')
+      modal(
+        '新建实时项目',
+        setup,
+        '<div class="row"><button class="btn cta" data-act="createLive">创建项目</button><button class="btn" data-act="close">取消</button></div>',
+      )
+      $('#live-name').focus()
+      break
+    case 'createLive': {
+      const name = $('#live-name').value.trim()
+      if (!name) {
+        $('#live-name').focus()
+        return notify('请输入项目名称。')
+      }
+      const i = live.projects.length
+      createProject(name, $('#live-model').value, hue[i % hue.length])
+      if (!isLive()) selectWorkspace(live)
+      navigate(i)
+      $('#draft').focus()
+      break
+    }
+    case 'stopLive':
+      modal(
+        '结束这个会话？',
+        '正在进行的请求将停止。本页保留消息和用量，结束后无法继续追问。已产生的 API 用量仍可能计费。',
+        '<div class="row"><button class="btn" data-act="close">取消</button><button class="btn cta" data-act="confirmStop">结束会话</button></div>',
+      )
+      break
+    case 'confirmStop':
+      dismiss()
+      endProject(p, refreshLive)
+      break
     case 'switch':
-      selectWorkspace(imported() ? sample : archive)
+      selectWorkspace(inLibrary() ? sample : archive)
       break
     case 'import':
       modal(
@@ -1634,7 +1745,7 @@ root.addEventListener('input', (e) => {
     let p = projects[current],
       before = !!p.draft
     p.draft = e.target.value
-    $('#send').disabled = !p.draft.trim()
+    $('#send').disabled = !!(p.busy || p.closed || !p.draft.trim())
     if (before !== !!p.draft) renderList()
   }
   if (e.target.id === 'threadSearch') {
@@ -1648,6 +1759,10 @@ root.addEventListener('input', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return
+  if (e.key === 'Enter' && e.target.id === 'live-name') {
+    e.preventDefault()
+    return act('createLive')
+  }
   if (
     (e.ctrlKey || e.metaKey) &&
     e.key.toLowerCase() === 'f' &&

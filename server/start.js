@@ -2,7 +2,25 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createWorkbench } from './http.js'
 
-const app = createWorkbench()
+const live = process.argv.includes('--live')
+if (live && !process.env.DEEPSEEK_API_KEY?.trim()) {
+  console.error('请设置 DEEPSEEK_API_KEY，或双击 start-live.cmd 在本机输入密钥。')
+  process.exit(1)
+}
+const app = createWorkbench({
+  live: live
+    ? { apiKey: process.env.DEEPSEEK_API_KEY.trim(), installDir: process.env.XIYU_DSH_DIR }
+    : null,
+})
+// The Windows host and build tools should never inherit the provider key.
+delete process.env.DEEPSEEK_API_KEY
+let child
+function stop() {
+  child?.kill()
+  void app.shutdown()
+}
+process.once('SIGINT', stop)
+process.once('SIGTERM', stop)
 const native = process.argv.includes('--desktop')
 const port = Number(process.env.XIYU_PORT ?? (native ? 0 : 47185))
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid XIYU_PORT')
@@ -13,8 +31,9 @@ app.on('error', (err) => {
 app.listen(port, '127.0.0.1', () => {
   const url = 'http://127.0.0.1:' + app.address().port + '/'
   console.log('汐屿桌面  ' + url)
+  if (live) console.log('实时模式已开启。发送消息可能产生 API 费用，请勿共享或转发本机端口。')
   if (!native) return
-  const child = spawn('dotnet', ['run', '--project', 'windows/XiyuDesk.csproj', '--', url], {
+  child = spawn('dotnet', ['run', '--project', 'windows/XiyuDesk.csproj', '--', url], {
     cwd: fileURLToPath(new URL('../', import.meta.url)),
     stdio: 'inherit',
     windowsHide: true,
@@ -22,14 +41,10 @@ app.listen(port, '127.0.0.1', () => {
   child.once('error', (err) => {
     console.error(err.message)
     process.exitCode = 1
-    app.close()
+    void app.shutdown()
   })
   child.once('exit', (code) => {
     process.exitCode = code ?? 1
-    app.close()
-  })
-  process.once('SIGINT', () => {
-    child.kill()
-    app.close()
+    void app.shutdown()
   })
 })
