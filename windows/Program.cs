@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -18,8 +19,10 @@ internal static class Program
         }
 
         var token = Environment.GetEnvironmentVariable("XIYU_DESKTOP_TOKEN");
+        var syncToken = Environment.GetEnvironmentVariable("XIYU_SYNC_TOKEN");
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_TOKEN", null);
-        using var window = new Workbench(site, token);
+        Environment.SetEnvironmentVariable("XIYU_SYNC_TOKEN", null);
+        using var window = new Workbench(site, token, syncToken);
         Application.Run(window);
         return 0;
     }
@@ -28,7 +31,9 @@ internal static class Program
 internal sealed class Workbench : Form
 {
     private readonly WebView2 browser = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
-    private readonly ToolStripMenuItem attach = new("固定到桌面（实验）") { Enabled = false };
+    private readonly ToolStripMenuItem attach = new("固定到桌面并交互") { Enabled = false };
+    private readonly ToolStripMenuItem pause = new("暂时显示桌面图标") { Visible = false };
+    private readonly System.Windows.Forms.Timer layoutTimer = new() { Interval = 2000 };
     private readonly ToolStripMenuItem detach = new("还原普通窗口") { Enabled = false };
     private readonly ContextMenuStrip menu = new();
     private readonly NotifyIcon tray;
@@ -36,13 +41,15 @@ internal sealed class Workbench : Form
     private readonly LocalSite site;
 
     private readonly string? ticket;
+    private readonly string? sessionKey;
     private DesktopService? desktop;
     private ulong navigation;
 
-    public Workbench(LocalSite site, string? token)
+    public Workbench(LocalSite site, string? token, string? syncToken = null)
     {
         this.site = site;
         ticket = DesktopRequest.Token(token) ? token : null;
+        sessionKey = DesktopRequest.Token(syncToken) ? syncToken : null;
         Text = "汐屿桌面";
         BackColor = Color.FromArgb(10, 23, 43);
         StartPosition = FormStartPosition.CenterScreen;
@@ -53,7 +60,10 @@ internal sealed class Workbench : Form
 
         attach.Click += (_, _) => Pin();
         detach.Click += (_, _) => Unpin();
+        pause.Click += (_, _) => ToggleIcons();
+        layoutTimer.Tick += (_, _) => RefreshLayer();
         menu.Items.Add(attach);
+        menu.Items.Add(pause);
         menu.Items.Add(detach);
         menu.Items.Add("重新加载", null, (_, _) => browser.CoreWebView2?.Navigate(site.Root.AbsoluteUri));
         menu.Items.Add(new ToolStripSeparator());
@@ -62,7 +72,7 @@ internal sealed class Workbench : Form
         {
             Icon = SystemIcons.Application,
             ContextMenuStrip = menu,
-            Text = "汐屿桌面 · 右键切换桌面层或普通窗口",
+            Text = "汐屿桌面 · 右键管理桌面，双击还原窗口",
             Visible = true
         };
         tray.DoubleClick += (_, _) => Unpin();
@@ -129,9 +139,17 @@ internal sealed class Workbench : Form
         {
             var request = DesktopRequest.Read(args.WebMessageAsJson, args.Source, site, ticket);
             if (request == null) return;
-            if (layer != null && request.Method is not ("dock.load" or "apps.list" or "apps.icon")) return;
-            desktop ??= new DesktopService();
-            var reply = await desktop.Handle(request);
+            string reply;
+            if (request.Method == "sessions.connect")
+            {
+                // Only the trusted WebView receives the session credential.
+                reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
+            }
+            else
+            {
+                desktop ??= new DesktopService();
+                reply = await desktop.Handle(request);
+            }
             if (!IsDisposed && !Disposing && navigation == page && browser.CoreWebView2?.Source == site.Root.AbsoluteUri)
                 browser.CoreWebView2.PostWebMessageAsJson(reply);
         }
@@ -139,10 +157,57 @@ internal sealed class Workbench : Form
             System.Runtime.InteropServices.COMException) { }
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        const int MouseActivate = 0x0021, ActivateAndDeliverClick = 1;
+        if (m.Msg == MouseActivate && layer is { Paused: false })
+        {
+            // Do not delegate activation to Explorer or eat the user's first click.
+            // WebView2 handles hit testing, IME composition and drag/drop itself.
+            m.Result = ActivateAndDeliverClick;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        if (layer is { Paused: false } && browser.CanFocus && !browser.ContainsFocus)
+            browser.Focus();
+    }
+
+    private void RefreshLayer()
+    {
+        try { layer?.Refresh(); }
+        catch (Win32Exception)
+        {
+            layoutTimer.Stop();
+            Unpin();
+            if (layer == null)
+                tray.ShowBalloonTip(4000, "桌面布局已变化", "已还原普通窗口，可重新固定。", ToolTipIcon.Info);
+        }
+    }
+
+    private void ToggleIcons()
+    {
+        if (layer == null) return;
+        try
+        {
+            layer.SetPaused(!layer.Paused);
+            pause.Text = layer.Paused ? "显示固定工作台" : "暂时显示桌面图标";
+            if (!layer.Paused) RefreshLayer();
+        }
+        catch (Win32Exception ex)
+        {
+            tray.ShowBalloonTip(4000, "无法切换显示状态", ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
     private void Pin()
     {
         if (layer != null) return;
-        if (MessageBox.Show(this, "是否把工作台放在桌面图标下方？此模式用于查看。双击托盘图标还原窗口后即可输入。",
+        if (MessageBox.Show(this, "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             != DialogResult.Yes) return;
         try
@@ -151,6 +216,9 @@ internal sealed class Workbench : Form
             layer = DesktopLayer.Attach(Handle);
             attach.Enabled = false;
             detach.Enabled = true;
+            pause.Text = "暂时显示桌面图标";
+            pause.Visible = true;
+            layoutTimer.Start();
         }
         catch (Win32Exception ex)
         {
@@ -165,8 +233,11 @@ internal sealed class Workbench : Form
         {
             layer.Restore();
             layer = null;
+            layoutTimer.Stop();
             attach.Enabled = true;
             detach.Enabled = false;
+            pause.Visible = false;
+            Activate();
         }
         catch (Win32Exception ex)
         {
@@ -178,6 +249,7 @@ internal sealed class Workbench : Form
     {
         if (disposing)
         {
+            layoutTimer.Dispose();
             desktop?.Dispose();
             tray.Dispose();
             menu.Dispose();

@@ -5,6 +5,8 @@ const names = [
   'index.html',
   'app.js',
   'desktop.js',
+  'mirror.js',
+  'mirror.css',
   'desktop.css',
   'organize.js',
   'organize.css',
@@ -24,9 +26,9 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'"
 
 // Only these public assets can be served. Never resolve URLs against the filesystem.
-export function routes(base, nonce, desktopToken) {
+export function routes(base, nonce, desktopToken, syncEnabled = false) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
-  const csp = nonce ? policy.replace("connect-src 'none'", "connect-src 'self'") : policy
+  const csp = nonce || syncEnabled ? policy.replace("connect-src 'none'", "connect-src 'self'") : policy
   const entries = new Map()
   for (const name of names) {
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))

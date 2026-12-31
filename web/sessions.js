@@ -50,7 +50,7 @@ export function parseSession(text) {
   return projectEvents(records())
 }
 
-export function projectEvents(records, live = false) {
+export function projectEvents(records, live = false, limit = 5000) {
   const events = [],
     turns = [],
     tools = new Map()
@@ -66,7 +66,8 @@ export function projectEvents(records, live = false) {
   }
   function add(time, kind, body, hint = '', detail = '') {
     if (!turn) start()
-    if (events.length >= 5000) throw new Error('单次最多显示 5,000 条消息。请导入较短的会话。')
+    if (events.length >= limit)
+      throw new Error('单次最多显示 ' + limit.toLocaleString('zh-CN') + ' 条消息。请导入较短的会话。')
     events.push([clock(time), kind, turn.number - 1, body, hint, detail])
   }
   for (const event of records) {
@@ -188,7 +189,7 @@ export function projectEvents(records, live = false) {
   const state = last.state === 'completed' ? 2 : last.state === 'unknown' ? 1 : 0
   const done = turns.filter((t) => t.state === 'completed').length
   return {
-    title: title || turns.find((t) => t.prompt)?.prompt.slice(0, 48) || '导入会话',
+    title: title || turns.find((t) => t.prompt)?.prompt.slice(0, 48) || '未命名会话',
     done,
     max: turns.length,
     state,
@@ -198,6 +199,6 @@ export function projectEvents(records, live = false) {
     events,
     nodes,
     rounds: turns.slice(offset).map(({ number, prompt, tokens }) => ({ number, prompt, tokens })),
-    summary: answer || (live ? '' : '导出中没有可展示的助手文本。'),
+    summary: answer || (live ? '' : '尚未收到可展示的助手回复。'),
   }
 }

@@ -30,6 +30,8 @@ internal static class DesktopChecks
             frame.Replace("\"params\":", "\"params\":{},\"params\":") })
             Check(DesktopRequest.Read(bad, root, site, ticket) == null, "bad frame");
         Check(Accept("apps.list", new { }), "catalog");
+        Check(Accept("sessions.connect", new { }), "local session access");
+        Check(!Accept("sessions.connect", new { root = "../" }), "session root not controlled by page");
         Check(Accept("apps.icon", new { id = app }), "icon");
         Check(Accept("apps.launch", new { id = app }), "launch by id");
         Check(!Accept("apps.launch", new { id = "test.exe" }), "no paths");

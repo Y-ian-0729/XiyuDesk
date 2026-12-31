@@ -1,0 +1,295 @@
+// Read the DSH desktop JSONL backend without opening its writer, lease or migration APIs.
+// Data returned here is private. Project it to visible events before leaving the server.
+import { constants as fs } from 'node:fs'
+import { lstat, open, opendir, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { constants as zlib, zstdDecompress } from 'node:zlib'
+
+const decompress = promisify(zstdDecompress)
+const limit = 32 * 1024 * 1024
+const rowsLimit = 20000
+const projectKey = /^(?:--[A-Za-z0-9._~-]{1,251}--|_no-cwd)$/
+const segment = /^(?:[A-Za-z0-9._-]|~[0-9A-F]{4})+$/
+const generation = /^session(?:\.v([1-9]\d*))?\.jsonl(\.zstd)?$/
+const unsafe = () => new Error('无法核验本地 DSH 会话目录或文件。')
+const invalid = () => new Error('DSH 会话格式不受支持、记录损坏或超过读取上限。')
+const stamp = (s) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
+const samePath = (a, b) => relative(a, b) === ''
+const plain = (s) => s.isFile() && s.nlink === 1n && !s.isSymbolicLink()
+
+export function defaultSessionRoot(env = process.env) {
+  const home = homedir()
+  let root = env.DSH_HOME?.trim() ? env.DSH_HOME : join(home, '.dsh')
+  if (/^~(?:[\\/]|$)/.test(root)) root = join(home, root.slice(2))
+  return resolve(root, 'sessions')
+}
+
+// Refuse junctions and aliases, including a directory swapped after enumeration.
+async function directory(path) {
+  const meta = await lstat(path)
+  if (!meta.isDirectory() || meta.isSymbolicLink() || !samePath(await realpath(path), path))
+    throw unsafe()
+}
+
+async function snapshot(path, maximum, expected) {
+  const before = await lstat(path, { bigint: true })
+  if (
+    !plain(before) ||
+    before.size > maximum ||
+    (expected && stamp(before) !== expected) ||
+    !samePath(await realpath(path), path)
+  )
+    throw unsafe()
+  const handle = await open(path, fs.O_RDONLY | (fs.O_NOFOLLOW ?? 0) | (fs.O_NONBLOCK ?? 0))
+  try {
+    const opened = await handle.stat({ bigint: true })
+    if (!plain(opened) || stamp(opened) !== stamp(before)) throw unsafe()
+    // Only the identified prefix. A newly appended batch belongs to the next scan.
+    const bytes = Buffer.alloc(Number(opened.size))
+    for (let offset = 0; offset < bytes.length; ) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+      if (!bytesRead) throw unsafe()
+      offset += bytesRead
+    }
+    const after = await handle.stat({ bigint: true })
+    if (
+      !plain(after) ||
+      after.size < opened.size ||
+      (after.size === opened.size && stamp(after) !== stamp(opened))
+    )
+      throw unsafe()
+    return bytes
+  } finally {
+    await handle.close()
+  }
+}
+
+// DSH stores archive membership outside the log in the workspace singleton.
+// Read only this well-known registry, never follow paths in it or expose the tables.
+async function workspace(root) {
+  const empty = { archived: new Set(), pinned: new Set() }
+  if (!samePath(root, join(dirname(root), 'sessions'))) return empty
+  const dir = join(dirname(root), 'storages')
+  const path = join(dir, 'workspace.json')
+  try {
+    await directory(dir)
+    await lstat(path)
+  } catch (e) {
+    if (e.code === 'ENOENT') return empty
+    throw unsafe()
+  }
+  const bytes = await snapshot(path, 4 * 1024 * 1024)
+  let document
+  try {
+    document = JSON.parse(bytes.toString('utf8'))
+  } catch {
+    throw invalid()
+  }
+  if (document?.unit?.name !== 'workspace' || ![1, 2].includes(document.unit.version)) throw invalid()
+  const state = document.global
+  if (state == null) return empty
+  if (typeof state !== 'object' || Array.isArray(state)) throw invalid()
+  function ids(field) {
+    const values = state[field] === undefined ? [] : state[field]
+    if (!Array.isArray(values) || values.some((x) => typeof x !== 'string')) throw invalid()
+    return new Set(values)
+  }
+  return { archived: ids('archivedSessionIds'), pinned: ids('pinnedSessionIds') }
+}
+
+const decode = (name) => name.replace(/~([0-9A-F]{4})/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
+async function latest(folder) {
+  let selected = null,
+    count = 0
+  for await (const item of await opendir(folder)) {
+    if (++count > 256) throw invalid()
+    const match = generation.exec(item.name)
+    if (!match) continue
+    const version = Number(match[1] ?? 0)
+    if (version > 4) throw invalid()
+    if (version !== 4) continue
+    // Two encodings of the same generation are ambiguous. Never fall back
+    // to old history when a current-generation file cannot be verified.
+    if (selected || !item.isFile() || item.isSymbolicLink()) throw invalid()
+    selected = join(folder, item.name)
+  }
+  if (!selected) throw invalid()
+  const meta = await lstat(selected, { bigint: true })
+  if (!plain(meta) || meta.size > limit) throw unsafe()
+  return { path: selected, stamp: stamp(meta), modified: Number(meta.mtimeNs) / 1e6 }
+}
+
+export async function findSessions(root) {
+  if (!isAbsolute(root)) throw unsafe()
+  root = resolve(root)
+  await directory(root)
+  const { archived, pinned } = await workspace(root)
+  const files = []
+  let skipped = 0,
+    entries = 0
+  projects: for await (const project of await opendir(root)) {
+    if (++entries > 8192) {
+      skipped++
+      break
+    }
+    if (!projectKey.test(project.name) || !project.isDirectory() || project.isSymbolicLink()) {
+      skipped++
+      continue
+    }
+    const parent = join(root, project.name)
+    try {
+      await directory(parent)
+      for await (const session of await opendir(parent)) {
+        if (++entries > 8192) {
+          skipped++
+          break projects
+        }
+        if (
+          !segment.test(session.name) ||
+          session.name.startsWith('.') ||
+          !session.isDirectory() ||
+          session.isSymbolicLink()
+        ) {
+          skipped++
+          continue
+        }
+        const id = decode(session.name)
+        if (archived.has(id)) continue
+        const folder = join(parent, session.name)
+        try {
+          await directory(folder)
+          const entry = await latest(folder)
+          if (pinned.has(id)) entry.pinned = true
+          files.push(entry)
+        } catch {
+          skipped++
+        }
+      }
+    } catch {
+      skipped++
+    }
+  }
+  files.sort((a, b) => b.modified - a.modified || a.path.localeCompare(b.path))
+  return { files, skipped }
+}
+
+// RFC 8878 frame and block headers give each append's byte boundary. Node can
+// stop after the first frame or yield the last text before its checksum exists,
+// so a successful decode by itself isn't proof that a batch has been committed.
+function frameEnd(bytes, start) {
+  if (start + 5 > bytes.length) return null
+  if (bytes.readUInt32LE(start) !== 0xfd2fb528) throw invalid()
+  const flags = bytes[start + 4]
+  if (flags & 0x18) throw invalid()
+  const single = Boolean(flags & 0x20)
+  const dictionaryBytes = [0, 1, 2, 4][flags & 3]
+  const sizeBytes = [single ? 1 : 0, 2, 4, 8][flags >>> 6]
+  let next = start + 5 + Number(!single) + dictionaryBytes + sizeBytes
+  while (next + 3 <= bytes.length) {
+    const block = bytes.readUIntLE(next, 3)
+    const kind = (block >>> 1) & 3
+    if (kind === 3 || block >>> 3 > 131072) throw invalid()
+    next += 3 + (kind === 1 ? 1 : block >>> 3)
+    if (block & 1) {
+      if (flags & 4) next += 4
+      return next <= bytes.length ? next : null
+    }
+  }
+  return null
+}
+
+async function parse(bytes, compressed) {
+  let header,
+    used = 0,
+    partial = false
+  const events = []
+  const utf8 = new TextDecoder('utf-8', { fatal: true })
+  function records(data) {
+    let pos = 0
+    while (pos < data.length) {
+      const end = data.indexOf(10, pos)
+      if (end === -1) {
+        if (compressed) throw invalid()
+        partial = true
+        return
+      }
+      if (events.length >= rowsLimit || pos === end) throw invalid()
+      const value = JSON.parse(utf8.decode(data.subarray(pos, end)))
+      if (typeof value?.type !== 'string') throw invalid()
+      if (!header) {
+        if (
+          value.type !== 'session' ||
+          value.version !== 4 ||
+          typeof value.id !== 'string' ||
+          !value.id
+        )
+          throw invalid()
+        header = value
+      } else {
+        if (value.type === 'session') throw invalid()
+        events.push(value)
+      }
+      pos = end + 1
+    }
+  }
+  if (compressed) {
+    let frames = 0
+    for (let pos = 0; pos < bytes.length; ) {
+      const end = frameEnd(bytes, pos)
+      if (end === null) {
+        partial = true
+        break
+      }
+      if (++frames > rowsLimit + 1 || used >= limit) throw invalid()
+      const chunk = await decompress(bytes.subarray(pos, end), {
+        maxOutputLength: limit - used,
+        params: { [zlib.ZSTD_d_windowLogMax]: 25 },
+      })
+      if (!chunk.length) throw invalid()
+      used += chunk.length
+      records(chunk)
+      pos = end
+    }
+  } else records(bytes)
+  if (!header) throw invalid()
+  return { header, events, partial }
+}
+
+export async function readSession(root, file) {
+  if (
+    !isAbsolute(root) ||
+    typeof file?.path !== 'string' ||
+    typeof file.stamp !== 'string' ||
+    !file.stamp
+  )
+    throw unsafe()
+  root = resolve(root)
+  const path = file.path
+  const folder = dirname(path)
+  const parent = dirname(folder)
+  const id = basename(folder)
+  if (
+    !isAbsolute(path) ||
+    path !== normalize(path) ||
+    !samePath(dirname(parent), root) ||
+    !projectKey.test(basename(parent)) ||
+    !segment.test(id) ||
+    id.startsWith('.') ||
+    !/^session\.v4\.jsonl(?:\.zstd)?$/.test(basename(path))
+  )
+    throw unsafe()
+  await directory(root)
+  await directory(parent)
+  await directory(folder)
+  const bytes = await snapshot(path, limit, file.stamp)
+  try {
+    const parsed = await parse(bytes, path.endsWith('.zstd'))
+    if (parsed.header.id !== decode(id)) throw invalid()
+    return parsed
+  } catch {
+    // JSON errors and provider rows can contain private message fragments.
+    throw invalid()
+  }
+}

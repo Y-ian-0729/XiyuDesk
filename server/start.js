@@ -11,8 +11,10 @@ if (live && !process.env.DEEPSEEK_API_KEY?.trim()) {
 }
 const native = process.argv.includes('--desktop')
 const desktopToken = native ? randomBytes(32).toString('hex') : null
+const syncToken = native ? randomBytes(32).toString('hex') : null
 const app = createWorkbench({
   desktopToken,
+  sync: native ? { token: syncToken, root: process.env.XIYU_DSH_SESSIONS } : null,
   live: live
     ? { apiKey: process.env.DEEPSEEK_API_KEY.trim(), installDir: process.env.XIYU_DSH_DIR }
     : null,
@@ -45,7 +47,7 @@ app.listen(port, '127.0.0.1', () => {
     {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
       stdio: 'inherit',
-      env: { ...process.env, XIYU_DESKTOP_TOKEN: desktopToken },
+      env: { ...process.env, XIYU_DESKTOP_TOKEN: desktopToken, XIYU_SYNC_TOKEN: syncToken },
       // The packaged child is the interactive WinForms window. Hide only the SDK console.
       windowsHide: !packaged,
     },

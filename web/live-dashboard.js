@@ -88,7 +88,7 @@ function tokenBar(usage, peak) {
   )
 }
 
-function statistics(projects, fmt) {
+function statistics(projects, fmt, synced) {
   const reported = projects.filter((p) => p.usage)
   const input = reported.reduce((n, p) => n + p.usage.input, 0)
   const output = reported.reduce((n, p) => n + p.usage.output, 0)
@@ -122,7 +122,9 @@ function statistics(projects, fmt) {
     ' 100" transform="rotate(-90 60 60)"/></svg><b>' +
     (rounds ? Math.round(percent) + '%' : '—') +
     '</b><span class="muted small">轮次完成率</span></div>' +
-    '<div class="grow"><h2>执行概况</h2><div class="row sb">运行中项目<b>' +
+    '<div class="grow"><h2>执行概况</h2><div class="row sb">' +
+    (synced ? '近期未结束' : '运行中项目') +
+    '<b>' +
     running +
     '</b></div><div class="row sb">已完成轮次<b>' +
     fmt(done) +
@@ -132,7 +134,7 @@ function statistics(projects, fmt) {
   )
 }
 
-export function liveDashboard(projects, esc, fmt, icon) {
+export function liveDashboard(projects, esc, fmt, icon, syncHeader = '') {
   const create =
     '<button class="btn cta" data-act="newLive">' + icon('plus', 19) + '新建实时项目</button>'
   const header =
@@ -146,7 +148,11 @@ export function liveDashboard(projects, esc, fmt, icon) {
   const peak = Math.max(...projects.map(total))
   const cards = projects
     .map((p, i) => {
-      const model = p.model === 'deepseek-v4-pro' ? 'DeepSeek V4 Pro' : 'DeepSeek Flash'
+      const model = p.synced
+        ? esc(p.title)
+        : p.model === 'deepseek-v4-pro'
+          ? 'DeepSeek V4 Pro'
+          : 'DeepSeek Flash'
       const color = /^#[a-f0-9]{6}$/i.test(p.c) ? p.c : 'var(--blue)'
       const state = p.closed ? 'var(--dim)' : p.busy ? 'var(--mint)' : color
       const name = esc(p.name)
@@ -195,10 +201,12 @@ export function liveDashboard(projects, esc, fmt, icon) {
     })
     .join('')
   return (
-    header +
-    statistics(projects, fmt) +
+    (syncHeader || header) +
+    statistics(projects, fmt, !!syncHeader) +
     '<section class="surface panel live-projects">' +
-    '<div class="row sb"><h2>全部项目 · ' +
+    '<div class="row sb"><h2>' +
+    (syncHeader ? '本机会话' : '全部项目') +
+    ' · ' +
     projects.length +
     '</h2><span class="muted small">选择项目查看流程图和详情</span></div>' +
     '<div class="live-cards">' +

@@ -1,0 +1,52 @@
+.live-tabs button[data-act='goSync'] {
+  flex: 1.45;
+  white-space: nowrap;
+  color: var(--blue);
+}
+.live-tabs:has([data-act='goSync']) button {
+  font-size: 15px;
+}
+.sync-light {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--mint);
+}
+.sync-light:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 12px currentColor;
+}
+.sync-light.offline {
+  color: var(--orange);
+}
+.sync-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+  height: 682px;
+}
+.sync-empty p {
+  color: var(--muted);
+}
+.sync-empty svg {
+  color: var(--blue);
+}
+.sync-entry .row {
+  gap: 14px;
+}
+.sync-entry .textbtn {
+  color: var(--muted);
+}
+.live-card .grow .muted {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

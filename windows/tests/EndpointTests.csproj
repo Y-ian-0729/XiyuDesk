@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../DesktopLayer.cs" Link="DesktopLayer.cs" />
     <Compile Include="../LocalSite.cs" Link="LocalSite.cs" />
     <Compile Include="../DesktopOrganizer.cs" Link="DesktopOrganizer.cs" />
     <Compile Include="../AppCatalog.cs" Link="AppCatalog.cs" />

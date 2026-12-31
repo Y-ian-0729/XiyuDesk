@@ -4,7 +4,7 @@
 
 ## 构建与测试
 
-在仓库根目录执行以下命令。测试覆盖地址规则、桌面消息、应用库、Dock 存储与文件整理。真实的文件操作仅发生在专用测试目录，启动应用使用模拟入口。
+在仓库根目录执行以下命令。测试覆盖地址规则、桌面消息、应用库、Dock 存储、文件整理和桌面窗口层级。真实的文件操作仅发生在专用测试目录，启动应用使用模拟入口。
 
 ```powershell
 dotnet restore windows/XiyuDesk.csproj --locked-mode
@@ -26,17 +26,18 @@ dotnet run --project windows/XiyuDesk.csproj -c Release --no-build -- http://127
 
 ## 应用库和桌面操作
 
-通过 `start.cmd` 或 `start-live.cmd` 启动时，本地服务和宿主使用同一次启动的随机值校验 WebView2 消息，限定在工作台根页面。手工传入一个 URL 启动宿主只提供预览。浏览器和 DSH 插件没有原生操作通道，服务也不提供对应 HTTP 接口。
+通过 `start.cmd` 或 `start-live.cmd` 启动时，本地服务和宿主使用同一次启动的随机值校验 WebView2 消息，限定在工作台根页面。手工传入一个 URL 启动宿主只提供预览。浏览器和 DSH 静态插件没有原生操作通道。启动应用和移动文件均由宿主处理。
 
 - 工作台从 Windows 应用文件夹读取应用名称和标识，按需提取图标。只接受当前应用列表中已有的标识，启动由 Windows 处理。窗口是否真正打开还取决于目标应用。
 - 桌面文件由宿主从当前用户的桌面目录生成清单。页面只回传本次清单的标识和勾选项。移动前核对文件信息，按文件句柄执行同盘重命名，禁止覆盖目标。每次整理前先写入恢复记录。
-- 在固定到桌面状态下只提供查看。需要启动应用或整理文件时，请先双击托盘图标还原窗口。
+- 固定后仍可使用启动、整理、撤销等操作。同步 DSH 会话需在应用内单独开启，宿主仅向当前工作台根页面提供本次启动的同步凭据。本机服务校验来源和凭据，只接受临时会话标识，不接受页面指定的文件路径。参见[同步说明](../README.md#跟随已有-dsh-会话)。
 - 从源码构建压缩包可运行 `./windows/package.ps1`。输出位于 `artifacts`，其中的 WebView2 组件附带原始许可和声明。
 
 ## 实验性桌面层
 
-1. 工作台加载成功后，在通知区域右键单击「汐屿桌面」图标，选择「固定到桌面（实验）」并确认。
-2. 该模式用于查看。双击托盘图标或选择「还原普通窗口」后可输入。选择「退出汐屿」关闭宿主。
-3. 固定只影响当前汐屿窗口，不操作桌面图标、不注册开机启动、不接管键盘。若桌面视图不可用或 DPI 模式不匹配，保留普通窗口。部分 Explorer 版本的图标层可能会遮挡工作台。更改显示器配置前请先还原窗口。
+1. 把工作台拖到目标显示器，右键单击托盘里的「汐屿桌面」，选择「固定到桌面并交互」并确认。
+2. 工作台位于 Explorer 的桌面图标上方、普通窗口下方。可直接点击、拖动和输入，桌面图标的原位置不会改变。宿主会定期检查显示器工作区，尽量跟随屏幕和任务栏布局调整。
+3. 选择「暂时显示桌面图标」可隐藏工作台，选择「显示固定工作台」继续操作。双击托盘图标或选择「还原普通窗口」可解除固定。选择「退出汐屿」关闭宿主。
+4. 宿主只调整自身窗口，不注册开机启动或全局键盘钩子。桌面视图不可用或 DPI 模式不兼容时会保留普通窗口。若 Explorer 重启后显示异常，可退出后重新启动。
 
-桌面层借鉴 [dsh-desktop-mode 的窗口挂载思路](https://github.com/wellorbetter/dsh-desktop-mode/blob/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2/tools/native/dsh-desktop-input.cs)。宿主独立实现，固定模式尚需交互式 Windows 桌面验证。关于跨进程窗口的 DPI 限制和浏览器能力收敛，参见 [SetParent 文档](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setparent) 与 [WebView2 宿主开发指南](https://learn.microsoft.com/microsoft-edge/webview2/concepts/security)。
+桌面层借鉴 [dsh-desktop-mode 的窗口挂载思路](https://github.com/wellorbetter/dsh-desktop-mode/blob/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2/tools/native/dsh-desktop-input.cs)。宿主独立实现。自动化测试使用独立窗口模拟桌面与图标层，实际体验可能随 Explorer 版本和显示器设置而异。关于跨进程窗口的 DPI 限制和浏览器能力收敛，参见 [SetParent 文档](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setparent) 与 [WebView2 宿主开发指南](https://learn.microsoft.com/microsoft-edge/webview2/concepts/security)。

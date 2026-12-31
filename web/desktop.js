@@ -2,6 +2,8 @@ import { openOrganizer } from './organize.js'
 
 const ticket = document.querySelector('meta[name="xiyu-desktop"]')?.content
 const host = ticket && window.chrome?.webview
+export const canSync = !!host
+export const sessionKey = () => request('sessions.connect')
 const pending = new Map()
 if (host)
   host.addEventListener('message', ({ data }) => {

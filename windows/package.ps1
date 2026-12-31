@@ -64,11 +64,11 @@ try {
         'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'docs/dsh-desktop-mode.LICENSE',
         'start.cmd', 'start-live.cmd', 'windows/README.md',
         'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
-        'server/profile.js', 'server/public-events.js', 'server/start.js',
+        'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
         'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',
         'web/live-dashboard.css', 'web/music.css', 'web/music.js', 'web/organize.css', 'web/organize.js',
-        'web/sessions.js', 'web/style.css'
+        'web/sessions.js', 'web/style.css', 'web/mirror.js', 'web/mirror.css'
     )) { $files[$path] = Join-Path $root $path }
     $readme = Get-Content -LiteralPath $files['README.md'] -Raw -Encoding UTF8
     foreach ($image in [regex]::Matches($readme, 'docs/[\w-]+\.png')) {

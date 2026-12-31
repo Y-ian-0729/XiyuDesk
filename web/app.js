@@ -1,6 +1,15 @@
 import { live, setup, createProject, liveComposer, sendLive, endProject, liveGraph } from './live.js'
 import { liveDashboard } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
+import {
+  mirror,
+  mirrorDashboard,
+  mirrorComposer,
+  following,
+  syncNow,
+  connectSessions,
+  disconnectSessions,
+} from './mirror.js'
 import { createDesktop } from './desktop.js'
 import { openMusic } from './music.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
@@ -130,6 +139,8 @@ const sample = sampleWorkspace(hue)
 let archive = emptyLibrary()
 let { projects, content, sessions } = live ?? sample
 const isLive = () => projects === live?.projects
+const isMirror = () => projects === mirror?.projects
+const syncedProject = () => (isMirror() ? projects[current] : null)
 const graphData = (p, i) => (p.recorded ? p.nodes : sample.graphData(p, i))
 const inLibrary = () => projects !== sample.projects
 function selectWorkspace(lib) {
@@ -260,12 +271,13 @@ function renderList() {
     (isLive() && !projects.length
       ? '<div class="live-empty">新建项目后，可在这里切换对话和查看进度。</div>'
       : '<div class="empty">没有匹配的项目<button class="chip" data-act="clear">清除筛选</button></div>')
-  if (live) {
+  if (live || mirror) {
     const btn = (key, label, selected) =>
       '<button data-act="' + key + '" aria-pressed="' + selected + '">' + label + '</button>'
     $('#sideFooter').innerHTML =
       '<div class="live-tabs">' +
-      btn('goLive', '实时', isLive()) +
+      (mirror ? btn('goSync', following() ? 'DSH · 同步' : '同步 DSH', isMirror()) : '') +
+      (live ? btn('goLive', '实时', isLive()) : '') +
       (archive.projects.length ? btn('goArchive', '已导入', projects === archive.projects) : '') +
       btn('goSample', '示例', !inLibrary()) +
       '</div>'
@@ -296,6 +308,10 @@ function renderList() {
 }
 
 function dashboard() {
+  if (isMirror()) {
+    main.innerHTML = mirrorDashboard(esc, fmt, icon)
+    return
+  }
   if (isLive()) {
     main.innerHTML = liveDashboard(projects, esc, fmt, icon)
     return
@@ -590,7 +606,8 @@ function nodeGraph(p, i) {
     return (
       '<div class="live-first">' + icon('flow', 31) + '发送消息后，每轮对话将成为一个流程节点。</div>'
     )
-  if (p.live) return liveGraph(p, icon, esc, fmt, colorState)
+  if (p.synced && !p.nodes.length) return '<div class="live-first">正在读取本机会话…</div>'
+  if (p.live || p.synced) return liveGraph(p, icon, esc, fmt, colorState)
   const nodes = graphData(p, i),
     fork = !p.recorded && i === 0
   const xy = fork
@@ -707,7 +724,8 @@ function summary(p, i) {
   let actions = hasNode
     ? '<button class="chip" data-act="refer">' +
       icon('pen', 16) +
-      '继续这一步</button><button class="chip" data-jumpstep="' +
+      (p.synced ? '起草后续问题' : '继续这一步') +
+      '</button><button class="chip" data-jumpstep="' +
       p.focus +
       '">' +
       icon('thread', 16) +
@@ -811,6 +829,7 @@ function navHeader(p) {
   )
 }
 function composer(p, compact) {
+  if (p.synced) return mirrorComposer(p, compact, icon)
   if (p.live) return liveComposer(p, compact, icon)
   if (p.recorded) return localComposer(icon, compact)
   const step = p.focus < 0 ? '' : graphData(p, current)[p.focus][0]
@@ -1069,13 +1088,15 @@ function paintThread(reset = false) {
   const before = reset ? 0 : p.threadTop
   log.innerHTML =
     a.map((k) => drawLine(sessions[i][k], k, p, i)).join('') ||
-    (p.live && !p.max
-      ? '<div class="live-first">' +
-        mark(50) +
-        '<h2>' +
-        (p.closed ? '会话已结束' : '开始一段新对话') +
-        '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
-      : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
+    (p.synced && !p.detailVersion
+      ? '<div class="live-first">正在读取本机会话…</div>'
+      : p.live && !p.max
+        ? '<div class="live-first">' +
+          mark(50) +
+          '<h2>' +
+          (p.closed ? '会话已结束' : '开始一段新对话') +
+          '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
+        : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
   if ($('#hits8')) $('#hits8').textContent = a.length + ' 条匹配'
   const exp = $('[data-act="expandAll8"]')
   const items = a.filter((k) => progressNames[sessions[i][k][1]])
@@ -1153,7 +1174,7 @@ function renderConversation(p, i) {
     ' 条消息</span>' +
     (full
       ? '<span class="badge" style="--p:var(--orange);font-size:14px">' +
-        (p.live ? '实时项目' : p.recorded ? '本地快照' : '本地演示') +
+        (p.synced ? 'DSH 同步' : p.live ? '实时项目' : p.recorded ? '本地快照' : '本地演示') +
         '</span>'
       : '') +
     '<div class="grow"></div><div class="row convoFilters">' +
@@ -1214,7 +1235,7 @@ function project() {
         composer(p, false) +
         '</div>')
   $('#draft').value = p.draft
-  $('#send').disabled = !!(p.busy || p.closed || !p.draft.trim())
+  $('#send').disabled = !!((p.live && (p.busy || p.closed)) || !p.draft.trim())
   if (thread) {
     paintThread()
     $('#log8').onscroll = syncScroll
@@ -1342,7 +1363,10 @@ function navigate(i) {
   renderSide()
   root.classList.remove('reading')
   if (i < 0) dashboard()
-  else project()
+  else {
+    project()
+    if (isMirror()) syncNow()
+  }
 }
 // A background project should never replace the active conversation or steal focus.
 let composing = false
@@ -1352,10 +1376,30 @@ root.addEventListener('compositionstart', () => {
 root.addEventListener('compositionend', () => {
   composing = false
   const p = projects[current]
-  if (p?.live) requestAnimationFrame(() => refreshLive(p))
+  if (p?.live || p?.synced) requestAnimationFrame(() => refreshLive(p))
 })
+function refreshSynced(previous, detailChanged) {
+  if (!isMirror()) return
+  const scroll = $('#plist')?.scrollTop ?? 0
+  const gridScroll = $('.live-cards')?.scrollTop ?? 0
+  current = previous ? projects.indexOf(previous) : -1
+  if (previous && current === -1) {
+    navigate(-1)
+    notify('会话已从同步列表移除。')
+    return
+  }
+  const count = $('.group .number')
+  if (count) count.textContent = projects.length
+  if (current < 0) {
+    renderList()
+    dashboard()
+    if ($('.live-cards')) $('.live-cards').scrollTop = gridScroll
+  } else if (detailChanged) refreshLive(previous)
+  else renderList()
+  $('#plist').scrollTop = scroll
+}
 function refreshLive(p) {
-  if (!isLive()) return
+  if (p?.synced ? !isMirror() : !isLive()) return
   renderList()
   if (current < 0) return dashboard()
   if (p !== projects[current] || composing) return
@@ -1377,6 +1421,7 @@ function send() {
     data = content[current],
     text = p.draft.trim()
   if (!text) return
+  if (p.synced) return copyText((p.focus < 0 ? '' : '关于' + p.nodes[p.focus][0] + '，') + text)
   if (p.live) return sendLive(p, refreshLive, notify)
   if (p.recorded) return appendNote(p, text)
   const custom = text !== data.example,
@@ -1471,12 +1516,14 @@ setInterval(updateTime, 15000)
 function dock() {
   foot.innerHTML =
     '<span class="row demo">' +
-    dot(isLive() ? 'var(--mint)' : 'var(--orange)') +
-    (isLive()
-      ? '实时模式　·　仅对话'
-      : inLibrary()
-        ? '本地快照　·　仅本页可见'
-        : '示例项目　·　未连接 DSH') +
+    dot(isLive() || isMirror() ? 'var(--mint)' : 'var(--orange)') +
+    (isMirror()
+      ? 'DSH 会话　·　只读同步'
+      : isLive()
+        ? '实时模式　·　仅对话'
+        : inLibrary()
+          ? '本地快照　·　仅本页可见'
+          : '示例项目　·　未连接 DSH') +
     '</span><div id="dock" class="row">' +
     desktopTools.dockHTML() +
     '</div><div class="row" style="gap:18px"><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
@@ -1488,6 +1535,7 @@ function openApp(i) {
   if (i === 2) return act('import')
   if (i === 3) {
     if (isLive() && !projects.length) return act('newLive')
+    if (isMirror() && !projects.length) return syncNow()
     if (current < 0) navigate(0)
     switchView('detail')
     $('#draft').focus()
@@ -1502,6 +1550,28 @@ function act(key) {
     case 'home':
       navigate(-1)
       break
+    case 'goSync':
+      if (!mirror) return
+      if (following()) return selectWorkspace(mirror)
+      return modal(
+        '同步本机 DSH 会话',
+        '从本机 DSH 会话目录读取已有对话、工具记录和用量，并自动跟随新消息。内容可能含文件路径或敏感信息，固定到桌面时请注意屏幕隐私。\n\n仅在本机只读显示，无需 API 密钥。断开同步或刷新页面后清除本页记录和草稿。原会话继续由 DSH 管理。',
+        '<div class="row"><button class="btn cta" data-act="connectSync">开启只读同步</button><button class="btn" data-act="close">取消</button></div>',
+      )
+    case 'connectSync':
+      connectSessions(hue, syncedProject, refreshSynced)
+      return selectWorkspace(mirror)
+    case 'syncNow':
+      return syncNow()
+    case 'stopSync':
+      return modal(
+        '断开 DSH 同步？',
+        '将清空本页的同步记录和草稿。原有 DSH 会话保持不变。',
+        '<div class="row"><button class="btn" data-act="close">取消</button><button class="btn cta" data-act="confirmDisconnect">断开并清空</button></div>',
+      )
+    case 'confirmDisconnect':
+      disconnectSessions()
+      return selectWorkspace(live ?? sample)
     case 'goLive':
       return selectWorkspace(live)
     case 'goSample':
@@ -1677,7 +1747,7 @@ root.addEventListener('input', (e) => {
     let p = projects[current],
       before = !!p.draft
     p.draft = e.target.value
-    $('#send').disabled = !!(p.busy || p.closed || !p.draft.trim())
+    $('#send').disabled = !!((p.live && (p.busy || p.closed)) || !p.draft.trim())
     if (before !== !!p.draft) renderList()
   }
   if (e.target.id === 'threadSearch') {
