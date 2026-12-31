@@ -12,6 +12,18 @@ const validDay = (day) =>
   day <= last &&
   iso(atNoon(day)) === day
 const today = () => iso(new Date())
+const shift = (day, n) => {
+  const d = atNoon(day)
+  d.setDate(d.getDate() + n)
+  return iso(d)
+}
+const taskId = () =>
+  crypto.randomUUID?.() ??
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+const priorityText = { high: '高', medium: '中', low: '低' }
+const rank = { high: 0, medium: 1, low: 2 }
 const pretty = (day) => Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日'
 const short = (day) => Number(day.slice(5, 7)) + '/' + Number(day.slice(8))
 const limit = 60
@@ -44,7 +56,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     tasksOn = false
   let timer
   let edit = null
-  let draft
+  let draft, expanded
   const undo = []
   const cal = (sel) => calendar.querySelector(sel)
   const todo = (sel) => tasks.querySelector(sel)
@@ -75,7 +87,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     '<div class="plan-tasks">' +
     '<div class="plan-head">' +
     icon('list', 20) +
-    '<strong>待办事项</strong><span class="plan-count"></span>' +
+    '<strong>待办事项</strong><span class="plan-count" aria-live="polite"></span>' +
     (importTasks
       ? '<button class="plan-import" title="导入墨忆待办" aria-label="导入墨忆待办">' +
         icon('importLog', 17) +
@@ -90,7 +102,16 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     icon('reset', 15) +
     '撤销</button></div>' +
     '<div class="plan-tabs" role="group" aria-label="待办筛选">' +
-    '<button type="button" data-plan-tab="day"></button><button type="button" data-plan-tab="open">未完成</button><button type="button" data-plan-tab="all">全部</button></div>' +
+    '<button type="button" data-plan-tab="day"></button><button type="button" data-plan-tab="open">未完成</button><button type="button" data-plan-tab="all">全部</button>' +
+    '<button type="button" class="plan-search" title="跨日搜索和筛选" aria-label="跨日搜索和筛选">' +
+    icon('search', 16) +
+    '</button></div>' +
+    '<div class="plan-find" role="search" aria-label="跨日查找待办" hidden>' +
+    '<input type="search" placeholder="搜索标题或日期" aria-label="搜索全部待办" maxlength="100" autocomplete="off">' +
+    '<select aria-label="跨日筛选"><option value="all">全部待办</option><option value="open">未完成</option><option value="late">已逾期</option><option value="high">高优先级</option><option value="week">未来七天</option><option value="done">已完成</option></select>' +
+    '<button type="button" title="关闭搜索 (Esc)" aria-label="关闭搜索">' +
+    icon('x', 16) +
+    '</button></div>' +
     '<div class="plan-items" role="list" aria-label="待办清单"></div>' +
     '<form class="plan-form"><label class="plan-date">' +
     icon('calendar', 15) +
@@ -100,6 +121,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     last +
     '" aria-label="待办日期" required></label>' +
     '<input type="text" class="plan-input" placeholder="添加待办…" aria-label="待办内容" maxlength="100" autocomplete="off">' +
+    '<label class="plan-priority"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 22V3h14l-3 5 3 5H5"/></svg><select aria-label="待办优先级"><option value="high">高优先级</option><option value="medium">中优先级</option><option value="low">低优先级</option></select></label>' +
     '<button type="button" class="plan-cancel" aria-label="取消编辑" title="取消编辑 (Esc)" hidden>' +
     icon('x', 16) +
     '</button>' +
@@ -107,6 +129,12 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
 
   const calendarGrid = cal('.plan-dates')
   const list = todo('.plan-items')
+  const tabs = todo('.plan-tabs')
+  const find = todo('.plan-find')
+  const searchButton = todo('.plan-search')
+  const query = todo('.plan-find input')
+  const scope = todo('.plan-find select')
+  const priority = todo('.plan-priority select')
   const input = todo('.plan-input')
   const date = todo('[type=date]')
   const cancel = todo('.plan-cancel')
@@ -119,6 +147,13 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     todo('.plan-date').title = heading(day) + ' · 更改日期'
   }
 
+  function setPriority(level) {
+    priority.value = level
+    priority.parentElement.dataset.priority = level
+    priority.parentElement.title = priorityText[level] + '优先级 · 更改优先级'
+  }
+  priority.onchange = () => setPriority(priority.value)
+
   function editor(task) {
     if (task) {
       if (edit === task) {
@@ -130,12 +165,17 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
         input.focus()
         return
       }
-      draft = input.value ? { text: input.value, day: date.value } : null
+      expanded = null
+      draft =
+        input.value || priority.value !== 'medium'
+          ? { text: input.value, day: date.value, priority: priority.value }
+          : null
     }
     edit = task
     input.value = task ? task.title : (draft?.text ?? '')
     input.placeholder = task ? '编辑待办…' : '添加待办…'
     setDate(task?.date ?? draft?.day ?? selected)
+    setPriority(task ? (task.priority ?? 'medium') : (draft?.priority ?? 'medium'))
     if (!task) draft = null
     cancel.hidden = !task
     save.innerHTML = icon(task ? 'check' : 'plus', 18, 2.3)
@@ -158,8 +198,16 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     cal('[data-plan-month="-1"]').disabled = month === first.slice(0, 7)
     cal('[data-plan-month="1"]').disabled = month === last.slice(0, 7)
     const offset = (start.getDay() + 6) % 7
-    const pending = new Map()
-    for (const t of items) if (!t.done) pending.set(t.date, (pending.get(t.date) ?? 0) + 1)
+    const totals = new Map()
+    for (const t of items) {
+      const status = totals.get(t.date) ?? { done: 0, pending: 0, high: 0 }
+      if (t.done) status.done++
+      else {
+        status.pending++
+        if (t.priority === 'high') status.high++
+      }
+      totals.set(t.date, status)
+    }
     const focusOn = selected.startsWith(month) ? selected : month + '-01'
     const activeDate = calendarGrid.contains(document.activeElement)
     const fields = []
@@ -170,9 +218,13 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
         fields.push('<span></span>')
         continue
       }
-      const count = pending.get(key)
+      const status = totals.get(key)
       const label =
-        heading(key) + (key === now ? '，今天' : '') + (count ? '，' + count + ' 项未完成' : '')
+        heading(key) +
+        (key === now ? '，今天' : '') +
+        (status?.pending ? '，' + status.pending + ' 项未完成' : '') +
+        (status?.high ? '，其中 ' + status.high + ' 项高优先级' : '') +
+        (status?.done ? '，已完成 ' + status.done + ' 项' : '')
       fields.push(
         '<button type="button" data-plan-day="' +
           key +
@@ -187,7 +239,8 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
           '"' +
           (key === now ? ' aria-current="date"' : '') +
           (d.getMonth() !== m ? ' data-outside' : '') +
-          (count ? ' data-pending' : '') +
+          (status?.pending ? ' data-pending' : status?.done ? ' data-complete' : '') +
+          (status?.high ? ' data-urgent' : '') +
           '>' +
           d.getDate() +
           '</button>',
@@ -195,27 +248,138 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     }
     calendarGrid.innerHTML = fields.join('')
     if (activeDate) cal('[tabindex="0"]').focus({ preventScroll: true })
-    const count = pending.get(selected) ?? 0
-    cal('.plan-bottom span').textContent =
-      (selected === now ? '今天' : pretty(selected)) +
+    const status = totals.get(selected)
+    const summary = cal('.plan-bottom span')
+    summary.textContent =
+      (selected === now ? '今天' : short(selected)) +
       ' · ' +
-      (count ? count + ' 项未完成' : '暂无待办')
+      (!status
+        ? '暂无待办'
+        : status.done
+          ? '已完成 ' + status.done + ' / ' + (status.done + status.pending)
+          : status.pending + ' 项待办')
+    summary.title = heading(selected) + (status?.high ? ' · ' + status.high + ' 项高优先级' : '')
     cal('.plan-new').hidden = !tasksOn
   }
 
+  const normalize = (text) => text.normalize('NFKC').trim().toLowerCase()
+  const relative = (day) =>
+    day === now
+      ? '今天'
+      : day === shift(now, 1)
+        ? '明天'
+        : day === shift(now, -1)
+          ? '昨天'
+          : day.slice(0, 4) === now.slice(0, 4)
+            ? short(day)
+            : day
   function filtered() {
+    const mode = find.hidden ? filter : scope.value
+    const term = find.hidden ? '' : normalize(query.value)
+    const through = shift(now, 6)
     return items
-      .filter((t) => filter === 'all' || (filter === 'day' ? t.date === selected : !t.done))
-      .sort((a, b) => Number(a.done) - Number(b.done) || a.date.localeCompare(b.date))
+      .filter((t) => {
+        if (mode === 'day' && t.date !== selected) return false
+        if (mode === 'open' && t.done) return false
+        if (mode === 'done' && !t.done) return false
+        if (mode === 'high' && t.priority !== 'high') return false
+        if (mode === 'late' && (t.done || t.date >= now)) return false
+        if (mode === 'week' && (t.date < now || t.date > through)) return false
+        return (
+          !term ||
+          normalize(
+            [t.title, t.date, short(t.date), pretty(t.date), relative(t.date)].join(' '),
+          ).includes(term)
+        )
+      })
+      .sort(
+        (a, b) =>
+          Number(a.done) - Number(b.done) ||
+          a.date.localeCompare(b.date) ||
+          rank[a.priority ?? 'medium'] - rank[b.priority ?? 'medium'],
+      )
+  }
+
+  function changeSearch(on) {
+    expanded = null
+    find.hidden = !on
+    tabs.hidden = on
+    query.value = ''
+    scope.value = 'all'
+  }
+  function refine() {
+    expanded = null
+    showTasks()
+    list.scrollTop = 0
+  }
+  searchButton.onclick = () => {
+    changeSearch(true)
+    refine()
+    query.focus()
+  }
+  query.oninput = scope.onchange = refine
+  todo('.plan-find button').onclick = () => {
+    changeSearch(false)
+    refine()
+    searchButton.focus()
+  }
+
+  function quickActions(row, task, when) {
+    const panel = document.createElement('div')
+    panel.className = 'plan-move'
+    panel.setAttribute('role', 'group')
+    panel.setAttribute('aria-label', '待办改期')
+    const action = (text, title, run, disabled = false) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = text
+      btn.title = title
+      btn.setAttribute('aria-label', title)
+      btn.disabled = disabled
+      btn.onclick = run
+      panel.append(btn)
+    }
+    const move = (label, day) => {
+      action(
+        label,
+        '改至' + heading(day),
+        () => {
+          if (!commit(items.map((t) => (t === task ? { ...task, date: day } : t)))) return
+          notify('已改至' + heading(day) + '，可撤销。')
+        },
+        !validDay(day) || day === task.date,
+      )
+    }
+    move('今天', now)
+    move('明天', shift(now, 1))
+    move('延 7 天', shift(task.date, 7))
+    if (selected !== now && selected !== shift(now, 1) && selected !== task.date)
+      move(short(selected), selected)
+    action('查看当天', '查看' + heading(task.date) + '全部待办', () => {
+      chooseDay(task.date, !!input.value)
+      todo('[data-plan-tab="day"]').focus({ preventScroll: true })
+    })
+    row.append(panel)
+    panel.scrollIntoView({ block: 'nearest' })
+    if (when.matches(':focus-visible'))
+      panel.querySelector('button:enabled')?.focus({ preventScroll: true })
   }
   function showTasks() {
     if (!tasksOn) return
-    const isDay = filter === 'day'
+    const isDay = find.hidden && filter === 'day'
     const visible = filtered()
+    const focused = document.activeElement
+    const oldRow = list.contains(focused) ? focused.closest('.plan-row') : null
+    const oldIndex = oldRow ? [...list.children].indexOf(oldRow) : -1
+    todo('[data-plan-tab="day"]').title = heading(selected) + '全部待办'
     todo('[data-plan-tab="day"]').textContent = selected === now ? '今天' : pretty(selected)
     for (const button of tasks.querySelectorAll('[data-plan-tab]'))
       button.setAttribute('aria-pressed', String(button.dataset.planTab === filter))
-    todo('.plan-count').textContent = visible.length + ' 项'
+    const count = todo('.plan-count')
+    count.textContent = visible.length + ' 项'
+    const overdue = items.filter((t) => !t.done && t.date < now).length
+    count.title = '共 ' + items.length + ' 项 · ' + overdue + ' 项逾期'
+    searchButton.title = '跨日搜索和筛选' + (overdue ? ' · ' + overdue + ' 项逾期' : '')
     if (importTasks) todo('.plan-import').disabled = !!edit
     if (writeDiary) todo('.plan-recap').title = heading(selected) + ' · 写待办复盘'
     undoButton.disabled = !undo.length || !!edit
@@ -227,7 +391,13 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
         '<i>' +
         icon('check', 21, 2.2) +
         '</i><span>' +
-        (isDay ? '当天暂无待办' : items.length ? '待办已全部完成' : '还没有待办事项') +
+        (!find.hidden
+          ? '没有匹配的待办'
+          : isDay
+            ? '当天暂无待办'
+            : items.length
+              ? '待办已全部完成'
+              : '还没有待办事项') +
         '</span>'
       list.append(empty)
     }
@@ -244,12 +414,14 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
         '">' +
         (task.done ? icon('check', 13, 2.5) : '') +
         '</button>' +
-        '<button type="button" class="plan-edit"><span></span><small></small></button>' +
+        '<button type="button" class="plan-edit"><span></span></button>' +
+        '<button type="button" class="plan-when"></button>' +
         '<button type="button" class="plan-remove" title="删除待办">' +
         icon('x', 16) +
         '</button>'
       const check = row.querySelector('.plan-check'),
         modify = row.querySelector('.plan-edit'),
+        when = row.querySelector('.plan-when'),
         remove = row.querySelector('.plan-remove')
       check.setAttribute('aria-label', (task.done ? '标为未完成 ' : '标为完成 ') + task.title)
       modify.title =
@@ -257,18 +429,26 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
         heading(task.date) +
         ' · ' +
         task.title +
-        (task.priority
-          ? ' · ' + { high: '高', medium: '中', low: '低' }[task.priority] + '优先级'
-          : '')
+        (task.priority ? ' · ' + priorityText[task.priority] + '优先级' : '')
       modify.setAttribute('aria-label', '编辑 ' + task.title)
       modify.firstElementChild.textContent = task.title
-      modify.lastElementChild.textContent = isDay
-        ? ''
-        : task.date === now
-          ? '今天'
-          : task.date.slice(0, 4) === now.slice(0, 4)
-            ? short(task.date)
-            : task.date
+      when.textContent = relative(task.date)
+      when.title = heading(task.date) + ' · 改期或查看当天'
+      when.setAttribute('aria-label', '改期 ' + task.title + '，' + heading(task.date))
+      when.setAttribute('aria-expanded', 'false')
+      when.disabled = !!edit
+      when.onclick = () => {
+        if (expanded) {
+          const active = todo('.plan-when[aria-expanded=true]')
+          active?.setAttribute('aria-expanded', 'false')
+          todo('.plan-move')?.remove()
+        }
+        expanded = expanded === task ? null : task
+        if (expanded) {
+          when.setAttribute('aria-expanded', 'true')
+          quickActions(row, task, when)
+        }
+      }
       remove.setAttribute('aria-label', '删除 ' + task.title)
       check.disabled = remove.disabled = !!edit
       check.onclick = () =>
@@ -279,6 +459,14 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
       }
       remove.onclick = () => commit(items.filter((t) => t !== task))
       list.append(row)
+    }
+    expanded = null
+    if (oldIndex !== -1) {
+      const near = list.children[Math.min(oldIndex, visible.length - 1)]
+      const button = near?.querySelector(
+        focused.classList.contains('plan-check') ? '.plan-check' : '.plan-when',
+      )
+      ;(button ?? undoButton).focus({ preventScroll: true })
     }
   }
   function render() {
@@ -296,12 +484,13 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     if (action !== 'form') render()
     return true
   }
-  function chooseDay(day) {
+  function chooseDay(day, keepDraftDate = false) {
     if (!validDay(day)) return
     selected = day
     month = day.slice(0, 7)
     filter = 'day'
-    if (!edit) setDate(day)
+    changeSearch(false)
+    if (!edit && !keepDraftDate) setDate(day)
     render()
     list.scrollTop = 0
   }
@@ -386,6 +575,7 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
           return false
         if (!commit([...added, ...items])) return false
         filter = 'all'
+        changeSearch(false)
         showTasks()
         notify('已添加 ' + added.length + ' 项墨忆待办，可撤销。')
         return true
@@ -401,6 +591,16 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
   }
   tasks.addEventListener('keydown', (e) => {
     if (e.isComposing) return
+    if (e.key === 'Escape' && (expanded || (!find.hidden && (!edit || find.contains(e.target))))) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (expanded) {
+        const btn = todo('.plan-when[aria-expanded=true]')
+        btn?.click()
+        btn?.focus()
+      } else todo('.plan-find button').click()
+      return
+    }
     if (e.key === 'Escape' && (edit || e.target === input || e.target === date)) {
       e.stopPropagation()
       e.preventDefault()
@@ -425,7 +625,8 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
       return
     }
     const next = {
-      ...(edit ?? (crypto.randomUUID ? { id: crypto.randomUUID(), priority: 'medium' } : {})),
+      ...(edit ?? { id: taskId() }),
+      priority: priority.value,
       title,
       date: date.value,
       done: edit?.done ?? false,
@@ -434,6 +635,10 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     if (!commit(updated, 'form')) return
     if (next.date !== selected) {
       selected = next.date
+      filter = 'day'
+    }
+    if (!find.hidden && !filtered().includes(next)) {
+      changeSearch(false)
       filter = 'day'
     }
     month = selected.slice(0, 7)
@@ -468,8 +673,30 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     attributes: true,
     attributeFilter: ['class'],
   })
+  const ready = () => !edit && !document.querySelector('.task-import[open]')
   return {
-    ready: () => !edit && !document.querySelector('.task-import[open]'),
+    ready,
+    addTask({ title, date, priority = 'medium' } = {}) {
+      function reject(message) {
+        notify(message)
+        return false
+      }
+      if (!ready()) return reject('请先结束待办编辑或导入，再添加。')
+      if (typeof title !== 'string' || !cleanText(title.trim()))
+        return reject('请填写 1 到 100 个字的待办。')
+      if (
+        typeof date !== 'string' ||
+        !validDay(date) ||
+        typeof priority !== 'string' ||
+        !Object.hasOwn(priorityText, priority)
+      )
+        return reject('请检查待办日期与优先级。')
+      if (items.length >= limit) return reject('已达 60 项，请先移除不再需要的待办。')
+      if (items.some((t) => t.date === date && normalize(t.title) === normalize(title)))
+        return reject('当天已有同名待办。')
+      const next = { id: taskId(), title: title.trim(), date, priority, done: false }
+      return commit([next, ...items]) || reject('无法保存待办，请检查组件存储空间或权限。')
+    },
     replace(list) {
       items = list
       undo.length = 0

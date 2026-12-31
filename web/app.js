@@ -13,7 +13,7 @@ import {
   endProject,
   liveGraph,
 } from './live.js'
-import { liveDashboard } from './live-dashboard.js'
+import { liveDashboard, overviewOrder } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
 import {
   mirror,
@@ -258,7 +258,7 @@ mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><button type="b
   <div id="lookup"></div>
   <div class="row mast-end">
     <div class="desk-time row"><span id="desk-date"></span><span id="desk-clock" class="time number"></span></div>
-    <div class="desk-tools row"><button type="button" class="row" id="widgets-open" data-act="widgets" title="添加或移除组件">${icon('plus', 18)}组件库</button>
+    <div class="desk-tools row"><div class="widget-pair row"><button type="button" class="row" id="widgets-open" data-act="widgets" title="添加或移除组件">${icon('plus', 16)}组件库</button><button id="peek-open" data-act="peek" aria-keyshortcuts="Alt+Q" title="临时打开或放大组件 (Alt + Q)">速览</button></div>
     <button class="row" id="layout-open" data-act="layout" aria-keyshortcuts="Control+Shift+l" title="编辑布局 (Ctrl + Shift + L)">${icon('layout', 19)}布局</button>
     <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button>
     <button class="row" id="settings-open" data-act="settings" aria-keyshortcuts="Control+," title="个性化">${icon('sliders', 19)}个性化</button></div></div>`
@@ -364,10 +364,32 @@ function renderList() {
         '仅看待处理</span><span class="toggle"><i></i></span></button>'
 }
 
+const displayOrder = new Map()
+function sortCards(order) {
+  const section = main.querySelector('[data-sessions]')
+  const list = section?.querySelector('.live-cards')
+  if (!list || !section.querySelector('.session-sort')) return
+  const mode = section.dataset.sessions
+  if (order) displayOrder.set(mode, order)
+  const selected = displayOrder.get(mode)
+  if (!selected) return
+  const cards = new Map(Array.from(list.children, (card) => [Number(card.dataset.proj), card]))
+  if (cards.size !== projects.length) return
+  for (const button of section.querySelectorAll('[data-order]'))
+    button.setAttribute('aria-pressed', String(button.dataset.order === selected))
+  list.replaceChildren(...overviewOrder(projects, selected).map((i) => cards.get(i)))
+  if (order) list.scrollTop = 0
+}
 function dashboard() {
   stopTranslation()
+  const scroll = main.querySelector('.live-cards')?.scrollTop
+  const focused = document.activeElement?.dataset.order
   paintDashboard()
+  sortCards()
   canvas?.refresh()
+  const list = main.querySelector('.live-cards')
+  if (list && scroll) list.scrollTop = scroll
+  if (focused) main.querySelector('[data-order="' + focused + '"]')?.focus({ preventScroll: true })
 }
 function paintDashboard() {
   if (isMirror()) {
@@ -1329,6 +1351,8 @@ function act(key) {
         esc,
         openLibrary: () => canvas.open(true),
       })
+    case 'peek':
+      return canvas.peek.open()
     case 'widgets':
       return canvas.open(true)
     case 'layout':
@@ -1541,6 +1565,7 @@ root.addEventListener('click', (e) => {
   if (!el || el.disabled) return
   const d = el.dataset
   if (eventActions(d, el)) return
+  if (d.order) return sortCards(d.order)
   if (d.act) return act(d.act)
   if (d.star !== undefined) return toggleStar(+d.star)
   if (d.proj !== undefined) return navigate(+d.proj)
@@ -1746,6 +1771,7 @@ function commandMenu() {
     () => act('links'),
     '双向同步 待办 哪里不会点哪里',
   )
+  add('组件速览', 'expand', '不改布局，临时打开或放大组件', () => act('peek'), 'Alt Q')
   add('墨忆速记', 'pen', '新建本地日记', () => canvas.personal.writeDiary(), '墨忆日记 心情')
   add(
     '新建知识卡片',
@@ -1761,6 +1787,8 @@ function commandMenu() {
     () => canvas.personal.explain(),
     'KMP 哪里不会点哪里',
   )
+  for (const item of canvas.utilities())
+    add('打开' + item.name, item.glyph, '组件速览', () => canvas.peek.open(item.id), item.desc)
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
   add('整理桌面', 'model', '查看分类与整理预览', () => desktopTools.launch('7'))

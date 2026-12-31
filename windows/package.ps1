@@ -89,7 +89,7 @@ try {
         'web/moyi.js', 'web/moyi-data.js', 'web/moyi.css', 'web/task-import.js',
         'web/kmp.js', 'web/kmp-data.js', 'web/kmp.css',
         'web/links.js', 'web/links.css', 'web/tutor.js', 'web/tutor-text.js', 'web/tutor.css',
-        'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
+        'web/desk-tools.js', 'web/peek.js', 'web/peek.css', 'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
         'web/planner.js', 'web/planner.css', 'web/weather.js', 'web/weather.css', 'web/resources.js', 'web/resources.css',
         'web/commands.js', 'web/commands.css',
         'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',

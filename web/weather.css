@@ -76,8 +76,58 @@
   border-block: 1px solid var(--hair);
   padding: 7px 0;
 }
-.wx .wx-hours span {
+.wx {
+  container-type: size;
+}
+.wx .wx-hours button {
+  color: inherit;
+  min-width: 0;
+  border-radius: 9px;
+  padding: 0;
   text-align: center;
+}
+.wx .wx-hours button:hover:enabled,
+.wx .wx-hours button[aria-pressed='true'] {
+  color: #89f2de;
+  background: #77e6d81c;
+}
+.wx .wx-hours button[aria-pressed='true'] small {
+  color: inherit;
+}
+.wx .wx-trend {
+  display: none;
+}
+.wx .wx-line [data-weather='now'] {
+  margin-left: auto;
+  padding: 3px 6px;
+}
+@container (min-height:350px) and (min-width:360px) {
+  .wx .wx-trend {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px;
+    color: var(--mint);
+    padding: 4px 10px;
+  }
+  .wx .wx-trend svg {
+    grid-column: 1/-1;
+    width: 100%;
+    height: clamp(55px, 16cqh, 92px);
+  }
+  .wx .wx-trend b {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .wx .wx-summary strong {
+    font-size: 60px;
+  }
+  .wx .wx-hours button {
+    padding: 8px;
+  }
+  .wx .wx-hours b {
+    font-size: 20px;
+  }
 }
 .wx .wx-hours b {
   display: block;

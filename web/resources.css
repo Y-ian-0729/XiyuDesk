@@ -1,4 +1,5 @@
 .rs-panel {
+  container-type: size;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -76,6 +77,54 @@
   letter-spacing: -0.045em;
   font-size: 33px;
   line-height: 1.25;
+}
+.rs-panel .rs-chart {
+  position: relative;
+}
+.rs-panel .rs-chart[data-inspect]::after {
+  position: absolute;
+  inset: 0 auto 19px var(--position);
+  content: '';
+  pointer-events: none;
+  border-left: 1px dashed currentColor;
+}
+.rs-panel .rs-stats {
+  display: none;
+}
+.rs-panel .rs-cap {
+  cursor: pointer;
+}
+.rs-panel .rs-cap:focus-visible,
+.rs-panel .rs-chart:focus-visible {
+  outline: 1px solid var(--mint);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.rs-panel .rs-cap:hover small,
+.rs-panel .rs-cap[aria-pressed='true'] small {
+  color: var(--rs-color);
+}
+@container (min-height:310px) and (min-width:340px) {
+  .rs-panel .rs-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .rs-stats div {
+    padding: 10px;
+    border: 1px solid #839cc018;
+    background: #a8cff407;
+    border-radius: 13px;
+  }
+  .rs-stats b {
+    display: block;
+    font-size: 20px;
+    margin-top: 4px;
+    font-weight: 500;
+  }
+  .rs-panel .rs-track {
+    height: 8px;
+  }
 }
 .rs-panel .rs-chart {
   flex: 1;

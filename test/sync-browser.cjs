@@ -43,7 +43,10 @@ async function run() {
     return path
   }
   const browser = await chromium.launch()
-  const server = createWorkbench({ desktopToken, sync: { root, token: key } }).listen(0, '127.0.0.1')
+  const server = createWorkbench({ desktopToken, sync: { root, token: key } }).listen(
+    0,
+    '127.0.0.1',
+  )
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port + '/'
   const errors = [],
@@ -144,6 +147,19 @@ async function run() {
     await capture('sync')
     await action('home')
     assert.match(await $('.live-stats').innerText(), /5,175/)
+    const original = await $('.live-card').evaluateAll((rows) =>
+      rows.map((row) => row.dataset.proj),
+    )
+    await $('[data-order=tokens]').click()
+    assert.match(await $('.live-card').first().innerText(), /3,450/)
+    assert.match(await $('.live-card').first().innerText(), /下周工作安排/)
+    await $('[data-order=attention]').click()
+    assert.equal(await $('[data-order=attention]').getAttribute('aria-pressed'), 'true')
+    await $('[data-order=source]').click()
+    assert.deepEqual(
+      await $('.live-card').evaluateAll((rows) => rows.map((row) => row.dataset.proj)),
+      original,
+    )
     await $('.live-card').first().click()
     await $('.ai8').waitFor()
     await $('.proj').filter({ hasText: '下周工作安排' }).click()

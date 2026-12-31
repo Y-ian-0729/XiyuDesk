@@ -215,6 +215,225 @@ body:has(#desktop.freeboard #foot .demo[data-widget-off]) #mo-mini {
   color: #b1c4db;
 }
 
+.memo-pad {
+  container-type: inline-size;
+  overflow: auto;
+}
+.memo-tools {
+  display: flex;
+  gap: 1px;
+  margin-left: auto;
+}
+.memo-tabs {
+  gap: 3px;
+}
+.memo-find {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #061322aa;
+  border: 1px solid #b9d1ec33;
+  border-radius: 10px;
+  padding: 3px;
+}
+.memo-find input {
+  min-width: 0;
+  flex: 1;
+  color: #f2f6ff;
+  border: 0;
+  background: none;
+  padding: 3px 6px;
+  font-size: 14px;
+}
+.memo-find span {
+  font-size: 12px;
+  color: var(--tint);
+  margin-right: 3px;
+  white-space: nowrap;
+}
+.memo-find button {
+  padding: 4px;
+  border-radius: 7px;
+  display: grid;
+  place-content: center;
+  color: #bad2ef;
+  flex: none;
+}
+.memo-find button:hover:enabled {
+  color: var(--tint);
+  background: #b9d1ec17;
+}
+.memo-find [data-note='prev'] svg {
+  transform: rotate(180deg);
+}
+.memo-pad textarea::selection {
+  background: #e6b45c55;
+}
+.memo-foot output {
+  letter-spacing: -0.04em;
+}
+@container (max-width:310px) {
+  .memo-foot button svg {
+    display: none;
+  }
+  .memo-foot output,
+  .memo-foot span {
+    font-size: 12px;
+  }
+}
+.memo-task {
+  width: min(450px, 94vw);
+  margin: auto;
+  padding: 26px;
+  color: #e5f2ff;
+  background: #0f1f32;
+  border-radius: 21px;
+  border: 1px solid #96c7ff40;
+  color-scheme: dark;
+}
+.memo-task::backdrop {
+  background: #010c17aa;
+  backdrop-filter: blur(4px);
+}
+.memo-task h2 {
+  font-size: 20px;
+}
+.memo-task form,
+.memo-task label {
+  display: grid;
+  gap: 16px;
+}
+.memo-task label {
+  gap: 7px;
+  min-width: 0;
+  color: #bed0df;
+  font-size: 14px;
+}
+.memo-task form > div {
+  display: grid;
+  grid-template-columns: 1.65fr 1fr;
+  gap: 12px;
+}
+.memo-task :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  border-radius: 10px;
+  background: #0a1525;
+  border: 1px solid #a0b8cf36;
+  color: #edf5ff;
+  font-size: 16px;
+  padding: 10px 12px;
+  height: 44px;
+}
+.memo-task small {
+  color: #aac0d6;
+  line-height: 1.55;
+}
+.memo-task footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.memo-task footer button {
+  border-radius: 11px;
+  font-size: 15px;
+  padding: 9px 14px;
+  color: inherit;
+}
+.memo-task footer button[type='submit'] {
+  background: #78e7cc;
+  color: #07302d;
+  font-weight: 550;
+}
+.memo-task footer button:disabled {
+  opacity: 0.5;
+}
+.goal-pad {
+  overflow: auto;
+  scrollbar-width: thin;
+  gap: 9px;
+  padding-block: 13px;
+}
+.goal-pad .goal-index {
+  margin-left: auto;
+  width: auto;
+  display: flex;
+  gap: 3px;
+  font-size: 13px;
+  padding-inline: 6px;
+}
+.goal-pad .goal-index[hidden] + .goal-add {
+  margin-left: auto;
+}
+.goal-pad .goal-clear {
+  margin-left: auto;
+}
+.goal-pad .goal-clear:not([hidden]) + .goal-edit {
+  margin-left: 0;
+}
+.goal-pad .goal-edit {
+  margin-left: 0;
+}
+.goal-pad form {
+  gap: 8px;
+}
+.goal-pad .goal-quick button {
+  flex: 1;
+  color: #dcbdc9;
+  font-size: 13px;
+  background: #ffbdcf0e;
+  border-radius: 8px;
+  padding: 5px 3px;
+}
+.goal-pad .goal-quick button:hover {
+  color: #ffcede;
+  background: #ffbdcf26;
+}
+.goal-pad progress {
+  appearance: none;
+  width: min(100%, 310px);
+  height: 4px;
+  margin-top: 6px;
+}
+.goal-pad progress::-webkit-progress-bar {
+  background: #b0c4df21;
+  border-radius: 3px;
+}
+.goal-pad progress::-webkit-progress-value {
+  background: var(--tint);
+  border-radius: 3px;
+}
+.goal-pad .goal-list {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+.goal-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px;
+  width: 100%;
+  font-size: 15px;
+  color: #deebff;
+  text-align: left;
+  border-radius: 10px;
+}
+.goal-list button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-list button small {
+  color: #bdcbde;
+  white-space: nowrap;
+}
+.goal-list button[aria-pressed='true'],
+.goal-list button:hover {
+  background: #f7b0ce11;
+  color: var(--tint);
+}
 /* Library stays outside the scaled surface so the controls remain comfortably sized. */
 body {
   --shelf: clamp(302px, 24vw, 404px);

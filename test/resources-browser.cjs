@@ -85,6 +85,16 @@ async function run() {
         ),
     )
 
+    assert.equal(await readText('.rs-stats div:nth-child(2) b'), '76%')
+    await page.locator('.rs-mem').evaluate((el) => el.click())
+    assert.match(await readText('.rs-mem small'), /可用/)
+    await page.locator('.rs-chart').evaluate((el) => {
+      el.focus()
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }))
+    })
+    assert.match(await readText('.rs-chart small'), /60 秒前/)
+    await page.locator('.rs-chart').evaluate((el) => el.blur())
+    assert.equal(await readText('.rs-chart small'), '最近 60 秒')
     await page.locator('button').evaluate((el) => el.click())
     await page.clock.runFor(8000)
     assert.equal(await calls(), 37)

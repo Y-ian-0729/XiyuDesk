@@ -25,28 +25,39 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     cards = []
     notify('知识卡片格式异常，保留了原文件，暂时无法写入。')
   }
-  let busy = false
+  let busy = false,
+    lastRating,
+    shortcut,
+    confirmClose
   const { kmpCards: library, kmpReview: review, kmpAsk: ask } = nodes
   const dialog = document.createElement('dialog')
   dialog.className = 'km-dialog'
   dialog.setAttribute('aria-labelledby', 'km-title')
   document.body.append(dialog)
-  dialog.onkeydown = (event) => event.stopPropagation()
+  dialog.onkeydown = (event) => {
+    event.stopPropagation()
+    if (!busy && !event.isComposing) shortcut?.(event)
+  }
+  const requestClose = () => {
+    if (!busy && (!confirmClose || confirmClose())) close()
+  }
   dialog.oncancel = (event) => {
     event.preventDefault()
-    close()
+    requestClose()
   }
   function close() {
     if (busy) return
+    shortcut = confirmClose = undefined
     dialog.close()
     dialog.replaceChildren()
   }
   function panel(title, body) {
+    shortcut = confirmClose = undefined
     dialog.innerHTML = `<div class="km-head"><h2 id="km-title"></h2>
       <button type="button" class="km-close" aria-label="关闭学习面板">${icon('x')}</button></div>
       ${body}<div class="km-error" role="status"></div>`
     put(dialog, 'h2', title)
-    $(dialog, '.km-close').onclick = close
+    $(dialog, '.km-close').onclick = requestClose
     if (!dialog.open) dialog.showModal()
     dialog.scrollTop = 0
     $(dialog, 'input, textarea, button:not(.km-close)')?.focus()
@@ -76,6 +87,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
       report('保存失败，原有卡片未变。请检查容量或稍后重试。')
       return false
     }
+    lastRating = undefined
     cards = next
     refresh()
     return true
@@ -120,8 +132,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
       }
       if (next.length > cards.length) {
         if (!(await apply(next))) return
-        search.value = ''
-        showList()
+        resetSearch()
       }
       notify(`导入 ${incoming.length - repeated} 张 · 重复 ${repeated} 张 · 无法读取 ${ignored} 张`)
     } finally {
@@ -132,7 +143,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     if (!reading && !busy) picker.click()
   }
 
-  function openCard(seed = {}, original) {
+  function openCard(seed = {}, original, readers) {
     if (busy) return
     panel(
       original ? '编辑知识卡' : '新建知识卡',
@@ -141,12 +152,39 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
         <label>问题<textarea name="question" maxlength="${limits.question}" rows="2" required placeholder="给自己留一道能回想的问题"></textarea></label>
         <label>答案<textarea name="answer" rows="7" maxlength="${limits.answer}" required placeholder="填入结论、过程或例子"></textarea></label>
         <label>来源 · 选填<textarea name="source" maxlength="${limits.source}" rows="2" placeholder="出处或摘录"></textarea></label>
-        <div class="km-actions"><small>仅保存在本机</small>
-          <button type="submit" class="km-main">保存卡片</button></div>
+        <div class="km-actions">${original ? '<button type="button" data-back>返回阅读</button>' : '<small>仅保存在本机</small>'}
+          <button type="submit" class="km-main" aria-keyshortcuts="Control+Enter">保存卡片 <kbd>Ctrl ↵</kbd></button></div>
+          <div class="km-discard" hidden role="alert"><small>卡片尚未保存</small><button type="button" data-stay>继续编辑</button><button type="button" data-abandon>放弃修改</button></div>
       </form>`,
     )
     const form = $(dialog, 'form')
     for (const key of ['question', 'answer', 'source']) form.elements[key].value = text(seed[key])
+    const initial = new FormData(form)
+    const prompt = $(form, '.km-discard')
+    let discard
+    const check = (done) => {
+      const dirty = [...initial].some(([key, value]) => form.elements[key].value !== value)
+      if (!dirty) return true
+      discard = done
+      prompt.hidden = false
+      $(prompt, '[data-stay]').focus()
+      return false
+    }
+    confirmClose = () => check(close)
+    if (original) {
+      const back = () => detail(original, readers)
+      $(form, '[data-back]').onclick = () => {
+        if (check(back)) back()
+      }
+    }
+    $(prompt, '[data-abandon]').onclick = () => discard()
+    $(prompt, '[data-stay]').onclick = () => {
+      prompt.hidden = true
+      form.elements.answer.focus()
+    }
+    form.oninput = () => {
+      prompt.hidden = true
+    }
     form.onkeydown = (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
         event.preventDefault()
@@ -168,17 +206,24 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
         : [card, ...cards]
       if (await apply(next)) {
         close()
-        search.value = ''
-        showList()
+        if (!original) resetSearch()
         notify('知识卡已保存')
       }
     }
   }
-  function detail(card) {
+  function detail(card, readers = visible) {
+    if (busy) return
+    const position = readers.indexOf(card)
     panel(
       '知识卡片',
       `
-      <h3></h3><div class="km-paper"></div><p class="km-source"></p>
+      <div class="km-browse">
+        <button data-previous aria-keyshortcuts="ArrowLeft" aria-label="上一张" title="上一张 (←)">${icon('back', 16)}</button>
+        <small>${position + 1} / ${readers.length}</small>
+        <button data-next aria-keyshortcuts="ArrowRight" aria-label="下一张" title="下一张 (→)">${icon('arrow', 16)}</button>
+        <small data-due></small>
+      </div>
+      <h3></h3><div class="km-paper" tabindex="0"></div><p class="km-source"></p>
       <div class="km-actions">
         <button data-edit>编辑</button><button data-export>导出 Markdown</button>
         <button data-remove class="km-remove">删除</button>
@@ -191,8 +236,23 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     put(dialog, 'h3', card.question)
     put(dialog, '.km-paper', card.answer)
     put(dialog, '.km-source', card.source ? '来源 · ' + card.source : '')
-    $(dialog, '[data-edit]').onclick = () => openCard(card, card)
-    $(dialog, '[data-review]').onclick = () => quiz(card)
+    put(dialog, '[data-due]', card.due ? '复习日期 ' + card.due : '未复习')
+    const prev = $(dialog, '[data-previous]'),
+      next = $(dialog, '[data-next]')
+    prev.disabled = position <= 0
+    next.disabled = position < 0 || position >= readers.length - 1
+    prev.onclick = () => detail(readers[position - 1], readers)
+    next.onclick = () => detail(readers[position + 1], readers)
+    shortcut = (e) => {
+      if (e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        ;(e.key === 'ArrowLeft' ? prev : next).click()
+      }
+    }
+    $(dialog, '.km-paper').focus({ preventScroll: true })
+    $(dialog, '[data-edit]').onclick = () => openCard(card, card, readers)
+    $(dialog, '[data-review]').onclick = () => quiz([card])
     $(dialog, '[data-journal]').onclick = () => {
       close()
       writeDiary('学习摘记 · ' + card.question + '\n\n' + card.answer)
@@ -218,20 +278,59 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     }
   }
 
-  function quiz(card) {
+  // A round visits each scheduled card once. Skipping never writes a grade.
+  async function undoGrade(reopen) {
+    const last = lastRating
+    if (!last || busy || !cards.includes(last.after)) return
+    if (await apply(cards.map((c) => (c === last.after ? last.before : c)))) {
+      if (reopen) quiz(last.round, last.index)
+      else notify('已恢复上次评分前的复习安排。')
+    }
+  }
+  function quiz(round, index = 0) {
+    if (busy) return
+    const card = round[index]
+    const count = round.length
+    const hasUndo = lastRating?.round === round && lastRating.index === index - 1
     panel(
       '考考我',
-      `<h3></h3>
+      `<div class="km-round">
+        <span>本轮 ${index + 1} / ${count}</span><progress max="${count}" value="${index + 1}" aria-label="本轮进度"></progress>
+        ${hasUndo ? '<button data-undo>撤销上题评分</button>' : ''}
+      </div><h3></h3>
       <label>我的回想 · 关闭后清空<textarea rows="3" maxlength="3000" placeholder="用自己的话试答，或先在心里想一遍"></textarea></label>
-      <div class="km-paper" hidden></div>
-      <div class="km-actions"><button class="km-main" data-reveal>查看答案</button></div>`,
+      <div class="km-paper" hidden tabindex="0"></div>
+      <div class="km-actions"><button class="km-main" data-reveal aria-keyshortcuts="Control+Enter">查看答案 <kbd>Ctrl ↵</kbd></button>${index + 1 < count ? '<button data-skip title="不评分，留待下次自测">跳过</button>' : ''}</div>`,
     )
     put(dialog, 'h3', card.question)
-    $(dialog, '[data-reveal]').onclick = () => {
+    const recall = $(dialog, 'textarea')
+    recall.focus()
+    const reveal = $(dialog, '[data-reveal]')
+    const actions = $(dialog, '.km-actions')
+    const skip = $(dialog, '[data-skip]')
+    if (skip) skip.onclick = () => quiz(round, index + 1)
+    if (hasUndo) $(dialog, '[data-undo]').onclick = () => undoGrade(true)
+    shortcut = (e) => {
+      if (e.shiftKey || e.altKey || e.repeat) return
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === 'Enter' && reveal.isConnected) {
+          e.preventDefault()
+          reveal.click()
+        }
+        return
+      }
+      if (e.target !== recall && /^[123]$/.test(e.key)) {
+        const grade = $(actions, '[data-grade="' + e.key + '"]')
+        if (grade) {
+          e.preventDefault()
+          grade.click()
+        }
+      }
+    }
+    reveal.onclick = () => {
       const answer = $(dialog, '.km-paper')
       answer.textContent = card.answer
       answer.hidden = false
-      const actions = $(dialog, '.km-actions')
       actions.replaceChildren()
       const today = dayKey()
       for (const [level, label] of [
@@ -241,25 +340,37 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
       ]) {
         const button = document.createElement('button')
         const score = rate(card, level, today)
+        const key = String(actions.childElementCount + 1)
+        button.dataset.grade = key
+        button.setAttribute('aria-keyshortcuts', key)
+        button.title = '下次复习 ' + score.due
         button.textContent = label + ' · ' + score.interval + ' 天'
+        const hint = document.createElement('kbd')
+        hint.textContent = key
+        button.prepend(hint)
         button.onclick = async () => {
           const next = rate(card, level)
           if (await apply(cards.map((c) => (c === card ? next : c)))) {
-            const remaining = queue(cards)
-            if (remaining.length) quiz(remaining[0])
+            lastRating = { before: card, after: next, round, index }
+            showReview()
+            if (index + 1 < count) quiz(round, index + 1)
             else {
               close()
-              notify('今日复习完成，已排好下次自测。')
+              const left = queue(cards).length
+              notify(
+                left
+                  ? '已保存评分，今天还有 ' + left + ' 张待复习。'
+                  : '今日复习完成，已排好下次自测。',
+              )
             }
           }
         }
         actions.append(button)
       }
-      actions.firstElementChild.focus({ preventScroll: true })
+      answer.focus({ preventScroll: true })
       answer.scrollIntoView({ block: 'nearest' })
     }
   }
-
   const head = (glyph, title, tools) =>
     `<div class="km-head">${icon(glyph)}<strong>${title}</strong>${tools}</div>`
   library.insertAdjacentHTML(
@@ -273,42 +384,108 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
         <button data-import>${icon('importLog', 16)}导入</button>
         <button data-new aria-label="新建知识卡">${icon('plus', 19)}</button>`,
       )}
-      <label class="km-search">${icon('search', 17)}
-        <input type="search" aria-label="搜索知识卡片" placeholder="搜索问题、答案或来源" maxlength="200">
-      </label>
+      <div class="km-search">
+        <label>${icon('search', 17)}
+          <input type="search" aria-label="搜索知识卡片" placeholder="问题、答案或来源" title="空格组合关键词，按 Enter 阅读" maxlength="200">
+        </label>
+        <select aria-label="筛选复习状态" data-filter>
+          <option value="">全部</option><option value="due">待复习</option>
+          <option value="new">新卡</option><option value="done">今日已练</option>
+        </select>
+      </div>
       <div class="km-list"></div>
     </div>`,
   )
   const search = $(library, '[type=search]')
+  const filter = $(library, '[data-filter]')
+  const list = $(library, '.km-list')
+  let visible = []
   $(library, '[data-new]').onclick = () => openCard()
   $(library, '[data-import]').onclick = choose
-  search.oninput = showList
-  function showList() {
-    const list = $(library, '.km-list')
-    const term = search.value.trim().toLowerCase()
-    list.replaceChildren()
-    put(library, 'small', String(cards.length))
-    for (const card of cards) {
-      if (
-        term &&
-        ![card.question, card.answer, card.source].some((s) => s.toLowerCase().includes(term))
-      )
-        continue
-      const entry = document.createElement('button')
-      entry.innerHTML = `<span></span>${icon('arrow2', 16)}`
-      put(entry, 'span', card.question)
-      entry.onclick = () => detail(card)
-      list.append(entry)
+  const filterChanged = () => {
+    list.scrollTop = 0
+    showList()
+  }
+  const resetSearch = () => {
+    search.value = filter.value = ''
+    filterChanged()
+  }
+  search.oninput = filter.onchange = filterChanged
+  search.onkeydown = (e) => {
+    if (!visible.length || e.repeat || e.isComposing) return
+    if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (e.key === 'Enter') detail(visible[0])
+      else list.firstElementChild.focus()
     }
-    if (!cards.length) {
+  }
+  list.onkeydown = (e) => {
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+    e.preventDefault()
+    if (e.key === 'ArrowUp') (e.target.previousElementSibling ?? search).focus()
+    else e.target.nextElementSibling?.focus()
+  }
+  function showList() {
+    const today = dayKey()
+    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean)
+    const selected = filter.value
+    const filtered = !!(terms.length || selected)
+    visible = cards.filter((card) => {
+      if (selected === 'due' && card.due > today) return false
+      if (selected === 'new' && card.last) return false
+      if (selected === 'done' && card.last !== today) return false
+      if (!terms.length) return true
+      const fields = [card.question, card.answer, card.source].join('\n').toLowerCase()
+      return terms.every((word) => fields.includes(word))
+    })
+    const fragment = document.createDocumentFragment()
+    put(
+      library,
+      '.km-head small',
+      filtered ? visible.length + ' / ' + cards.length : String(cards.length),
+    )
+    for (const card of visible) {
+      const entry = document.createElement('button')
+      entry.innerHTML = '<span></span><small></small>' + icon('next', 14)
+      put(entry, 'span', card.question)
+      const due = card.due <= today
+      const label =
+        card.last === today
+          ? '已练'
+          : !due
+            ? card.due.slice(5).replace('-', '/')
+            : !card.last
+              ? '新卡'
+              : card.due === today
+                ? '今天'
+                : '已到期'
+      put(entry, 'small', label)
+      entry.dataset.due = String(due)
+      entry.title = card.question + (card.due ? ' · 复习日期 ' + card.due : '')
+      entry.onclick = () => detail(card)
+      fragment.append(entry)
+    }
+    list.replaceChildren(fragment)
+    if (!visible.length && filtered) {
+      list.innerHTML = '<div class="km-no-results"><small></small><button>清除筛选</button></div>'
+      put(
+        list,
+        'small',
+        selected === 'due' && !terms.length ? '今天的卡片已复习完毕' : '没有匹配的卡片',
+      )
+      $(list, 'button').onclick = () => {
+        resetSearch()
+        search.focus()
+      }
+    } else if (!cards.length) {
       list.innerHTML = `<button class="km-empty">
-        <i>${icon('doc', 25)}</i><b>导入 KMP 卡片</b><small>选择一份或多份 Markdown</small>
+        <i>${icon('doc', 25)}</i><b>新建第一张卡片</b><small>也可从右上角导入 Markdown</small>
       </button>`
-      list.firstElementChild.onclick = choose
-    } else if (!list.childElementCount) list.textContent = '没有匹配的卡片'
+      list.firstElementChild.onclick = () => openCard()
+    }
   }
   review.innerHTML = `<div class="km-body">
-    ${head('orbit', '今日自测', '<small></small>')}
+    ${head('orbit', '今日自测', '<button data-undo hidden title="恢复上次评分前的间隔和日期">撤销评分</button><small></small>')}
     <div class="km-stat">
       <div class="km-ring">
         <svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" aria-hidden="true">
@@ -319,13 +496,44 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
       </div>
       <div><small></small><p></p></div>
     </div>
+    <div class="km-plan"><small>未来七天 · 点日期预览到期卡片</small><div></div></div>
     <div class="km-actions"><button data-new>${icon('plus', 15)}新建</button>
       <button class="km-main"></button></div>
     </div>`
   $(review, '[data-new]').onclick = () => openCard()
+  $(review, '[data-undo]').onclick = () => undoGrade(false)
+  function reviewPlan(today, pending) {
+    const start = Date.parse(today + 'T00:00:00Z')
+    const slots = Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(start + i * 86400000).toISOString().slice(0, 10)
+      return { date, group: i ? cards.filter((card) => card.due === date) : pending }
+    })
+    const max = Math.max(1, ...slots.map(({ group }) => group.length))
+    $(review, '.km-plan div').replaceChildren(
+      ...slots.map(({ date, group }, i) => {
+        const button = document.createElement('button')
+        const amount = group.length
+        const name = i ? date.slice(5).replace('-', '/') : '今天'
+        button.title = date + ' · ' + amount + ' 张'
+        button.setAttribute('aria-label', button.title)
+        button.disabled = !amount
+        button.innerHTML =
+          '<span>' +
+          (amount || '–') +
+          '</span><i style="height:' +
+          Math.max(3, Math.round((amount / max) * 30)) +
+          'px"></i>' +
+          name
+        button.onclick = () => detail(group[0], group)
+        return button
+      }),
+    )
+  }
   function showReview() {
     const today = dayKey()
+    $(review, '[data-undo]').hidden = lastRating?.after.last !== today
     const pending = queue(cards, today)
+    reviewPlan(today, pending)
     const done = cards.filter((c) => c.last === today).length
     const upcoming = cards.slice().sort((a, b) => a.due.localeCompare(b.due))[0]
     put(review, '.km-head small', '已完成 ' + done)
@@ -347,7 +555,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     )
     const start = $(review, '.km-main')
     start.textContent = pending.length ? '开始自测' : upcoming ? '提前练习' : '导入卡片'
-    start.onclick = upcoming ? () => quiz(pending[0] || upcoming) : choose
+    start.onclick = upcoming ? () => quiz(pending.length ? pending : [upcoming]) : choose
   }
 
   const composer = (expanded) => `
@@ -448,6 +656,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     clearTimeout(timer)
     if (document.hidden || !active) return
     showReview()
+    showList()
     const midnight = new Date().setHours(24, 0, 0, 0)
     timer = setTimeout(tick, Math.max(1000, midnight - Date.now() + 100))
   }
@@ -461,7 +670,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
       return this.ready() && apply(list)
     },
     setActive(enabled) {
-      const on = enabled('kmpReview')
+      const on = enabled('kmpReview') || enabled('kmpCards')
       if (on === active) return
       active = on
       tick()

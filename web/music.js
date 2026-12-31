@@ -1,3 +1,4 @@
+import { canSync } from './desktop.js'
 import { mediaStore } from './media.js'
 import { maxMusicBytes, metadata } from './media-schema.js'
 
@@ -11,6 +12,8 @@ let index = -1
 let source = ''
 let message = ''
 let playback = 'order'
+let audibleVolume = 45
+let refreshMiniTime
 let save
 let refreshPlayer
 let history = []
@@ -25,6 +28,12 @@ let generation = 0
 let lastCheckpoint = 0
 let notify
 
+function storageLabel() {
+  const bytes = queue.reduce((total, track) => total + track.size, 0)
+  const size =
+    bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB'
+  return size + ' / 1 GiB'
+}
 function status() {
   const panel = document.getElementById('music-player')
   if (!panel) return
@@ -43,7 +52,7 @@ function status() {
     (panel.querySelector('.music-search').value
       ? '清除搜索后可调整顺序'
       : queue.length
-        ? '已保存到本机 · 拖动排序，下次从暂停处继续'
+        ? '已保存到本机 · ' + storageLabel() + ' · 支持拖动排序'
         : '仅保存本机副本 · 每首限 128 MiB，共 1 GiB')
 }
 
@@ -131,7 +140,10 @@ export function configureMusic({ volume, playback }, change, report) {
     void restoreQueue()
   }
   save = change
-  if (Number.isInteger(volume) && volume >= 0 && volume <= 100) audio.volume = volume / 100
+  if (Number.isInteger(volume) && volume >= 0 && volume <= 100) {
+    audio.volume = volume / 100
+    if (volume) audibleVolume = volume
+  }
   setPlayback(playback)
   render()
 }
@@ -159,6 +171,7 @@ function time(seconds) {
 }
 
 function syncTime() {
+  refreshMiniTime?.()
   const panel = document.getElementById('music-player')
   if (!panel) return
   const seek = panel.querySelector('.music-seek')
@@ -274,12 +287,25 @@ for (const event of ['timeupdate', 'durationchange', 'loadedmetadata'])
 
 export function mountPlayer(host, icon, open) {
   host.innerHTML = `<button class="nowTitle row" aria-label="打开本地音乐">
-    <span class="record">${icon('music', 18)}</span><span dir="auto"></span></button>
+    <span class="record">${icon('music', 18)}</span><span class="nowName" dir="auto"></span></button>
+    <button class="nowPrev iconBtn" title="上一首" aria-label="上一首">${icon('skip', 20, 2)}</button>
     <button class="nowToggle iconBtn"></button>
     <button class="nowNext iconBtn" title="下一首" aria-label="下一首">${icon('skip', 20, 2)}</button>`
   const title = host.querySelector('.nowTitle')
   const play = host.querySelector('.nowToggle')
   const next = host.querySelector('.nowNext')
+  const previous = host.querySelector('.nowPrev')
+  previous.onclick = () => advance(-1)
+  bindFileDrop(host)
+  let latest = -1
+  refreshMiniTime = () => {
+    const valid = source && Number.isFinite(audio.duration) && audio.duration > 0
+    const progress = valid ? Math.round((audio.currentTime / audio.duration) * 100) : 0
+    if (progress !== latest) {
+      title.style.setProperty('--played', progress + '%')
+      latest = progress
+    }
+  }
   title.onclick = open
   play.onclick = () => (queue.length ? toggleTrack() : open())
   next.onclick = () => advance(1)
@@ -291,6 +317,8 @@ export function mountPlayer(host, icon, open) {
     title.setAttribute('aria-label', '打开播放器 · ' + name)
     host.classList.toggle('playing', active)
     next.disabled = queue.length < 2
+    previous.hidden = queue.length < 2
+    refreshMiniTime()
     play.title = !queue.length ? '添加本地音频' : audio.error ? '重试' : active ? '暂停' : '播放'
     play.setAttribute('aria-label', play.title)
     play.innerHTML = icon(active ? 'pause' : 'play', 20, 2)
@@ -313,13 +341,22 @@ function render() {
       : !current
         ? '文件仅在本机保存，不会上传'
         : audio.volume === 0 || audio.muted
-          ? '当前已静音，调高音量即可恢复声音'
+          ? '已静音 · 点击扬声器恢复音量'
           : audio.ended
             ? '播放结束'
             : (audio.paused ? '已暂停' : '正在播放') + '  ·  ' + (index + 1) + ' / ' + queue.length)
   const percent = Math.round(audio.volume * 100)
   panel.querySelector('.music-volume').value = percent
+  panel.querySelector('.music-volume').setAttribute('aria-valuetext', percent + '%')
   panel.querySelector('.music-volume-text').textContent = percent + '%'
+  const mute = panel.querySelector('.music-mute')
+  const muted = !percent || audio.muted
+  if (mute.getAttribute('aria-pressed') !== String(muted)) {
+    mute.setAttribute('aria-pressed', String(muted))
+    mute.innerHTML = glyph(muted ? 'muted' : 'speaker')
+  }
+  mute.title = muted ? '恢复音量（' + audibleVolume + '%）' : '静音'
+  mute.setAttribute('aria-label', mute.title)
   const play = panel.querySelector('.music-play')
   play.disabled = !current
   play.textContent = audio.error
@@ -346,12 +383,15 @@ const paths = {
   remove: 'M6 6l12 12M6 18 18 6',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
   add: 'M5 12h14M12 5v14',
+  speaker: 'M3 9v6h4l5 4V5L7 9H3 M16 9a4.5 4.5 0 0 1 0 6 M19 6a8 8 0 0 1 0 12',
+  muted: 'M3 9v6h4l5 4V5L7 9H3 M16 9l6 6 M22 9l-6 6',
   sort: 'M4 6h10M4 12h7M4 18h4M17 5v14m-4-4 4 4 4-4',
 }
 const glyph = (name) =>
   `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
 
 function drawQueue(panel, focus) {
+  confirmClear(panel, false)
   const list = panel.querySelector('.music-list')
   const search = panel.querySelector('.music-search')
   if (!queue.length) search.value = ''
@@ -371,7 +411,9 @@ function drawQueue(panel, focus) {
       <button class="music-down" title="下移" ${query || i === queue.length - 1 ? 'disabled' : ''}>${glyph('down')}</button>
       <button class="music-remove" title="移出列表">${glyph('remove')}</button>`
     row.querySelector('b').textContent = file.name
-    row.querySelector('.music-pick').title = file.name
+    const pick = row.querySelector('.music-pick')
+    pick.title = file.name + ' · 按 ↑↓ 选曲' + (query ? '' : '，Alt + ↑↓ 调序')
+    if (!query) pick.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown')
     for (const action of row.querySelectorAll('button[title]'))
       action.setAttribute(
         'aria-label',
@@ -388,7 +430,7 @@ function drawQueue(panel, focus) {
         <path d="M4 24v4m9-12v20m9-26v32m9-24v16m9-29v42m9-34v26m9-18v10m9-15v20m9-12v4"/>
       </svg>
       <strong>${query ? '没有找到匹配的音频' : '选择音频文件'}</strong>
-      <span>${query ? '点击清除搜索' : '可一次添加多首'}</span>
+      <span>${query ? '点击清除搜索' : canSync ? '可一次添加多首' : '支持多选，也可将音频拖到这里'}</span>
     </button>`
     list.firstElementChild.disabled = storage === 'reading'
     list.firstElementChild.onclick = () => {
@@ -431,12 +473,38 @@ function remove(panel, i) {
   drawQueue(panel, i)
 }
 
+function confirmClear(panel, armed) {
+  const toolbar = panel.querySelector('.music-toolbar')
+  const clear = toolbar.querySelector('.music-clear')
+  toolbar.querySelector('.music-count').hidden = armed
+  toolbar.querySelector('.music-add').hidden = armed
+  toolbar.querySelector('.music-warning').hidden = !armed
+  toolbar.querySelector('.music-cancel').hidden = !armed
+  clear.textContent = armed ? '确认清空' : '清空列表'
+  clear.setAttribute('aria-expanded', String(armed))
+  if (armed) {
+    toolbar.querySelector('.music-warning').textContent =
+      '移除 ' + queue.length + ' 首本机副本？保留原文件。'
+    toolbar.querySelector('.music-cancel').focus()
+  }
+}
+
 function bindQueue(panel) {
   const list = panel.querySelector('.music-list')
   const search = panel.querySelector('.music-search')
   search.oninput = () => drawQueue(panel)
   search.onkeydown = (e) => {
-    if (e.key !== 'Escape' || !search.value || e.isComposing) return
+    if (e.isComposing) return
+    if (e.key === 'ArrowDown' || e.key === 'Enter') {
+      const first = list.querySelector('.music-pick')
+      if (!first) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'ArrowDown') first.focus()
+      else if (!e.repeat) first.click()
+      return
+    }
+    if (e.key !== 'Escape' || !search.value) return
     e.preventDefault()
     e.stopPropagation()
     search.value = ''
@@ -451,11 +519,47 @@ function bindQueue(panel) {
     drawQueue(panel)
   }
   panel.querySelector('.music-retry').onclick = () => void persist()
-  panel.querySelector('.music-clear').onclick = () => {
+  const clear = panel.querySelector('.music-clear')
+  const cancel = panel.querySelector('.music-cancel')
+  cancel.onclick = () => {
+    confirmClear(panel, false)
+    clear.focus()
+  }
+  panel.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && !cancel.hidden && !e.isComposing) {
+        e.preventDefault()
+        e.stopPropagation()
+        cancel.click()
+      }
+    },
+    true,
+  )
+  panel.addEventListener('focusin', (e) => {
+    if (!cancel.hidden && !e.target.closest('.music-toolbar')) confirmClear(panel, false)
+  })
+  clear.onclick = () => {
+    if (cancel.hidden) return confirmClear(panel, true)
     history = []
     queue.length = 0
     select(-1, false)
     drawQueue(panel, 0)
+  }
+  list.onkeydown = (e) => {
+    const button = e.target.closest('.music-pick')
+    if (!button || e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const direction = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!direction) return
+    e.preventDefault()
+    e.stopPropagation()
+    const row = button.closest('[data-track]')
+    const neighbor = direction === 1 ? row.nextElementSibling : row.previousElementSibling
+    if (e.altKey) {
+      if (!search.value.trim() && neighbor)
+        reorder(panel, +row.dataset.track, +neighbor.dataset.track)
+    } else if (neighbor) neighbor.querySelector('.music-pick')?.focus()
+    else if (direction < 0) search.focus()
   }
   list.onclick = (e) => {
     const button = e.target.closest('button')
@@ -495,6 +599,68 @@ function bindQueue(panel) {
   list.ondragend = clearDrag
 }
 
+function bindFileDrop(host) {
+  // The Windows host deliberately disables external file drops.
+  if (canSync) return
+  const external = (event) => event.dataTransfer?.types.includes('Files')
+  host.ondragover = (event) => {
+    if (!external(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = storage === 'reading' ? 'none' : 'copy'
+    if (storage !== 'reading') host.classList.add('music-dropping')
+  }
+  host.ondragleave = (event) => {
+    if (!host.contains(event.relatedTarget)) host.classList.remove('music-dropping')
+  }
+  host.ondrop = (event) => {
+    host.classList.remove('music-dropping')
+    if (!external(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    addFiles([...event.dataTransfer.files])
+  }
+}
+
+function addFiles(files) {
+  if (storage === 'reading') return
+  const initial = queue.length
+  let size = queue.reduce((sum, item) => sum + item.size, 0)
+  let skipped = ''
+  for (const file of files) {
+    if (queue.length >= 300 || size + file.size > maxMusicBytes) {
+      skipped = '已跳过超限音频，最多 300 首或 1 GiB'
+      continue
+    }
+    const id = crypto.randomUUID()
+    const type = /^audio\/[a-z0-9.+_-]+$/i.test(file.type) ? file.type : ''
+    const entry = { id, name: file.name, type, size: file.size }
+    try {
+      // A bad filename or MIME type must not block all subsequent saves.
+      metadata('music', { files: [entry] })
+    } catch {
+      skipped =
+        file.size > 128 * 1024 ** 2 ? '已跳过超过 128 MiB 的音频' : '已跳过无效或不支持的音频'
+      continue
+    }
+    queue.push({ ...entry, file })
+    size += file.size
+  }
+  if (index < 0 && queue.length) select(0, false)
+  else if (queue.length > initial) void persist()
+  if (skipped) notify?.(skipped)
+  if (!audio.error) message = skipped
+
+  const panel = document.getElementById('music-player')
+  if (panel) {
+    panel.querySelector('.music-search').value = ''
+    drawQueue(panel)
+  } else {
+    if (queue.length > initial && !skipped)
+      notify?.('已添加 ' + (queue.length - initial) + ' 首本地音频')
+    render()
+  }
+}
 export function openMusic(modal) {
   modal(
     '本地音乐',
@@ -519,20 +685,22 @@ export function openMusic(modal) {
             .map(([id, name]) => `<button data-playback="${id}">${name}</button>`)
             .join('')}
         </div>
-        <label class="music-line">
-          音量
+        <div class="music-line">
+          <button class="music-mute" type="button"></button>
           <input type="range" class="music-volume" min="0" max="100" step="1" aria-label="音量">
           <span class="music-volume-text"></span>
-        </label>
+        </div>
       </section>
       <section class="music-queue" aria-label="队列管理">
         <div class="music-toolbar">
           <strong class="music-count"></strong>
+          <span class="music-warning" role="alert" hidden></span>
+          <button class="music-cancel" type="button" hidden>取消</button>
           <button class="music-clear" title="清空列表和汐屿内的副本，保留原文件">清空列表</button>
           <button class="btn music-add">${glyph('add')}添加音频</button>
         </div>
         <div class="music-tools">
-          <label>${glyph('search')}<input type="search" class="music-search" placeholder="搜索文件名" aria-label="搜索音频" autocomplete="off"></label>
+          <label>${glyph('search')}<input type="search" class="music-search" placeholder="搜索文件名 · 回车播放" aria-label="搜索音频" autocomplete="off"></label>
           <button class="music-sort" title="按文件名升序排列">${glyph('sort')}按名称排序</button>
         </div>
         <div class="music-list" role="group" aria-label="播放列表"></div>
@@ -548,36 +716,9 @@ export function openMusic(modal) {
   field.onchange = () => {
     const files = [...field.files]
     field.value = ''
-    if (storage === 'reading') return
-    const initial = queue.length
-    let size = queue.reduce((sum, item) => sum + item.size, 0)
-    let skipped = ''
-    for (const file of files) {
-      if (queue.length >= 300 || size + file.size > maxMusicBytes) {
-        skipped = '已跳过超限音频，最多 300 首或 1 GiB'
-        continue
-      }
-      const id = crypto.randomUUID()
-      const type = /^audio\/[a-z0-9.+_-]+$/i.test(file.type) ? file.type : ''
-      const entry = { id, name: file.name, type, size: file.size }
-      try {
-        // A bad filename or MIME type must not block all subsequent saves.
-        metadata('music', { files: [entry] })
-      } catch {
-        skipped =
-          file.size > 128 * 1024 ** 2 ? '已跳过超过 128 MiB 的音频' : '已跳过无效或不支持的音频'
-        continue
-      }
-      queue.push({ ...entry, file })
-      size += file.size
-    }
-    if (index < 0 && queue.length) select(0, false)
-    else if (queue.length > initial) void persist()
-    if (skipped) notify?.(skipped)
-    if (!audio.error) message = skipped
-    panel.querySelector('.music-search').value = ''
-    drawQueue(panel)
+    addFiles(files)
   }
+  bindFileDrop(panel)
   panel.querySelector('.music-add').onclick = () => field.click()
   panel.querySelector('.music-play').onclick = toggleTrack
   panel.querySelector('.music-prev').onclick = () => advance(-1)
@@ -591,7 +732,19 @@ export function openMusic(modal) {
     audio.muted = false
     audio.volume = Number(volume.value) / 100
   }
-  volume.onchange = () => save?.({ volume: Number(volume.value) })
+  volume.onchange = () => {
+    if (Number(volume.value)) audibleVolume = Number(volume.value)
+    save?.({ volume: Number(volume.value) })
+  }
+  panel.querySelector('.music-mute').onclick = () => {
+    const current = Math.round(audio.volume * 100)
+    if (current && !audio.muted) audibleVolume = current
+    const value = current && !audio.muted ? 0 : audibleVolume
+    audio.muted = false
+    audio.volume = value / 100
+    save?.({ volume: value })
+    render()
+  }
   for (const button of panel.querySelectorAll('[data-playback]'))
     button.onclick = () => {
       if (button.dataset.playback === playback) return

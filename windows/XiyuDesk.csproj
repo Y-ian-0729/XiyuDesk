@@ -10,7 +10,7 @@
     <AssemblyName>XiyuDesk</AssemblyName>
     <Product>汐屿桌面</Product>
     <ApplicationIcon>XiyuDesk.ico</ApplicationIcon>
-    <Version>0.15.0</Version>
+    <Version>0.16.0</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>

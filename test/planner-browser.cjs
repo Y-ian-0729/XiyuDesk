@@ -44,6 +44,9 @@ async function run() {
           size +
           '" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="' +
           {
+            search: 'M18 18l4 4M10 18a8 8 0 1 0 0-16 8 8 0 1 0 0 16',
+            pen: 'M3 20l2-4L18 3l3 3-13 13-5 2z',
+            importLog: 'M4 16v4h17v-4M12 3v13M7 11l5 5 5-5',
             calendar: 'M3 5h18v16H3zM3 10h18M7 3v4M17 3v4',
             next: 'M9 5l7 7-7 7',
             check: 'M5 12l5 5L20 6',
@@ -73,6 +76,8 @@ async function run() {
             tasks,
             icon,
             notify: (text) => window.report.push(text),
+            importTasks: () => {},
+            writeDiary: () => {},
             store,
           })
           window.planner.setActive(true, true)
@@ -98,7 +103,7 @@ async function run() {
         await page.evaluate(() =>
           [
             ...document.querySelectorAll(
-              '.plan-cal,.plan-tasks,.plan-dates,.plan-tabs,.plan-row,.plan-head,.plan-bottom,.plan-form',
+              '.plan-cal,.plan-tasks,.plan-dates,.plan-tabs,.plan-row,.plan-head,.plan-bottom,.plan-form,.plan-find,.plan-move',
             ),
           ]
             .filter((e) => e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2)
@@ -183,9 +188,120 @@ async function run() {
     await add('达到上限')
     assert.match(await page.evaluate(() => window.report.at(-1)), /60/)
     await fit()
+    const external = (task) => page.evaluate((task) => window.planner.addTask(task), task)
+    const viaNote = { date: '2028-03-08', title: '从便签创建', priority: 'low' }
+    assert.equal(await external(viaNote), false)
+    await page.evaluate(() => {
+      window.data.items = [
+        { title: '新分支联调', priority: 'medium', date: '2028-02-29', done: false, id: 'legacy' },
+        { title: '发布计划', priority: 'high', date: '2028-02-29', done: false, id: 'high' },
+        { title: '上月回顾', date: '2028-02-29', done: true },
+        { title: '完善 UI', date: '2028-03-06', done: false },
+        { title: '修订清单', date: '2028-03-07', done: false },
+        { title: '跟进联调', date: '2028-02-27', done: false },
+        { title: '年度归档', date: '2099-12-31', done: false },
+      ]
+      for (const el of document.querySelectorAll('section')) el.replaceWith(el.cloneNode(false))
+      window.mount()
+    })
+    const priority = $('.plan-priority select')
+    const scope = $('.plan-find select')
+    const search = $('.plan-find input')
+    const list = async () => page.locator('.plan-edit span').allTextContents()
+    await fit()
+    assert.ok((await $(day('2028-02-29')).getAttribute('data-urgent')) !== null)
+    assert.match(await $('.plan-bottom span').innerText(), /已完成 1 \/ 3/)
+    assert.deepEqual((await list()).slice(0, 3), ['跟进联调', '发布计划', '新分支联调'])
+    await input.fill('留住草稿')
+    await priority.selectOption('high')
+    await click('.plan-search')
+    await search.fill('ＵＩ')
+    assert.deepEqual(await list(), ['完善 UI'])
+    await search.fill('2028-02-29')
+    assert.deepEqual(await list(), ['发布计划', '新分支联调', '上月回顾'])
+    await search.fill('')
+    await scope.selectOption('week')
+    assert.deepEqual(await list(), ['发布计划', '新分支联调', '完善 UI', '上月回顾'])
+    await scope.selectOption('done')
+    assert.deepEqual(await list(), ['上月回顾'])
+    await scope.selectOption('late')
+    assert.deepEqual(await list(), ['跟进联调'])
+    await click('.plan-when')
+    await fit()
+    await click('.plan-move button')
+    assert.deepEqual(await list(), [])
+    assert.equal((await items()).find((t) => t.title === '跟进联调').date, '2028-02-29')
+    await click('.plan-undo')
+    assert.deepEqual(await list(), ['跟进联调'])
+    await scope.selectOption('high')
+    assert.deepEqual(await list(), ['发布计划'])
+    await click('.plan-edit')
+    assert.equal(await page.evaluate(() => window.planner.ready()), false)
+    assert.equal(await external(viaNote), false)
+    await priority.selectOption('low')
+    await input.press('Enter')
+    assert.equal(await input.inputValue(), '留住草稿')
+    assert.equal(await priority.inputValue(), 'high')
+    assert.equal((await items())[1].priority, 'low')
+    assert.equal((await items())[1].id, 'high')
+    assert.equal(await $(day('2028-02-29')).getAttribute('data-urgent'), null)
+    await click('.plan-undo')
+    await click('.plan-edit')
+    await priority.selectOption('medium')
+    await input.press('Escape')
+    assert.equal(await priority.inputValue(), 'high')
+    assert.equal((await items())[1].priority, 'high')
+    assert.equal(await external(viaNote), true)
+    assert.ok((await items())[0].id)
+    assert.equal((await items())[0].priority, 'low')
+    assert.equal(await input.inputValue(), '留住草稿')
+    assert.equal(await $('[type=date]').inputValue(), '2028-02-29')
+    assert.equal(await external({ ...viaNote, title: '  从便签创建 ' }), false)
+    assert.equal(await external({ ...viaNote, title: 'x'.repeat(101) }), false)
+    assert.equal(await external({ ...viaNote, date: '2027-02-29' }), false)
+    await click('.plan-undo')
+    assert.equal((await items()).length, 7)
+    await page.evaluate(() => (window.denied = true))
+    assert.equal(await external(viaNote), false)
+    assert.equal((await items()).length, 7)
+    await page.evaluate(() => (window.denied = false))
+    await click('.plan-search')
+    await search.fill('年度归档')
+    await click('.plan-when')
+    assert.equal(await $('.plan-move button:nth-child(3)').isDisabled(), true)
+    await page.keyboard.press('Escape')
+    assert.equal(await $('.plan-move').count(), 0)
+    assert.equal(await search.inputValue(), '年度归档')
+    await search.press('Escape')
+    assert.equal(await page.evaluate(() => window.escaped), 0)
+    assert.equal(await search.isVisible(), false)
+    await click('[data-plan-tab=open]')
+    await click('.plan-when')
+    await click('.plan-move button:last-child')
+    assert.equal(await $(day('2028-02-27')).getAttribute('aria-pressed'), 'true')
+    assert.equal(await input.inputValue(), '留住草稿')
+    assert.equal(await $('[type=date]').inputValue(), '2028-02-29')
+    await click('.plan-when')
+    await click('.plan-move button:nth-child(2)')
+    assert.equal((await items()).find((t) => t.title === '跟进联调').date, '2028-03-01')
+    await click('.plan-undo')
+    assert.ok((await $(day('2028-02-27')).getAttribute('data-pending')) !== null)
+    await click('[data-plan-tab=open]')
+    await click('.plan-when')
+    await fit()
+    await page.evaluate(() =>
+      window.planner.replace([
+        { id: 'sync', title: '同步待办', date: '2028-02-27', done: true, priority: 'high' },
+      ]),
+    )
+    assert.equal(await $('.plan-move').count(), 0)
+    assert.ok(await $('.plan-undo').isDisabled())
+    assert.ok((await $(day('2028-02-27')).getAttribute('data-complete')) !== null)
+    assert.equal(await input.inputValue(), '留住草稿')
+    await fit()
     assert.deepEqual(errors, [])
     console.log(
-      'Planner passed: local leap day, date linkage, edits, undo, escaping, drafts, invalid state, capacity and minimum card dimensions.',
+      'Planner passed: local dates, cross-day search, priority, rescheduling, notes, drafts, sync, undo, dimensions and capacity.',
     )
   } finally {
     await browser.close()

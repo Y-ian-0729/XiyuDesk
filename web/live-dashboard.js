@@ -171,6 +171,19 @@ function statusTone(p) {
   return p.state === 2 ? 'done' : 'quiet'
 }
 
+// Sort only the presentation. data-proj remains the original index for every
+// action, including after DSH inserts a session during an automatic refresh.
+export function overviewOrder(projects, order) {
+  const rank = (p) =>
+    p.status === '待审批'
+      ? 0
+      : { waiting: 1, error: 2, running: 3, quiet: 4, done: 5 }[statusTone(p)]
+  const tokens = (p) => (p.usage ? total(p) : -1)
+  const indexes = projects.map((_, index) => index)
+  if (order === 'tokens') indexes.sort((a, b) => tokens(projects[b]) - tokens(projects[a]))
+  if (order === 'attention') indexes.sort((a, b) => rank(projects[a]) - rank(projects[b]))
+  return indexes
+}
 function projectCard(p, i, { esc, fmt, icon, peak, archive, count }) {
   const model = archive
     ? `${fmt(p.calls)} 次工具调用`
@@ -223,13 +236,22 @@ export function sessionOverview(projects, esc, fmt, icon, mode) {
     .map((p, i) => projectCard(p, i, { esc, fmt, icon, peak, archive, count }))
     .join('')
   return `${statistics(projects, fmt, icon, mode)}
-    <section class="live-projects">
+    <section class="live-projects" data-sessions="${mode}">
       <div class="row sb live-heading">
         <h2 class="row">${label}<span class="number">${count}</span></h2>
         ${
           pending >= 0
             ? `<button class="row live-review" data-proj="${pending}" title="查看 ${esc(projects[pending].name)} 的待审批请求">
           ${icon('bell', 18)}查看待审批会话${icon('arrow', 17)}</button>`
+            : ''
+        }
+        ${
+          count > 1
+            ? `<div class="session-sort row" role="group" aria-label="会话卡片排序">
+          <button data-order="source" title="按来源顺序排列" aria-pressed="true">默认</button>
+          <button data-order="attention" title="待审批、待处理和失败的会话优先" aria-pressed="false">待处理优先</button>
+          <button data-order="tokens" title="按 Token 总量从高到低，未报告的排在最后" aria-pressed="false">用量 ↓</button>
+        </div>`
             : ''
         }
         <span class="muted small">${comparison}</span>

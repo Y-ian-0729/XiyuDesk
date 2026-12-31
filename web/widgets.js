@@ -1,3 +1,5 @@
+import { createCountdown, createNotes } from './desk-tools.js'
+import { createPeek } from './peek.js'
 import { connectLibraries } from './links.js'
 import { personalTools } from './personal.js'
 import { importTasks } from './task-import.js'
@@ -12,162 +14,21 @@ import { createWeather } from './weather.js'
 
 const extras = [
   ['calendar', '日历', '月视图 · 标记待办日期', 'calendar', '#78b8ff', 320, 320],
-  ['tasks', '待办事项', '按日期安排和完成任务', 'list', '#68e9cb', 320, 296],
-  ['notes', '便签', '三页随记 · 自动保存', 'pen', '#ffcf80', 304, 216],
+  ['tasks', '待办事项', '按优先级、日期或关键词查找', 'list', '#68e9cb', 320, 296],
+  ['notes', '便签', '跨页查找 · 转待办、日记和卡片', 'pen', '#ffcf80', 304, 216],
   ['weather', '天气', '城市预报 · 可选联网', 'world', '#83dafa', 310, 230],
   ['resources', '系统资源', 'CPU · 内存 · 系统盘', 'activity', '#b5a5ff', 310, 234],
-  ['countdown', '倒数日', '距离目标还有多少天', 'clock', '#ffa4b3', 304, 216],
+  ['countdown', '倒数日', '最多 8 个目标 · 距离与进度', 'clock', '#ffa4b3', 304, 216],
   ['moyiWrite', '墨忆速记', '随手写下此刻的心情和天气', 'pen', '#ffc293', 330, 254],
   ['moyiMood', '心情月历', '按日期浏览心情和日记', 'calendar', '#8bdcc2', 320, 302],
   ['moyiReview', '时光回顾', '回看记录天数和心情变化', 'history', '#eeadce', 326, 258],
   ['kmpCards', '知识卡盒', '导入、检索与编辑 KMP 卡片', 'doc', '#7acfff', 336, 274],
   ['kmpReview', '今日自测', '回想答案 · 间隔复习', 'orbit', '#b7a0ff', 320, 260],
-  ['kmpAsk', '划词讲解', '选中原文 · 生成提问草稿', 'spark', '#75ead1', 320, 260],
+  ['kmpAsk', '划词讲解', '独立讲解 · 举例或出题', 'spark', '#75ead1', 320, 260],
 ]
 
-function createNotes(node, icon, store, personal) {
-  const saved = store.get('notes')
-  const pages = [0, 1, 2].map((i) =>
-    typeof saved?.pages?.[i] === 'string' ? saved.pages[i].slice(0, 1500) : '',
-  )
-  let index = [0, 1, 2].includes(saved?.index) ? saved.index : 0
-  node.innerHTML = `<div class="memo-pad">
-   <div class="utility-top"><b>${icon('pen', 19)}便签</b>
-   <div class="memo-tabs">${pages.map((_, i) => `<button type="button" aria-label="便签第 ${i + 1} 页">${i + 1}</button>`).join('')}</div></div>
-   <textarea aria-label="便签内容" spellcheck="false" placeholder="写下灵感，或下一步要做的事…" maxlength="1500"></textarea>
-   <div class="memo-foot"><span></span>
-   <button type="button" data-memo="diary" title="将选中内容或整页便签写入墨忆">${icon('pen', 14)}写日记</button>
-   <button type="button" data-memo="card" title="将选中内容或整页便签整理为知识卡片">${icon('doc', 14)}存卡</button><output></output></div></div>`
-  const text = node.querySelector('textarea'),
-    tabs = node.querySelectorAll('.memo-tabs button'),
-    label = node.querySelector('.memo-foot span')
-  const count = () => {
-    node.querySelector('output').textContent = text.value.length + ' / 1500'
-    for (const button of node.querySelectorAll('[data-memo]')) button.disabled = !text.value.trim()
-  }
-  const write = () => {
-    pages[index] = text.value
-    count()
-    if (!store.set('notes', { pages, index })) label.textContent = '未保存'
-  }
-  const show = () => {
-    text.value = pages[index]
-    tabs.forEach((btn, i) => {
-      btn.setAttribute('aria-pressed', String(index === i))
-      btn.toggleAttribute('data-text', !!pages[i])
-    })
-    count()
-  }
-  tabs.forEach(
-    (btn, i) =>
-      (btn.onclick = () => {
-        index = i
-        show()
-        write()
-        text.focus()
-      }),
-  )
-  for (const button of node.querySelectorAll('[data-memo]'))
-    button.onclick = () => {
-      const content =
-        text.value.slice(text.selectionStart, text.selectionEnd).trim() || text.value.trim()
-      if (button.dataset.memo === 'diary') personal.writeDiary(content)
-      else personal.makeCard({ question: '', answer: content, source: '汐屿便签' })
-    }
-  text.oninput = write
-  store.observe((message) => {
-    label.textContent = message
-  })
-  show()
-}
-const dateValue = (day) => Date.parse(day + 'T00:00:00Z')
-const validDate = (day) =>
-  typeof day === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(day) &&
-  Number.isFinite(dateValue(day)) &&
-  new Date(dateValue(day)).toISOString().startsWith(day)
-function createCountdown(node, icon, store) {
-  const saved = store.get('countdown')
-  let goal = validDate(saved?.date) && typeof saved?.title === 'string' ? saved : null,
-    timer,
-    active = false
-  node.innerHTML = `<div class="goal-pad"><div class="utility-top"><b>${icon('clock', 19)}倒数日</b><button type="button" class="goal-clear" hidden>清除</button><button type="button" aria-label="编辑倒数日">${icon('pen', 17)}</button></div>
-    <form><input type="text" maxlength="32" required placeholder="输入目标名称" aria-label="目标名称"><div><input type="date" required min="0001-01-01" max="9999-12-31" aria-label="目标日期"><button type="submit">保存</button></div></form>
-    <div class="goal-info"><strong></strong><div><span></span> 天</div><time></time></div></div>`
-  const get = (s) => node.querySelector(s),
-    form = get('form'),
-    clear = get('.goal-clear'),
-    edit = get('.goal-clear + button'),
-    title = get('[type=text]'),
-    date = get('[type=date]')
-  function paint(editing = false) {
-    form.hidden = !!goal && !editing
-    get('.goal-info').hidden = !form.hidden
-    edit.hidden = !goal
-    clear.hidden = !goal || !editing
-    clear.textContent = '清除'
-    edit.innerHTML = icon(editing ? 'x' : 'pen', 17)
-    edit.setAttribute('aria-label', editing ? '取消编辑' : '编辑倒数日')
-    if (!goal) {
-      form.reset()
-      return
-    }
-    title.value = goal.title
-    date.value = goal.date
-    get('strong').textContent = goal.title
-    get('time').textContent = goal.date.replaceAll('-', ' / ')
-    tick()
-  }
-  function tick() {
-    clearTimeout(timer)
-    if (!active || document.hidden || !goal || document.body.classList.contains('watching')) return
-    const now = new Date()
-    const delta =
-      (dateValue(goal.date) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000
-    get('.goal-info span').textContent = Math.abs(delta)
-    get('time').textContent =
-      (delta === 0 ? '就是今天' : delta > 0 ? '还剩' : '已经过去') +
-      '  ·  ' +
-      goal.date.replaceAll('-', ' / ')
-    timer = setTimeout(tick, Math.max(1000, now.setHours(24, 0, 0, 0) - Date.now() + 100))
-  }
-  clear.onclick = () => {
-    if (clear.textContent === '清除') {
-      clear.textContent = '确认清除'
-      return
-    }
-    if (store.set('countdown', null)) {
-      goal = null
-      clearTimeout(timer)
-      paint()
-    }
-  }
-  edit.onclick = () => paint(form.hidden)
-  form.onsubmit = (e) => {
-    e.preventDefault()
-    if (!title.value.trim() || !validDate(date.value)) return
-    const next = { title: title.value.trim(), date: date.value }
-    if (!store.set('countdown', next)) return
-    goal = next
-    paint()
-  }
-  document.addEventListener('visibilitychange', tick)
-  new MutationObserver(tick).observe(document.body, {
-    attributes: true,
-    attributeFilter: ['class'],
-  })
-  paint()
-  return {
-    setActive(on) {
-      if (active !== on) {
-        active = on
-        tick()
-      }
-    },
-  }
-}
-
-export function createUtilities({ root, icon, notify, insertDraft }) {
+export function createUtilities({ root, icon, notify: toast, insertDraft, layout }) {
+  const notify = (text) => (peek.showing ? peek.hint(text) : toast(text))
   const container = root.querySelector('#utilities'),
     nodes = {}
   const views = new Map()
@@ -198,7 +59,19 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
     }
   }
   const items = extras.map(card)
-  const personal = personalTools({ nodes, icon, notify, insertDraft })
+  const personal = personalTools({
+    nodes,
+    icon,
+    notify,
+    insertDraft: (text) => {
+      const success = insertDraft(text)
+      if (success && peek.showing) {
+        peek.close()
+        document.getElementById('draft')?.focus()
+      }
+      return success
+    },
+  })
   function reconcile() {
     const registry = market.state.extensions
     for (const [id, entry] of views)
@@ -253,9 +126,10 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
     countdown,
     notes,
     active = new Set(),
+    temporary,
     editing = false
   function update() {
-    const enabled = (id) => active.has(id)
+    const enabled = (id) => active.has(id) || id === temporary
     const ctx = { store, icon, notify }
     personal.sync(enabled, editing)
     for (const [id, entry] of views) {
@@ -272,7 +146,7 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
       resources ??= createResources({ ...ctx, node: nodes.resources, sample: sampleResources })
     resources?.setActive(enabled('resources') && !editing)
     if (!store) return
-    if (enabled('tasks') || enabled('calendar'))
+    if (enabled('tasks') || enabled('calendar') || enabled('notes'))
       planner ??= createPlanner({
         ...ctx,
         calendar: nodes.calendar,
@@ -281,9 +155,9 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
         importTasks,
       })
     if (enabled('weather')) weather ??= createWeather({ ...ctx, node: nodes.weather })
-    if (enabled('countdown')) countdown ??= createCountdown(nodes.countdown, icon, store)
+    if (enabled('countdown')) countdown ??= createCountdown(nodes.countdown, icon, store, notify)
     if (enabled('notes') && !notes) {
-      createNotes(nodes.notes, icon, store, personal)
+      createNotes(nodes.notes, icon, store, personal, planner, notify)
       notes = true
     }
     weather?.setActive(enabled('weather') && !editing)
@@ -297,28 +171,43 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
       return data
     }))
   }
+  function paint() {
+    for (const item of items) item.node.hidden = !(active.has(item.id) || item.id === temporary)
+    if (
+      !loading &&
+      ['calendar', 'tasks', 'notes', 'weather', 'countdown'].some(
+        (id) => active.has(id) || id === temporary,
+      )
+    )
+      loadWidgets()
+    update()
+  }
+  const peek = createPeek({
+    container,
+    icon,
+    layout,
+    items: reconcile,
+    placed: (id) => active.has(id),
+    display(id) {
+      temporary = id
+      paint()
+    },
+  })
   const links = connectLibraries({ personal, loadWidgets, planner: () => planner, icon, notify })
   return {
     personal,
     links,
+    peek,
     get items() {
       return reconcile()
     },
     sync(boxes, edit) {
       reconcile()
       active = new Set(items.filter((p) => boxes[p.id]).map((p) => p.id))
-      for (const item of items) item.node.hidden = !active.has(item.id)
       editing = edit
       container.inert = edit
-      if (
-        !loading &&
-        [...active].some((id) =>
-          ['calendar', 'tasks', 'notes', 'weather', 'countdown'].includes(id),
-        )
-      ) {
-        loadWidgets()
-      }
-      update()
+      paint()
+      if (peek.showing) peek.header()
     },
   }
 }

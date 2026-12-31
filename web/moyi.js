@@ -88,7 +88,56 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
   let day = localDay(),
     month = day.slice(0, 7),
     active = false
+  // Large views only show aggregate counts and mood, never entry text.
+  function lastWeek() {
+    const end = Date.parse(day + 'T00:00:00Z')
+    const dates = Array.from({ length: 7 }, (_, i) =>
+      new Date(end + (i - 6) * 86400000).toISOString().slice(0, 10),
+    )
+    const history = new Map(dates.map((date) => [date, { count: 0 }]))
+    for (const entry of entries) {
+      const slot = history.get(entry.at.slice(0, 10))
+      if (!slot) continue
+      slot.count++
+      if (!slot.last || slot.last.at < entry.at) slot.last = entry
+    }
+    const max = Math.max(1, ...Array.from(history.values(), (slot) => slot.count))
+    return (
+      '<div class="my-recent"><small>最近七天 · 点日期查看或补写</small><div>' +
+      dates
+        .map((date) => {
+          const { count, last } = history.get(date)
+          const tone = moods[last?.mood]?.[1] || 'var(--tint)'
+          const name = date === day ? '今天' : date.slice(5).replace('-', '/')
+          const label = date + ' · ' + (count ? count + ' 篇' : '补写日记')
+          return (
+            '<button data-recent="' +
+            date +
+            '" title="' +
+            label +
+            '" aria-label="' +
+            label +
+            '" style="--tone:' +
+            tone +
+            '"><span>' +
+            (count || '–') +
+            '</span><i style="height:' +
+            Math.max(3, Math.round((count / max) * 30)) +
+            'px"></i>' +
+            name +
+            '</button>'
+          )
+        })
+        .join('') +
+      '</div></div>'
+    )
+  }
+  function openRecent(date) {
+    if (entries.some((e) => e.at.startsWith(date))) browse(date)
+    else openDiary('', date)
+  }
   function draw() {
+    const recent = lastWeek()
     const sum = summarize(entries, day.slice(0, 7), day)
     const saved = entries.filter((e) => e.at.startsWith(day)).length
     const caption = saved ? '今天已写 ' + saved + ' 篇' : '今天的心情'
@@ -104,6 +153,7 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
       caption +
       '</span></div>' +
       feels +
+      recent +
       '<div class="my-foot">' +
       glyph('import', '导入墨忆备份', 'importLog') +
       button('new', icon('pen', 15) + (draft ? '继续草稿' : '写一篇日记'), 'my-main') +
@@ -111,6 +161,7 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     write.onclick = (event) => {
       const target = event.target.closest('button')
       if (!target) return
+      if (target.dataset.recent) return openRecent(target.dataset.recent)
       if (target.dataset.mood) return editor({ ...empty('', day), mood: target.dataset.mood })
       if (target.dataset.my === 'import') return importView()
       if (target.dataset.my === 'browse') return browse()
@@ -139,12 +190,15 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
       sum.streak +
       '</b>连续天数</span></div></div>' +
       distribution(sum) +
+      recent +
       '<div class="my-foot">' +
       button('look', icon('history', 15) + ' 翻阅日记') +
       button('add', icon('plus', 16) + ' 记一笔') +
       '</div></div>'
     review.onclick = (event) => {
-      const id = event.target.closest('button')?.dataset.my
+      const target = event.target.closest('button')
+      if (target?.dataset.recent) return openRecent(target.dataset.recent)
+      const id = target?.dataset.my
       if (id === 'year') yearly(Number(day.slice(0, 4)))
       if (id === 'look') browse()
       if (id === 'add') openDiary()
@@ -158,12 +212,19 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     start.setUTCMonth(index, 0)
     const count = start.getUTCDate()
     const { days } = summarize(entries, month, day)
+    const counts = new Map()
+    for (const e of entries) {
+      const date = e.at.slice(0, 10)
+      counts.set(date, (counts.get(date) ?? 0) + 1)
+    }
     const rows = Math.ceil((count + offset) / 7)
     let grid = ''
     for (let i = 1; i <= count; i++) {
       const date = month + '-' + pad(i),
         e = days.get(date)
-      const label = e ? '已有日记' + (e.mood ? ' · ' + moods[e.mood][0] : '') : '写日记'
+      const label = e
+        ? counts.get(date) + ' 篇日记' + (e.mood ? ' · ' + moods[e.mood][0] : '')
+        : '写日记'
       grid +=
         '<button type="button" data-day="' +
         date +
@@ -308,7 +369,8 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
       return notify('一篇日记最多 20000 个字符。')
     editor(empty(text, validDay(date) ? date : localDay()))
   }
-  function editor(entry) {
+  function editor(entry, back) {
+    if (busy) return
     const original = entries.find((e) => e.id === entry.id)
     const e = drafts.get(entry.id) || entry
     const options = Object.entries(weather)
@@ -326,8 +388,9 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
         maxText +
         '" placeholder="今天有什么值得留下？" spellcheck="false"></textarea>' +
         '<input class="my-tags" aria-label="日记标签" maxlength="1000" placeholder="标签（用逗号分隔）">' +
-        '<small>仅保存在本机。未保存的草稿在退出工作台时清除。</small>' +
+        '<div class="my-guidance"><small>退出后清除草稿 · Ctrl + Enter 保存</small><small data-counter></small></div>' +
         '<div class="my-line">' +
+        (back ? button('back', '列表') : '') +
         button('discard', '放弃草稿') +
         (original ? button('remove', '删除', 'my-danger') : '') +
         '<span></span>' +
@@ -345,7 +408,13 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     tags.value = e.tags.join('，')
     date.value = e.at.slice(0, 10)
     sky.value = e.weather || ''
+    if (back) action('back').onclick = back
     let mood = e.mood
+    const count = () => {
+      find('[data-counter]').textContent =
+        (drafts.has(e.id) ? '草稿 · ' : '') + text.value.trim().length + ' 字'
+    }
+    count()
     const update = () => {
       const value = {
         id: e.id,
@@ -360,7 +429,10 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
         at: (date.value || e.at.slice(0, 10)) + e.at.slice(10),
         updated: timeStamp(),
       }
+      // The most recently edited draft is the one the desktop resumes.
+      drafts.delete(e.id)
       drafts.set(e.id, value)
+      count()
       return value
     }
     if (!original && e.text) update()
@@ -410,6 +482,8 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
         if (btn.hasAttribute('data-confirm')) return done()
         btn.textContent = '确认' + btn.textContent
         btn.setAttribute('data-confirm', '')
+        if (name === 'remove') warn('删除后，已连接的墨忆日记也会同步删除。')
+        else warn('放弃后无法找回尚未保存的内容。')
       }
     }
     confirm('discard', () => {
@@ -420,7 +494,8 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
       confirm('remove', async () => {
         if (await save(entries.filter((item) => item.id !== e.id))) {
           drafts.delete(e.id)
-          browse()
+          if (back) back()
+          else browse()
         }
       })
     if (makeCard)
@@ -437,7 +512,8 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     text.focus()
   }
 
-  function browse(period = '') {
+  function browse(period = '', state = {}) {
+    if (busy) return
     panel(
       period || '我的日记',
       '<div class="my-line">' +
@@ -447,55 +523,190 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
         button('import', '导入备份') +
         button('export', '导出副本') +
         '</div>' +
-        '<input type="search" aria-label="查找日记" placeholder="搜索日期、标题、正文或标签">' +
-        '<div class="my-list"></div><small>本机文字记录。日记内容不会随主题分享。</small>',
+        '<div class="my-filters"><input type="search" aria-label="查找日记" placeholder="日期、正文、标签… 空格组合搜索" maxlength="200">' +
+        '<select aria-label="日记筛选"><option value="">全部日记</option><option value="draft">草稿</option>' +
+        Object.entries(moods)
+          .map(([key, [name]]) => '<option value="' + key + '">' + name + '</option>')
+          .join('') +
+        '</select></div><div class="my-results"><small role="status"></small>' +
+        button('clear', '清除筛选') +
+        button('read', '连读 ' + icon('arrow', 15)) +
+        '</div>' +
+        '<div class="my-list my-browse"></div><small>只在本机查找。按 Enter 连读搜索结果，按 ← / → 翻篇。</small>',
     )
     const list = find('.my-list'),
-      input = find('input')
+      input = find('input'),
+      filter = find('select')
     const saved = latest(entries).filter((e) => e.at.startsWith(period))
-    const temporary = latest([...drafts.values()]).filter((e) => e.at.startsWith(period))
+    const pending = latest([...drafts.values()]).filter((e) => e.at.startsWith(period))
+    const records = [...pending, ...saved.filter((e) => !drafts.has(e.id))]
+    input.value = state.query || ''
+    filter.value = state.filter || ''
+    const remember = () => ({ query: input.value, filter: filter.value, offset: list.scrollTop })
+    function backToList() {
+      const selection = remember()
+      return () => browse(period, selection)
+    }
+    let rows
     const drawList = () => {
-      const query = input.value.trim().toLowerCase()
-      const rows = [...temporary, ...saved.filter((e) => !drafts.has(e.id))].filter(
-        (e) =>
-          !query || [e.title, e.text, e.at, ...e.tags].some((s) => s.toLowerCase().includes(query)),
-      )
+      const parts = input.value.toLowerCase().split(/\s+/).filter(Boolean)
+      const selected = filter.value
+      rows = records.filter((e) => {
+        if (selected && (selected === 'draft' ? !drafts.has(e.id) : e.mood !== selected))
+          return false
+        if (!parts.length) return true
+        const fields = [e.title, e.text, e.at, moods[e.mood]?.[0], weather[e.weather], ...e.tags]
+          .join('\n')
+          .toLowerCase()
+        return parts.every((word) => fields.includes(word))
+      })
+      const filtered = !!(parts.length || selected)
+      action('clear').hidden = !filtered
+      action('read').disabled = !rows.length
+      const exportable = filtered ? rows.filter((e) => !drafts.has(e.id)) : saved
+      const download = action('export')
+      download.disabled = !exportable.length
+      download.textContent = filtered ? '导出匹配项' : '导出副本'
+      download.title = filtered ? '只导出结果中已保存的日记，跳过草稿' : '导出已保存的日记'
+      download.onclick = () => transfer(exportable, backToList())
+      find('.my-results small').textContent = filtered
+        ? '找到 ' + rows.length + ' / ' + records.length + ' 篇'
+        : '共 ' + rows.length + ' 篇' + (pending.length ? ' · ' + pending.length + ' 篇草稿' : '')
       list.innerHTML =
         rows
-          .map(
-            (e, i) =>
-              '<button type="button" data-entry="' +
+          .map((e, i) => {
+            const heading = (e.title.trim() || e.text.trim() || '空白草稿').slice(0, 120)
+            const snippet = e.text && (e.title || parts.length) ? excerpt(e.text, parts) : ''
+            return (
+              '<div class="my-result"><button type="button" data-entry="' +
               i +
-              '">' +
-              '<span>' +
-              (drafts.get(e.id) === e ? '草稿 · ' : '') +
+              '" title="编辑日记"><span>' +
+              (drafts.has(e.id) ? '草稿 · ' : '') +
               e.at.slice(0, 10) +
               ' &ensp;' +
               moodLabel(e.mood) +
               (e.weather ? ' · ' + weather[e.weather] : '') +
               '</span><b>' +
-              esc((e.title || e.text).slice(0, 120)) +
-              '</b></button>',
-          )
+              esc(heading) +
+              '</b>' +
+              snippet +
+              '</button><button type="button" data-read="' +
+              i +
+              '">阅读 ' +
+              icon('next', 13) +
+              '</button></div>'
+            )
+          })
           .join('') ||
         '<div class="my-empty">' +
-          (query ? '没有匹配的日记' : '还没有日记。写一篇，或导入墨忆备份。') +
+          (filtered
+            ? '未找到日记，试试其他关键词或清除筛选。'
+            : '还没有日记。写一篇，或导入墨忆备份。') +
           '</div>'
-      list.onclick = (event) => {
-        const row = event.target.closest('button')
-        if (row) editor(rows[Number(row.dataset.entry)])
+      list.scrollTop = 0
+    }
+    list.onclick = (event) => {
+      const row = event.target.closest('button')
+      if (!row) return
+      if (row.hasAttribute('data-read')) reader(rows, Number(row.dataset.read), backToList())
+      else editor(rows[Number(row.dataset.entry)], backToList())
+    }
+    input.oninput = filter.onchange = drawList
+    action('clear').onclick = () => {
+      input.value = filter.value = ''
+      drawList()
+      input.focus()
+    }
+    action('read').onclick = () => reader(rows, 0, backToList())
+    input.onkeydown = (event) => {
+      if (event.key === 'Enter' && !event.isComposing && !event.repeat && rows.length) {
+        event.preventDefault()
+        action('read').click()
       }
     }
-    input.oninput = drawList
     drawList()
-    if (period) action('all').onclick = () => browse()
-    action('new').onclick = () => openDiary('', validDay(period) ? period : day)
-    action('import').onclick = importView
-    action('export').disabled = saved.length === 0
-    action('export').onclick = () => transfer(saved)
+    list.scrollTop = state.offset || 0
+    if (period) action('all').onclick = () => browse('', { ...remember(), offset: 0 })
+    action('new').onclick = () => editor(empty('', validDay(period) ? period : day), backToList())
+    action('import').onclick = () => transfer(null, backToList())
+    input.focus({ preventScroll: true })
+  }
+
+  function excerpt(value, parts) {
+    const lower = parts.length ? value.toLowerCase() : ''
+    const term = parts.find((word) => lower.includes(word))
+    if (!term) return '<small>' + esc(value.slice(0, 75)) + '</small>'
+    const index = lower.indexOf(term)
+    const start = Math.max(0, index - 14)
+    const snippet = value.slice(start, start + 80)
+    const at = index - start
+    return (
+      '<small>' +
+      (start ? '…' : '') +
+      esc(snippet.slice(0, at)) +
+      '<mark>' +
+      esc(snippet.slice(at, at + term.length)) +
+      '</mark>' +
+      esc(snippet.slice(at + term.length)) +
+      '</small>'
+    )
+  }
+
+  // Browsing must not touch a draft, its timestamp, or the editor's saved revision.
+  function reader(rows, index, back) {
+    const entry = rows[index]
+    panel(
+      '翻阅日记',
+      '<div class="my-nav my-read-nav">' +
+        button('back', icon('list', 16) + ' 列表') +
+        '<small aria-live="polite">' +
+        (index + 1) +
+        ' / ' +
+        rows.length +
+        '</small>' +
+        button('edit', icon('pen', 15) + ' 编辑') +
+        '</div>' +
+        '<article class="my-page" tabindex="0" aria-label="日记内容"><div class="my-date">' +
+        (drafts.has(entry.id) ? '草稿 · ' : '') +
+        entry.at.slice(0, 10) +
+        ' &ensp;' +
+        moodLabel(entry.mood) +
+        (entry.weather ? ' · ' + weather[entry.weather] : '') +
+        '</div>' +
+        (entry.title.trim() ? '<h3>' + esc(entry.title) + '</h3>' : '') +
+        '<p>' +
+        esc(entry.text || '（暂无正文）') +
+        '</p>' +
+        '<div class="my-chips">' +
+        entry.tags.map((t) => '<span># ' + esc(t) + '</span>').join('') +
+        '</div></article>' +
+        '<div class="my-line">' +
+        button('prev', icon('back', 15) + ' 上一篇') +
+        '<span></span><small>' +
+        entry.text.trim().length +
+        ' 字</small><span></span>' +
+        button('next', '下一篇 ' + icon('arrow', 15)) +
+        '</div>',
+    )
+    action('back').onclick = back
+    action('edit').onclick = () => editor(entry, back)
+    action('prev').disabled = !index
+    action('next').disabled = index === rows.length - 1
+    action('prev').onclick = () => reader(rows, index - 1, back)
+    action('next').onclick = () => reader(rows, index + 1, back)
+    const page = find('.my-page')
+    page.onkeydown = (e) => {
+      if (e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.isComposing) return
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        action(e.key === 'ArrowLeft' ? 'prev' : 'next').click()
+      }
+    }
+    page.focus({ preventScroll: true })
   }
 
   function yearly(year) {
+    if (busy) return
     const title = String(year).padStart(4, '0')
     const sum = summarize(entries, title, day)
     const max = Math.max(1, ...sum.months)
@@ -558,7 +769,8 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
   }
 
   // An account is needed for Moyi to display a restored diary. Read it only for this operation.
-  function transfer(outgoing) {
+  function transfer(outgoing, back) {
+    if (busy) return
     const isExport = !!outgoing
     panel(
       isExport ? '导出墨忆副本' : '导入墨忆日记',
@@ -599,7 +811,7 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
       page = 0
     const pageSize = 60
     const existing = new Set(entries.map((e) => e.id))
-    action('back').onclick = () => browse()
+    action('back').onclick = back || (() => browse())
     action('file').onclick = () => upload.click()
     const count = () => {
       all.disabled = !rows.length

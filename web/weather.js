@@ -149,9 +149,36 @@ function chooseRows(rows, now) {
     rows.find((r) => r.t === rows[current].t + offset * 3600000),
   )
 }
-function showForecast(forecast, now) {
-  const [current, ...upcoming] = chooseRows(forecast.rows, now)
-  if (!current) return ''
+function trend(rows) {
+  if (!rows.every((row) => Number.isFinite(row?.temp))) return ''
+  const values = rows.map((r) => r.temp)
+  const high = Math.max(...values),
+    low = Math.min(...values)
+  const y = (temp) => Math.round(48 - (32 * (temp - low)) / Math.max(1, high - low))
+  const point = (r, i) => 6 + i * 112 + ',' + y(r.temp)
+  return (
+    '<div class="wx-trend"><small>未来 12 小时 · 气温趋势</small><b>' +
+    Math.round(low) +
+    '° – ' +
+    Math.round(high) +
+    '°</b>' +
+    '<svg viewBox="0 0 460 64" aria-hidden="true"><path d="M6 16H454 M6 48H454" stroke="#9dc6dd24" stroke-dasharray="3 4"/>' +
+    '<polyline stroke="currentColor" fill="none" stroke-linejoin="round" stroke-width="2" points="' +
+    rows.map(point).join(' ') +
+    '"/>' +
+    rows
+      .map(
+        (r, i) =>
+          '<circle cx="' + (6 + i * 112) + '" cy="' + y(r.temp) + '" r="4" fill="currentColor"/>',
+      )
+      .join('') +
+    '</svg></div>'
+  )
+}
+function showForecast(forecast, now, selected) {
+  const [present, ...upcoming] = chooseRows(forecast.rows, now)
+  if (!present) return ''
+  const current = upcoming.find((r) => r && r.t === selected) ?? present
   const [name, kind] = condition(current.code)
   const details = [
     current.humidity != null ? '湿度 ' + Math.round(current.humidity) + '%' : '',
@@ -162,11 +189,23 @@ function showForecast(forecast, now) {
   const next = upcoming
     .map(
       (row, i) =>
-        '<span><small>' +
+        '<button type="button" ' +
+        (row
+          ? 'data-hour="' +
+            row.t +
+            '" aria-pressed="' +
+            (current === row) +
+            '" title="' +
+            stamp(row.t) +
+            ' · ' +
+            condition(row.code)[0] +
+            '"'
+          : 'disabled') +
+        '><small>' +
         (row ? clock(row.t) : '+' + (i + 1) * 3 + ' 小时') +
         '</small><b>' +
         (row ? Math.round(row.temp) + '°' : '—') +
-        '</b></span>',
+        '</b></button>',
     )
     .join('')
   return (
@@ -178,7 +217,9 @@ function showForecast(forecast, now) {
     details +
     '</small></div>' +
     sky(kind) +
-    '</div><div class="wx-hours">' +
+    '</div>' +
+    trend([present, ...upcoming]) +
+    '<div class="wx-hours">' +
     next +
     '</div>'
   )
@@ -187,6 +228,7 @@ function showForecast(forecast, now) {
 export function createWeather({ node, icon, notify, store }) {
   let saved = location(store.get('weather')),
     candidate,
+    selected,
     forecast,
     request,
     timer
@@ -304,7 +346,14 @@ export function createWeather({ node, icon, notify, store }) {
           : '<small class="wx-offline">当前页面不请求天气数据</small>')
       return
     }
-    const content = forecast ? showForecast(forecast, current) : ''
+    if (
+      selected &&
+      !chooseRows(forecast?.rows ?? [], current)
+        .slice(1)
+        .some((r) => r?.t === selected)
+    )
+      selected = null
+    const content = forecast ? showForecast(forecast, current, selected) : ''
     const info = failed
       ? '连接失败'
       : forecast?.deprecated
@@ -328,7 +377,11 @@ export function createWeather({ node, icon, notify, store }) {
             : '') +
         '</div>'
     host.innerHTML =
-      heading(saved.name + ' · 预报', btn('about', icon('sliders', 18), '天气设置与联网', 'icon')) +
+      heading(
+        saved.name + (selected ? ' · ' + clock(selected) : ' · 预报'),
+        (selected ? btn('now', '现在', '返回当前时段', 'plain') : '') +
+          btn('about', icon('sliders', 18), '天气设置与联网', 'icon'),
+      ) +
       summary +
       '<div class="wx-line wx-credit">' +
       btn('about', 'MET Norway · CC BY 4.0', '数据许可与说明', 'credit') +
@@ -388,6 +441,7 @@ export function createWeather({ node, icon, notify, store }) {
     request?.abort()
     request = null
     forecast = null
+    selected = null
     failed = false
     view = 'forecast'
     const value = place ? { consent, lat: place.lat, lon: place.lon } : null
@@ -401,9 +455,23 @@ export function createWeather({ node, icon, notify, store }) {
   host.onclick = (e) => {
     const field = e.target.closest('input[readonly]')
     if (field) return field.select()
+    const hour = e.target.closest('[data-hour]')
+    if (hour && native && active) {
+      const value = Number(hour.dataset.hour)
+      selected = selected === value ? null : value
+      paint()
+      get('[data-hour="' + value + '"]')?.focus({ preventScroll: true })
+      return
+    }
     const button = e.target.closest('[data-weather]')
     if (!button || !native || !active) return
     const id = button.dataset.weather
+    if (id === 'now') {
+      selected = null
+      paint()
+      get('[data-weather=about]')?.focus({ preventScroll: true })
+      return
+    }
     if (id === 'allow' && candidate) return change(candidate)
     if (id === 'stop') return change(null)
     if (id === 'retry') return refresh()

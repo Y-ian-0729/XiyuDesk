@@ -60,7 +60,7 @@
 }
 .focus-time {
   font-size: 33px;
-  line-height: 1;
+  line-height: 1.35;
   color: #f3f9ff;
   font-weight: 550;
   letter-spacing: -0.025em;
@@ -93,6 +93,26 @@
 .focus-panel [data-focus='toggle'] svg {
   fill: currentColor;
 }
+.focus-clock {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 40px;
+  gap: 5px;
+  border-radius: 8px;
+  min-width: 0;
+  color: var(--muted);
+}
+.focus-clock:hover,
+.focus-clock:hover .focus-time {
+  color: var(--timer-color);
+}
+#desktop.compact .focus-clock {
+  min-height: 24px;
+}
+#desktop.compact .focus-clock svg {
+  display: none;
+}
 #desktop.compact .focus-panel {
   height: 92px;
   padding: 9px 0 14px;
@@ -111,4 +131,122 @@
 }
 #desktop.compact [data-focus='toggle'] {
   width: 36px;
+}
+.focus-editor {
+  margin: auto;
+  width: min(394px, calc(100vw - 28px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(16px, 4vw, 24px);
+  border-radius: 22px;
+  border: 1px solid #acc8ef3d;
+  color: #ebf6ff;
+  background:
+    radial-gradient(
+      ellipse at 50% 15%,
+      color-mix(in srgb, var(--tone) 9%, transparent),
+      transparent 64%
+    ),
+    #0c1a2b;
+  box-shadow: 0 25px 90px #0009;
+  font-size: 15px;
+  --blue: var(--tone);
+}
+.focus-editor::backdrop {
+  background: #0109129c;
+  backdrop-filter: blur(5px);
+}
+.focus-editor :is(.focus-heading, .focus-set, .focus-actions, .focus-presets) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.focus-editor button {
+  padding: 8px 12px;
+  border-radius: 12px;
+  color: #b6c8df;
+  white-space: nowrap;
+}
+.focus-editor button:disabled {
+  opacity: 0.38;
+}
+.focus-editor button:enabled:hover {
+  background: #accefb24;
+  color: white;
+}
+.focus-editor [data-dismiss] {
+  padding: 7px;
+}
+.focus-editor .focus-set {
+  margin: 23px 2px 19px;
+}
+.focus-editor [data-delta] {
+  min-width: 46px;
+  border-radius: 25px;
+  background: #badaff12;
+  font-size: 18px;
+}
+.focus-editor label {
+  white-space: nowrap;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: #b7cde0;
+}
+.focus-editor input {
+  width: 3.5ch;
+  padding: 0;
+  font-size: clamp(36px, 9vw, 48px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #f2fbff;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #c3ddff36;
+  appearance: textfield;
+}
+.focus-editor input:focus-visible {
+  outline: none;
+  border-color: var(--tone);
+}
+.focus-editor input[aria-invalid='true'] {
+  border-color: #ffb598;
+}
+.focus-editor input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.focus-editor .focus-presets button {
+  flex: 1;
+  padding-inline: 3px;
+  border: 1px solid #bedaff24;
+  font-size: 14px;
+}
+.focus-editor .focus-presets [aria-pressed='true'] {
+  color: var(--tone);
+  border-color: color-mix(in srgb, var(--tone) 46%, transparent);
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+}
+.focus-editor .focus-preview {
+  margin: 21px 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+.focus-editor small {
+  color: #9cb4ce;
+  font-size: 13px;
+}
+.focus-editor .focus-actions {
+  margin-top: 21px;
+}
+.focus-editor button.focus-apply {
+  background: var(--tone);
+  color: #0c2030;
+  font-weight: 600;
+  min-height: 41px;
+  flex: 1;
+}
+.focus-editor button.focus-apply:enabled:hover {
+  background: color-mix(in srgb, var(--tone) 78%, white);
+  color: #061823;
 }

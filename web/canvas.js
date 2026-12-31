@@ -137,7 +137,18 @@ function magnet(points, stops, limit) {
 }
 
 export function createCanvas({ root, prefs, resize, icon, notify, footer, insertDraft }) {
-  const utilities = createUtilities({ root, icon, notify, insertDraft })
+  const utilities = createUtilities({
+    root,
+    icon,
+    notify,
+    insertDraft,
+    layout(id) {
+      open()
+      if (!editor) return
+      if (!editor.boxes[id]) toggle([id])
+      choose(id, true)
+    },
+  })
   const rescue = document.createElement('button')
   rescue.hidden = true
   rescue.id = 'widget-rescue'
@@ -826,6 +837,8 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
     open,
     personal: utilities.personal,
     links: utilities.links,
+    peek: utilities.peek,
+    utilities: () => utilities.items,
     refresh,
     get editing() {
       return !!editor

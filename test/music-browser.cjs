@@ -150,6 +150,8 @@ async function run() {
     await click('[data-track="1"] .music-remove')
     assert.ok(await page.evaluate(() => window.playerAudio.paused))
     await click('.music-clear')
+    assert.equal(await $('.music-clear').innerText(), '确认清空')
+    await click('.music-clear')
     assert.equal(await source(), '')
     assert.ok(await $('.music-play').isDisabled())
     assert.ok(await $('.nowNext').isDisabled())

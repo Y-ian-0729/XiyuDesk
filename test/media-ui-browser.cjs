@@ -164,6 +164,8 @@ async function run() {
     await saved()
     assert.deepEqual(await rows(), ['C.wav', 'B.wav'])
     await click('.music-clear')
+    assert.equal(await $('.music-clear').innerText(), '确认清空')
+    await click('.music-clear')
     await saved()
     await page.reload()
     await click('#miniMusic .nowTitle')

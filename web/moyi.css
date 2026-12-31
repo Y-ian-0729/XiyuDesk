@@ -487,3 +487,240 @@
     display: none;
   }
 }
+
+.my-modal :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
+}
+.my-guidance,
+.my-filters,
+.my-results,
+.my-chips {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.my-guidance {
+  justify-content: space-between;
+}
+.my-guidance [data-counter] {
+  color: var(--tint);
+}
+.my-filters input {
+  flex: 3 1 220px;
+}
+.my-filters select {
+  flex: 1 1 108px;
+}
+.my-results {
+  margin-block: -4px;
+}
+.my-results small {
+  margin-right: auto;
+}
+.my-results button,
+.my-read-nav button {
+  background: var(--line);
+  min-height: 32px;
+}
+.my-results [data-my='read'],
+.my-read-nav [data-my='edit'] {
+  color: var(--tint);
+  background: #ffca9f15;
+}
+.my-result {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding-right: 4px;
+}
+.my-result + .my-result {
+  border-top: 1px solid var(--line);
+}
+.my-result button {
+  min-width: 0;
+  gap: 4px;
+}
+.my-result small {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 13px;
+}
+.my-result mark {
+  background: #ffbf7a20;
+  color: #ffd2ac;
+  border-radius: 3px;
+}
+.my-result [data-read] {
+  flex-direction: row;
+  align-items: center;
+  border: 0;
+  border-radius: 9px;
+  color: var(--tint);
+  background: #ffbf7a0d;
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.my-modal:has(.my-page) {
+  width: min(690px, 96vw);
+}
+.my-modal .my-page {
+  max-height: min(52dvh, 610px);
+  min-height: min(30dvh, 290px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  padding: clamp(16px, 3vw, 27px);
+  background: linear-gradient(145deg, #f3c7a409, transparent 85%), #07112180;
+  border: 1px solid #fbdbba15;
+  border-radius: 16px;
+  user-select: text;
+}
+.my-modal .my-page:focus-visible {
+  outline: 1px solid #ffca9f44;
+}
+.my-date {
+  font-size: 14px;
+  color: #d7bda9;
+  line-height: 1.7;
+}
+.my-page h3 {
+  margin: 8px 0 14px;
+  font-size: clamp(20px, 3.5vw, 26px);
+  line-height: 1.4;
+}
+.my-page p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  line-height: 1.95;
+  font-size: 17px;
+  margin-top: 10px;
+}
+.my-chips:not(:empty) {
+  margin-top: 24px;
+}
+.my-chips span {
+  background: #ffca9f0f;
+  color: #efc8a9;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+@media (max-width: 510px) {
+  .my-modal .my-line button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .my-modal .my-line {
+    gap: 5px;
+  }
+  .my-modal .my-line > span {
+    flex: 0 0 0;
+  }
+  .my-modal .my-line {
+    justify-content: space-between;
+  }
+  .my-result {
+    gap: 4px;
+  }
+  .my-result button {
+    padding: 10px 4px;
+  }
+  .my-result [data-read] {
+    padding: 7px;
+  }
+  .my-result [data-read] svg {
+    display: none;
+  }
+  .my-result span {
+    font-size: 12px;
+  }
+  .my-page p {
+    font-size: 16px;
+  }
+  .my-filters input {
+    flex-basis: 155px;
+  }
+  .my-modal .my-filters :is(input, select) {
+    font-size: 14px;
+    padding-inline: 8px;
+  }
+}
+
+.my-recent {
+  display: none;
+}
+@container moyi (min-width: 335px) and (min-height: 375px) {
+  .my-recent {
+    display: block;
+  }
+  .my-panel .my-report {
+    justify-content: center;
+    gap: 10cqw;
+  }
+  .my-report .my-ring {
+    width: 124px;
+  }
+  .my-panel .my-report b {
+    font-size: 30px;
+  }
+  .my-panel .my-caption time {
+    font-size: 25px;
+  }
+  .my-panel .my-feels button {
+    padding-block: 18px;
+    font-size: 15px;
+  }
+  .my-panel .my-foot button {
+    min-height: 40px;
+  }
+  .my-review .my-legend {
+    max-height: none;
+  }
+  .my-review .my-legend span:nth-child(n + 5) {
+    display: inline;
+  }
+  .my-month .my-grid button {
+    font-size: 16px;
+  }
+  .my-month .my-grid {
+    gap: 5px;
+  }
+}
+.my-recent small {
+  font-size: 13px;
+  color: var(--subtle);
+}
+.my-recent div {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+.my-recent button {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  height: 88px;
+  padding: 7px 0;
+  font-size: 12px;
+  background: #04122657;
+  color: #a2bcd3;
+}
+.my-recent button span {
+  color: var(--tone);
+  font-size: 13px;
+}
+.my-recent button i {
+  width: 50%;
+  max-width: 33px;
+  border-radius: 4px;
+  margin: 0;
+  background: linear-gradient(var(--tone), color-mix(in srgb, var(--tone) 42%, transparent));
+}

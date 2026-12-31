@@ -15,7 +15,14 @@ function drawCapacity(el, used, total) {
     Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total
   const ratio = valid ? (100 * used) / total : 0
   el.querySelector('b').textContent = valid ? pct(ratio) : '—'
-  el.querySelector('small').textContent = valid ? gib(used) + ' / ' + gib(total) + ' GiB' : '—'
+  el.querySelector('small').textContent = valid
+    ? (el.getAttribute('aria-pressed') === 'true'
+        ? '可用 ' + gib(total - used)
+        : gib(used) + ' / ' + gib(total)) + ' GiB'
+    : '—'
+  el.title = valid
+    ? '已用 ' + gib(used) + ' GiB　·　可用 ' + gib(total - used) + ' GiB'
+    : '暂无读数'
   el.querySelector('i').style.width = ratio + '%'
 }
 
@@ -60,7 +67,7 @@ export function createResources({ node, icon, sample }) {
     `
     <div class="rs-cpu">
       <div><span>CPU</span><b>—</b></div>
-      <div class="rs-chart">
+      <div class="rs-chart" tabindex="0" aria-label="CPU 最近 60 秒，方向键逐点查看，Esc 返回">
         <svg viewBox="0 0 180 52" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 2H180 M0 26H180 M0 50H180" stroke="#bddcff2b" stroke-dasharray="3 3"/>
           <polygon fill="currentColor" opacity=".1"/>
@@ -70,6 +77,7 @@ export function createResources({ node, icon, sample }) {
         <small></small>
       </div>
     </div>
+    <div class="rs-stats"><div><small>近一分钟平均</small><b>—</b></div><div><small>峰值</small><b>—</b></div><div><small>最低</small><b>—</b></div></div>
     ${capacity('mem', '内存')}
     ${capacity('disk', '系统盘')}`,
   )
@@ -86,6 +94,74 @@ export function createResources({ node, icon, sample }) {
     pending = false,
     timer = 0,
     epoch = 0
+
+  let inspection, lastReading
+  const chart = find('.rs-chart'),
+    caption = find('.rs-chart small')
+  const stats = root.querySelectorAll('.rs-stats b')
+  const timeline = find('.rs-chart svg')
+  function capacities() {
+    const data = lastReading
+    drawCapacity(find('.rs-mem'), data?.memoryUsed, data?.memoryTotal)
+    drawCapacity(find('.rs-disk'), data?.diskTotal - data?.diskFree, data?.diskTotal)
+  }
+  for (const cap of root.querySelectorAll('.rs-cap')) {
+    cap.tabIndex = 0
+    cap.setAttribute('role', 'button')
+    cap.setAttribute('aria-pressed', 'false')
+    cap.setAttribute('aria-description', '切换已用与可用容量')
+    cap.onclick = () => {
+      cap.setAttribute('aria-pressed', String(cap.getAttribute('aria-pressed') !== 'true'))
+      capacities()
+    }
+    cap.onkeydown = (e) => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault()
+        cap.click()
+      }
+    }
+  }
+  function inspect(at) {
+    inspection = at
+    const entry = history.find((r) => r.at === at)
+    if (!entry) {
+      inspection = undefined
+      caption.textContent = caption.dataset.summary || '等待采样'
+      chart.style.removeProperty('--position')
+      chart.removeAttribute('data-inspect')
+      return
+    }
+    const elapsed = (history.at(-1).at - at) / 1000
+    caption.textContent =
+      (elapsed > 0 ? Math.round(elapsed) + ' 秒前' : '最新') + ' · ' + pct(entry.cpu)
+    chart.toggleAttribute('data-inspect', true)
+    chart.style.setProperty('--position', (177 - (174 * elapsed) / 60) / 1.8 + '%')
+  }
+  timeline.onpointermove = (e) => {
+    if (!history.length) return
+    const rect = timeline.getBoundingClientRect()
+    const time =
+      history.at(-1).at - ((177 - (180 * (e.clientX - rect.left)) / rect.width) / 174) * duration
+    inspect(history.reduce((a, b) => (Math.abs(a.at - time) <= Math.abs(b.at - time) ? a : b)).at)
+  }
+  chart.onpointerleave = chart.onblur = () => inspect()
+  chart.onkeydown = (e) => {
+    if (e.key === 'Escape' && inspection !== undefined) {
+      e.preventDefault()
+      inspect()
+      return
+    }
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || !history.length) return
+    e.preventDefault()
+    const end = history.length - 1
+    const index = inspection === undefined ? end : history.findIndex((r) => r.at === inspection)
+    const step = e.key === 'ArrowLeft' ? -1 : 1
+    inspect(
+      history[
+        e.key === 'Home' ? 0 : e.key === 'End' ? end : Math.max(0, Math.min(end, index + step))
+      ].at,
+    )
+  }
 
   function render(data) {
     const cpu = data?.cpu
@@ -108,15 +184,28 @@ export function createResources({ node, icon, sample }) {
     const dot = find('circle')
     dot.setAttribute('visibility', valid ? 'visible' : 'hidden')
     if (valid) dot.setAttribute('cy', 49 - cpu * 0.46)
-    find('.rs-chart small').textContent = failed
+    const values = history.map((r) => r.cpu)
+    const measures = [
+      values.reduce((a, b) => a + b, 0) / values.length,
+      Math.max(...values),
+      Math.min(...values),
+    ]
+    stats.forEach((node, i) => {
+      node.textContent = values.length ? pct(measures[i]) : '—'
+    })
+    chart.title = values.length
+      ? '最近 60 秒 · 均值 ' + pct(measures[0]) + ' · 峰值 ' + pct(measures[1]) + ' · 方向键查看'
+      : '暂无读数'
+    caption.dataset.summary = failed
       ? '暂不可用 · 稍后重试'
       : valid
         ? '最近 60 秒'
         : data && data.cpu === null && ready
           ? '暂无 CPU 读数'
           : '正在采样'
-    drawCapacity(find('.rs-mem'), data?.memoryUsed, data?.memoryTotal)
-    drawCapacity(find('.rs-disk'), data?.diskTotal - data?.diskFree, data?.diskTotal)
+    inspect(inspection)
+    lastReading = data
+    capacities()
   }
 
   function label() {

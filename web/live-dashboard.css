@@ -239,7 +239,39 @@
 .live-projects .small {
   font-size: 16px;
 }
+.session-sort {
+  gap: 3px;
+  flex: none;
+  padding: 3px;
+  background: #09172794;
+  border-radius: 12px;
+  border: 1px solid #badbf625;
+}
+.session-sort button {
+  color: #bccfe1;
+  font-size: 15px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.session-sort button:hover {
+  background: #9cbeec12;
+}
+.session-sort button[aria-pressed='true'] {
+  color: var(--mint);
+  background: #86ebde1c;
+}
+.live-heading:has(.session-sort) {
+  gap: 14px;
+}
+.live-heading > :is(h2, button) {
+  flex: none;
+}
 .live-heading > .muted {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   margin-left: auto;
   color: #c4d5e3;
   text-shadow:
