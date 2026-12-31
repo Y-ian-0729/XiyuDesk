@@ -125,6 +125,27 @@ export function projectEvents(records, live = false, limit = 5000) {
         }
         break
       }
+      case 'approval/asked':
+        if (typeof data.toolName === 'string')
+          add(
+            time,
+            'info',
+            '申请使用 ' + data.toolName.slice(0, 100),
+            '权限审批',
+            'DSH 已发起权限请求。只有仍有效的实时请求可以处理。',
+          )
+        break
+      case 'approval/decided': {
+        const outcomes = {
+          'allowed-once': '已允许本次操作',
+          rejected: '已拒绝',
+          unavailable: '未能获取审批',
+          cancelled: '已取消',
+        }
+        const result = Object.hasOwn(outcomes, data.outcome) ? outcomes[data.outcome] : '审批已结束'
+        add(time, 'info', result, '审批结果', 'DSH 已记录本次审批结果。')
+        break
+      }
       case 'tool/call': {
         const name = typeof data.name === 'string' ? data.name.slice(0, 100) : '未命名工具'
         if (data.callId != null) tools.set(String(data.callId), name)

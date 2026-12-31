@@ -62,7 +62,10 @@ try {
     $files = @{}
     foreach ($path in @(
         'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'docs/dsh-desktop-mode.LICENSE',
-        'start.cmd', 'start-live.cmd', 'windows/README.md',
+        'start.cmd', 'start-live.cmd', 'install-bridge.cmd', 'windows/README.md',
+        'bridge/package.json', 'bridge/cordis.patch.yml', 'bridge/LICENSE', 'bridge/index.js',
+        'bridge/channel.js', 'bridge/protocol.js', 'bridge/controller.js',
+        'server/control.js', 'server/install-bridge.js',
         'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',

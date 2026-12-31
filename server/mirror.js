@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { controlSession, validAction } from './control.js'
+import { fields, safeCode, uuid } from '../bridge/protocol.js'
 import { defaultSessionRoot, findSessions, readSession } from './session-reader.js'
 import { publicEvent } from './public-events.js'
 import { projectEvents } from '../web/sessions.js'
@@ -14,17 +16,21 @@ const send = (res, status, data) => {
 
 async function selection(req) {
   const parts = []
+  const action = req.url === '/api/sessions/act'
   let n = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    if ((n += chunk.length) > 256) {
+    if ((n += chunk.length) > (action ? 32768 : 256)) {
       req.resume()
       return null
     }
     parts.push(chunk)
   }
   const data = JSON.parse(Buffer.concat(parts).toString('utf8'))
-  const key = (v) => v === null || (typeof v === 'string' && /^[0-9a-f-]{36}$/.test(v))
-  if (!data || Object.keys(data).length !== 2 || !key(data.selected) || !key(data.version)) return null
+  if (action) return validAction(data) ? data : null
+  const key = (v) => v === null || uuid(v)
+  const keys = ['selected', 'version']
+  if (req.url === '/api/sessions/sync' && data?.control === true) keys.push('control')
+  if (!fields(data, keys) || !key(data.selected) || !key(data.version)) return null
   return data
 }
 
@@ -58,13 +64,15 @@ function project(log) {
 
 // Cache the small catalog only. A change to a file replaces its previous
 // snapshot, so retries and partial writes cannot double count tokens.
-export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16 }) {
+export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, bridge }) {
   if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid session channel')
+  const control = controlSession(root, bridge)
   let cache = new Map(),
     generation = 0,
     expires,
     busy = false
   const clear = () => {
+    control.revoke()
     generation++
     cache.clear()
     clearTimeout(expires)
@@ -158,13 +166,36 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16 }
         clear()
         return send(res, 200, { closed: true })
       }
+      if (req.url === '/api/sessions/act') {
+        try {
+          const result = await control.act(input, () => res.destroyed)
+          send(res, 200, result)
+        } catch (err) {
+          const code = safeCode(err)
+          send(res, code === 'DENIED' ? 403 : code === 'OFFLINE' ? 503 : 409, { code })
+        }
+        return
+      }
       if (busy) return send(res, 409, { code: 'BUSY' })
+      if (!input.control) control.revoke()
       busy = true
       clearTimeout(expires)
       try {
+        const before = generation
         const snapshot = await poll(input, () => res.destroyed)
+        if (snapshot && input.control) {
+          const selected = input.selected
+          const tracked = !selected || snapshot.items.some((p) => p.id === selected)
+          snapshot.control = await control.inspect(
+            selected,
+            tracked ? cache : new Map(),
+            snapshot.items,
+          )
+          if (before !== generation) return send(res, 409, { code: 'STALE' })
+        }
         if (!res.destroyed) send(res, snapshot ? 200 : 409, snapshot ?? { code: 'BUSY' })
       } catch (err) {
+        control.revoke()
         send(res, 503, { code: err?.code === 'ENOENT' ? 'MISSING' : 'UNAVAILABLE' })
       } finally {
         busy = false

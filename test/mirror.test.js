@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { localBridge, startChannel } from '../bridge/channel.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { join, dirname, basename } from 'node:path'
@@ -35,7 +37,7 @@ async function setup(t, options) {
   }
   return { call, read, url }
 }
-async function logs(t, batch) {
+async function logs(t, batch, withBridge = false) {
   const base = await realpath(tmpdir())
   const home = await mkdtemp(join(base, 'xiyu-mirror-'))
   const identity = await lstat(home, { bigint: true })
@@ -65,7 +67,15 @@ async function logs(t, batch) {
     await writeFile(file, rows.map((row) => JSON.stringify(row) + '\n').join(''))
     return file
   }
-  return { ...(await setup(t, { desktopToken, sync: { root, token, batch } })), put }
+  const directory = join(home, 'channel')
+  const bridge = withBridge ? localBridge({ directory, root }) : undefined
+  return {
+    ...(await setup(t, { desktopToken, sync: { root, token, batch, bridge } })),
+    put,
+    directory,
+    root,
+    home,
+  }
 }
 
 test('only the Windows session channel can opt in, with exact origin and a fixed request shape', async (t) => {
@@ -153,4 +163,143 @@ test('batched scans retain earlier sessions and prioritize opening a selected on
   const full = await read({ selected: id, version })
   assert.equal(full.items.length, 3)
   assert.equal(full.remaining, 0)
+})
+
+const actPath = '/api/sessions/act'
+const idle = () => ({ running: false, queued: 0, canContinue: false, runId: null, approvals: [] })
+
+test('dual actions require native token, current selection and explicit consent. Archive, disconnect and read-only revoke access', async (t) => {
+  const { put, read, call, directory, root, home } = await logs(t, 16, true)
+  const performed = []
+  let inspections = 0
+  const channel = await startChannel(
+    {
+      inspect() {
+        inspections++
+        return idle()
+      },
+      waiting() {
+        return ['entry-one', 'hidden-source']
+      },
+      perform(id, c) {
+        performed.push([id, c])
+        return { accepted: true }
+      },
+    },
+    { root, directory },
+  )
+  t.after(() => channel.close())
+  await put('entry-one', '第一项')
+  await put('entry-two', '第二项')
+  const data = await read()
+  const [selected, another] = data.items.map((i) => i.id)
+  assert.equal(data.control, undefined)
+  await read({ selected, version: null })
+  assert.equal(inspections, 0)
+  const focus = { selected, version: null, control: true }
+  const command = { kind: 'prompt', requestId: randomUUID(), text: '下一步' }
+  const post = (params, headers = {}) => call(params, headers, actPath)
+  assert.equal((await post({ selected, grant: randomUUID(), command })).status, 409)
+  const overview = await read({ ...blank, control: true })
+  assert.equal(overview.items.find((p) => p.name === '第一项').status, '待审批')
+  assert.doesNotMatch(JSON.stringify(overview), /entry-one|hidden-source/)
+  const { control } = await read(focus)
+  const { grant } = control
+  assert.equal((await read(focus)).control.grant, grant)
+  assert.equal(control.online, true)
+  assert.doesNotMatch(JSON.stringify(control), /entry-one|entry-two|root|instance|greeting/)
+  const body = { selected, grant, command }
+  assert.equal((await post(body, { 'X-Xiyu-Sessions': desktopToken })).status, 403)
+  assert.equal((await post(body, { Origin: 'null' })).status, 403)
+  assert.equal((await post({ ...body, selected: another })).status, 409)
+  for (const invalid of [
+    { ...body, sessionId: 'entry-one' },
+    { ...body, command: { ...command, mode: 'steer' } },
+    { ...body, command: { ...command, text: '   ' } },
+    { ...body, command: { ...command, text: 'a'.repeat(4201) } },
+    { ...body, command: { kind: 'approval', approvalId: randomUUID(), decision: 'always' } },
+    { ...body, command: { kind: 'execute', name: 'pwsh' } },
+  ])
+    assert.equal((await post(invalid)).status, 400)
+  for (const c of [
+    { kind: 'stop', runId: randomUUID() },
+    { kind: 'continue', requestId: randomUUID() },
+    { kind: 'approval', approvalId: randomUUID(), decision: 'reject' },
+  ])
+    assert.equal((await post({ ...body, command: c })).status, 409)
+  assert.equal(performed.length, 0)
+  assert.deepEqual(await (await post(body)).json(), { accepted: true })
+  assert.deepEqual(performed, [[data.items[0].name === '第一项' ? 'entry-one' : 'entry-two', command]])
+  await read({ ...focus, selected: another })
+  assert.equal((await post(body)).status, 409)
+  for (const action of ['readonly', 'end', 'archive']) {
+    const next = await read(focus)
+    const params = { ...body, grant: next.control.grant }
+    if (action === 'readonly') await read(blank)
+    if (action === 'archive') {
+      await mkdir(join(home, 'storages'))
+      await writeFile(
+        join(home, 'storages', 'workspace.json'),
+        JSON.stringify({
+          unit: { name: 'workspace', version: 2 },
+          global: { archivedSessionIds: ['entry-one', 'entry-two'] },
+        }),
+      )
+    }
+    if (action === 'end') await call(blank, {}, '/api/sessions/end')
+    assert.equal((await post(params)).status, 409)
+    if (action === 'end') focus.selected = body.selected = (await read()).items[0].id
+  }
+  assert.equal(performed.length, 1)
+})
+
+test('a DSH restart prevents an old workbench grant being used against a new host', async (t) => {
+  const { put, read, directory, root, call } = await logs(t, 16, true)
+  await put('local-session', '已有会话')
+  const selected = (await read()).items[0].id
+  const focus = { selected, version: null, control: true }
+  assert.equal((await read(focus)).control.code, 'OFFLINE')
+  const options = { directory, root }
+  const old = await startChannel({ inspect: idle }, options)
+  t.after(() => old.close())
+  const { grant } = (await read(focus)).control
+  const live = await startChannel(
+    {
+      inspect: idle,
+      perform() {
+        throw new Error('PRIVATE_PROVIDER_DETAILS')
+      },
+    },
+    options,
+  )
+  t.after(() => live.close())
+  await old.close()
+  const command = { kind: 'prompt', requestId: randomUUID(), text: 'hello' }
+  const act = (grant) => call({ selected, grant, command }, {}, actPath)
+  assert.deepEqual(await (await act(grant)).json(), { code: 'STALE' })
+  const next = (await read(focus)).control
+  assert.ok(next.grant && next.grant !== grant)
+  assert.deepEqual(await (await act(next.grant)).json(), { code: 'UNKNOWN' })
+  await live.close()
+  assert.equal((await read(focus)).control.code, 'OFFLINE')
+})
+
+test('approval history is visible but has no actionable event IDs or private fields', async (t) => {
+  const { put, read } = await logs(t)
+  const file = await put('archived-actions', '审核记录')
+  const rows = [
+    { type: 'turn/start', data: { turn: 2 } },
+    {
+      type: 'approval/asked',
+      data: { toolName: 'write', id: 'do-not-expose', reason: 'private-reason' },
+    },
+    { type: 'approval/decided', data: { outcome: 'allowed-once', id: 'do-not-expose' } },
+  ]
+  await appendFile(file, rows.map((row) => JSON.stringify(row) + '\n').join(''))
+  const { items } = await read()
+  const { detail } = await read({ selected: items[0].id, version: null })
+  const text = JSON.stringify(detail.events)
+  assert.match(text, /申请使用 write/)
+  assert.match(text, /已允许本次操作/)
+  assert.doesNotMatch(text, /do-not-expose|private-reason/)
 })

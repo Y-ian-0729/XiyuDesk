@@ -6,6 +6,12 @@ import {
   mirrorDashboard,
   mirrorComposer,
   following,
+  controlling,
+  controlAction,
+  controlBadge,
+  canSubmitSync,
+  syncDialog,
+  syncSelectionChanged,
   syncNow,
   connectSessions,
   disconnectSessions,
@@ -239,6 +245,7 @@ function renderList() {
       !(p.name + p.title).toLowerCase().includes(query.toLowerCase())
     )
       return
+    const badge = controlBadge(p) ?? p
     rows +=
       '<button data-proj="' +
       i +
@@ -257,10 +264,10 @@ function renderList() {
       ' / ' +
       p.max +
       '</span></div><div class="status" style="color:' +
-      colorState[p.state] +
+      colorState[badge.state] +
       '">' +
-      dot(colorState[p.state]) +
-      esc(p.status ?? states[p.state]) +
+      dot(colorState[badge.state]) +
+      esc(badge.status ?? states[badge.state]) +
       (p.draft ? '<span class="muted"> · 有草稿</span>' : '') +
       '</div>' +
       steps(p.done, p.max, p.c) +
@@ -724,7 +731,7 @@ function summary(p, i) {
   let actions = hasNode
     ? '<button class="chip" data-act="refer">' +
       icon('pen', 16) +
-      (p.synced ? '起草后续问题' : '继续这一步') +
+      (p.synced ? (controlling() ? '追问这一轮' : '起草后续问题') : '继续这一步') +
       '</button><button class="chip" data-jumpstep="' +
       p.focus +
       '">' +
@@ -797,6 +804,7 @@ Object.assign(icons, {
 })
 
 function navHeader(p) {
+  const badge = controlBadge(p) ?? p
   const btn = (key, ico, label) =>
     '<button class="row ' +
     (p.view === key ? 'on' : '') +
@@ -812,10 +820,10 @@ function navHeader(p) {
     '<div class="hdr sb"><div class="heading"><h1>' +
     esc(p.name) +
     '</h1><span class="badge" style="--p:' +
-    colorState[p.state] +
+    colorState[badge.state] +
     '">' +
-    dot(colorState[p.state]) +
-    esc(p.status ?? states[p.state]) +
+    dot(colorState[badge.state]) +
+    esc(badge.status ?? states[badge.state]) +
     '</span></div><div class="row" style="gap:23px"><span class="caption">' +
     (p.recorded
       ? p.usage
@@ -829,7 +837,7 @@ function navHeader(p) {
   )
 }
 function composer(p, compact) {
-  if (p.synced) return mirrorComposer(p, compact, icon)
+  if (p.synced) return mirrorComposer(p, compact, icon, esc)
   if (p.live) return liveComposer(p, compact, icon)
   if (p.recorded) return localComposer(icon, compact)
   const step = p.focus < 0 ? '' : graphData(p, current)[p.focus][0]
@@ -1209,6 +1217,9 @@ function renderConversation(p, i) {
     '</section>'
   )
 }
+function sendDisabled(p) {
+  return !p.draft.trim() || !!(p.live && (p.busy || p.closed)) || (p.synced && !canSubmitSync(p))
+}
 function project() {
   const i = current,
     p = projects[i],
@@ -1235,7 +1246,7 @@ function project() {
         composer(p, false) +
         '</div>')
   $('#draft').value = p.draft
-  $('#send').disabled = !!((p.live && (p.busy || p.closed)) || !p.draft.trim())
+  $('#send').disabled = sendDisabled(p)
   if (thread) {
     paintThread()
     $('#log8').onscroll = syncScroll
@@ -1355,6 +1366,7 @@ function eventActions(d, button) {
 }
 
 function navigate(i) {
+  syncSelectionChanged()
   current = i
   filter = -1
   query = ''
@@ -1363,10 +1375,8 @@ function navigate(i) {
   renderSide()
   root.classList.remove('reading')
   if (i < 0) dashboard()
-  else {
-    project()
-    if (isMirror()) syncNow()
-  }
+  else project()
+  if (isMirror()) syncNow()
 }
 // A background project should never replace the active conversation or steal focus.
 let composing = false
@@ -1416,11 +1426,12 @@ function refreshLive(p) {
 }
 
 function send() {
-  if (current < 0) return
+  if (current < 0 || pop.children.length || composing) return
   let p = projects[current],
     data = content[current],
     text = p.draft.trim()
   if (!text) return
+  if (p.synced && controlling()) return controlAction('send', p, { notify })
   if (p.synced) return copyText((p.focus < 0 ? '' : '关于' + p.nodes[p.focus][0] + '，') + text)
   if (p.live) return sendLive(p, refreshLive, notify)
   if (p.recorded) return appendNote(p, text)
@@ -1518,7 +1529,7 @@ function dock() {
     '<span class="row demo">' +
     dot(isLive() || isMirror() ? 'var(--mint)' : 'var(--orange)') +
     (isMirror()
-      ? 'DSH 会话　·　只读同步'
+      ? 'DSH 会话　·　' + (controlling() ? '双向交互' : '只读同步')
       : isLive()
         ? '实时模式　·　仅对话'
         : inLibrary()
@@ -1553,20 +1564,27 @@ function act(key) {
     case 'goSync':
       if (!mirror) return
       if (following()) return selectWorkspace(mirror)
-      return modal(
-        '同步本机 DSH 会话',
-        '从本机 DSH 会话目录读取已有对话、工具记录和用量，并自动跟随新消息。内容可能含文件路径或敏感信息，固定到桌面时请注意屏幕隐私。\n\n仅在本机只读显示，无需 API 密钥。断开同步或刷新页面后清除本页记录和草稿。原会话继续由 DSH 管理。',
-        '<div class="row"><button class="btn cta" data-act="connectSync">开启只读同步</button><button class="btn" data-act="close">取消</button></div>',
-      )
+      return syncDialog(modal)
+    case 'controlMode':
+      return syncDialog(modal)
     case 'connectSync':
-      connectSessions(hue, syncedProject, refreshSynced)
-      return selectWorkspace(mirror)
+    case 'connectControl':
+    case 'readOnlySync':
+      if (!mirror) return
+      dismiss()
+      if (!isMirror()) selectWorkspace(mirror)
+      connectSessions(hue, syncedProject, refreshSynced, key === 'connectControl')
+      return dock()
+    case 'reviewApproval':
+    case 'continueSync':
+    case 'stopTurn':
+      return controlAction(key, p, { modal, esc, dismiss, notify })
     case 'syncNow':
       return syncNow()
     case 'stopSync':
       return modal(
         '断开 DSH 同步？',
-        '将清空本页的同步记录和草稿。原有 DSH 会话保持不变。',
+        '将清空本页的同步记录和草稿。已提交至 DSH 的任务仍会继续执行。',
         '<div class="row"><button class="btn" data-act="close">取消</button><button class="btn cta" data-act="confirmDisconnect">断开并清空</button></div>',
       )
     case 'confirmDisconnect':
@@ -1746,8 +1764,9 @@ root.addEventListener('input', (e) => {
   if (e.target.id === 'draft') {
     let p = projects[current],
       before = !!p.draft
+    if (p.synced) p.draftRevision++
     p.draft = e.target.value
-    $('#send').disabled = !!((p.live && (p.busy || p.closed)) || !p.draft.trim())
+    $('#send').disabled = sendDisabled(p)
     if (before !== !!p.draft) renderList()
   }
   if (e.target.id === 'threadSearch') {
@@ -1788,7 +1807,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.id === 'draft') {
     e.preventDefault()
-    send()
+    if (!e.repeat) send()
   }
   if (e.key === 'Tab' && pop.children.length) {
     const btns = [

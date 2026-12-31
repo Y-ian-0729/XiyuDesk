@@ -47,7 +47,8 @@ async function run() {
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port + '/'
   const errors = [],
-    posts = []
+    posts = [],
+    syncRequests = []
   try {
     const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
     page.setDefaultTimeout(10000)
@@ -58,6 +59,7 @@ async function run() {
     page.on('request', (req) => {
       if (!req.url().startsWith(url)) errors.push('external request')
       if (req.method() === 'POST') posts.push(req.url().slice(url.length))
+      if (req.url() === url + 'api/sessions/sync') syncRequests.push(req.postDataJSON())
     })
     await page.addInitScript((token) => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -90,6 +92,9 @@ async function run() {
     await page.goto(url)
     await action('goSync')
     assert.deepEqual(posts, [])
+    await $('[data-act="connectControl"]').waitFor()
+    assert.match(await $('.modalBody').innerText(), /产生费用/)
+    assert.match(await $('.modalBody').innerText(), /install-bridge\.cmd/)
     await action('connectSync')
     await $('.sync-empty').getByText('正在等待 DSH').waitFor()
     const first = await file('real-id-1', '下周工作安排')
@@ -99,6 +104,9 @@ async function run() {
     await $('.live-card').click()
     await $('.ai8').waitFor()
     assert.ok(!/private-working-directory|invisible|real-id-1/.test(await page.content()))
+    await action('controlMode')
+    await action('close')
+    assert.match(await $('#send').innerText(), /复制草稿/)
     await $('#draft').fill('保留尚未发出的想法')
     const extra = fixture().split('\n').map(JSON.parse).slice(2)
     extra[0].data.turn = 2
@@ -167,7 +175,11 @@ async function run() {
     await page.waitForTimeout(1800)
     assert.equal(posts.length, count)
     assert.equal(posts.at(-1), 'api/sessions/end')
-    assert.ok(posts.every((name) => name.startsWith('api/sessions/')))
+    assert.ok(posts.every((name) => ['api/sessions/sync', 'api/sessions/end'].includes(name)))
+    assert.ok(
+      syncRequests.length > 0 &&
+        syncRequests.every((body) => Object.keys(body).sort().join() === 'selected,version'),
+    )
     assert.deepEqual(before, await readFile(first))
     assert.deepEqual(errors, [])
     console.log(

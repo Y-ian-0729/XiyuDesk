@@ -115,6 +115,16 @@ function project(event, clean) {
       result.surfaceOp = 'append'
       break
     }
+    // Audit markers only. A persisted row can never carry an actionable approval ID.
+    case 'approval/asked':
+      if (typeof data.toolName !== 'string' || !data.toolName) return null
+      fields.toolName = clean(data.toolName, 100)
+      break
+    case 'approval/decided':
+      fields.outcome = ['allowed-once', 'rejected', 'unavailable', 'cancelled'].includes(data.outcome)
+        ? data.outcome
+        : 'unknown'
+      break
     case 'tool/call':
       if (typeof data.name !== 'string' || !data.name) return null
       fields.name = clean(data.name, 100)

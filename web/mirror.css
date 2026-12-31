@@ -50,3 +50,64 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+
+.sync-options {
+  white-space: normal;
+}
+.sync-options h3 {
+  font-size: 17px;
+  margin: 15px 0 4px;
+  color: var(--blue);
+}
+.sync-options p {
+  margin: 0;
+}
+.sync-options .sync-guide {
+  color: var(--muted);
+  font-size: 15px;
+  margin-top: 6px;
+}
+.sync-target {
+  color: var(--blue);
+  margin-bottom: 14px;
+}
+.sync-actions {
+  margin-top: 24px;
+  gap: 12px;
+}
+.modal:has(.sync-request) {
+  width: 740px;
+}
+.sync-request {
+  font:
+    16px/1.58 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #08172c;
+  color: #edf5ff;
+  padding: 15px 20px;
+  border-radius: 12px;
+  user-select: text;
+  unicode-bidi: plaintext;
+}
+.sync-expired,
+.sync-control .chip.sync-stop {
+  color: var(--orange);
+}
+.sync-control .row {
+  gap: 10px;
+  white-space: nowrap;
+}
+.sync-control .chip.sync-review {
+  color: var(--orange);
+  background: #ffa45f16;
+  border: 1px solid #ffa45f50;
+  padding: 6px 14px;
+}
+.sync-control .chip.sync-review:hover {
+  background: #ffa45f30;
+}
+.sync-entry .textbtn[data-act='controlMode'] {
+  color: var(--blue);
+}

@@ -15,7 +15,7 @@ export function createWorkbench(options = {}) {
       res.end()
       return
     }
-    if (mirror && ['/api/sessions/sync', '/api/sessions/end'].includes(req.url)) {
+    if (mirror && ['/api/sessions/sync', '/api/sessions/end', '/api/sessions/act'].includes(req.url)) {
       mirror.handle(req, res).catch(() => res.destroy())
       return
     }
