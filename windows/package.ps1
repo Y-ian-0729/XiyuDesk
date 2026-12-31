@@ -73,6 +73,7 @@ try {
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
         'web/ambient.js', 'web/ambient.css', 'web/overview.js', 'web/project-polish.css',
+        'web/orbit.css', 'web/horizon.css', 'web/project-view.js',
         'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',
         'web/live-dashboard.css', 'web/music.css', 'web/music.js', 'web/organize.css', 'web/organize.js',
         'web/sessions.js', 'web/style.css', 'web/mirror.js', 'web/mirror.css'

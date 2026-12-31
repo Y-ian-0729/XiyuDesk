@@ -23,7 +23,9 @@ async function run() {
     await page.addInitScript(() => {
       const hub = new EventTarget()
       window.motion = (paused, saver) =>
-        hub.dispatchEvent(new MessageEvent('message', { data: { type: 'xiyu.motion', paused, saver } }))
+        hub.dispatchEvent(
+          new MessageEvent('message', { data: { type: 'xiyu.motion', paused, saver } }),
+        )
       window.chrome ??= {}
       window.chrome.webview = {
         addEventListener: (k, fn) => hub.addEventListener(k, fn),
@@ -107,7 +109,11 @@ async function run() {
           disc.left > box('.demo').right &&
           disc.bottom < innerHeight &&
           disc.top >= box('#work').bottom &&
-          dock.right < box('#mo-open').left
+          dock.right < box('#miniMusic').left &&
+          box('#miniMusic').top > box('#work').bottom &&
+          box('#mast').bottom < box('#side').top &&
+          box('#mo-open').right <= innerWidth &&
+          box('.distribution').bottom <= box('#work').bottom + 1
         )
       })
       assert.equal(fits, true, 'desktop bounds ' + width)

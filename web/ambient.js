@@ -290,16 +290,16 @@ export function createBackdrop({ native, save, load, jump }) {
       const left = a.right + 12 * scale,
         right = b.left - 12 * scale
       const gap = Math.max(0, right - left)
-      w = Math.min(215 * scale, gap * 0.8)
+      w = Math.min(158 * scale, gap * 0.8)
       h = (w * 500) / 900
       cx = (left + right) / 2
-      cy = bounds.bottom - 87 * scale
+      cy = bounds.bottom - 58 * scale
       room = Math.min(43 * scale, (gap - w) * 0.42)
       if (w < 85 * scale) {
         w = 82 * scale
         h = (w * 500) / 900
         cx = a.left + a.width * 0.48
-        cy = bounds.bottom - 138 * scale
+        cy = bounds.bottom - 96 * scale
         room = 8 * scale
       }
       if (miniature) {
@@ -307,9 +307,13 @@ export function createBackdrop({ native, save, load, jump }) {
         miniature.style.top = a.top + a.height / 2 + 'px'
         miniature.style.width = 55 * scale + 'px'
       }
-      alert.style.left = clamp(cx + (w < 85 * scale ? 95 * scale : w * 0.31), 62, sceneW - 62) + 'px'
-      alert.style.top = bounds.bottom - (w < 85 * scale ? 139 : 155) * scale + 'px'
-      alert.style.setProperty('--mo-scale', Math.min(1.4, Math.max(0.76, scale)))
+      // Anchor pending reviews in the gap between search and the clock.
+      // The lower gutter is reserved for user-pinned apps and music controls.
+      const search = get('lookup').getBoundingClientRect()
+      const end = get('desk-date').getBoundingClientRect()
+      alert.style.left = (search.right + end.left) / 2 + 'px'
+      alert.style.top = bounds.top + 43 * scale + 'px'
+      alert.style.setProperty('--mo-scale', Math.min(1.4, scale))
     }
     pilot.style.width = w + 'px'
     pilot.style.height = h + 'px'
@@ -348,7 +352,8 @@ export function createBackdrop({ native, save, load, jump }) {
   const sizes = new ResizeObserver(layout)
   function footer() {
     sizes.disconnect()
-    for (const el of [get('dock'), document.querySelector('#foot .demo')]) if (el) sizes.observe(el)
+    for (const el of [get('dock'), document.querySelector('#foot .demo'), get('desk-date')])
+      if (el) sizes.observe(el)
     layout()
   }
   function waiting(count) {

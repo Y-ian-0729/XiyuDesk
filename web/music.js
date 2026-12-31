@@ -37,7 +37,42 @@ function syncTime() {
   panel.querySelector('.music-total').textContent = time(audio.duration)
 }
 
+let refreshPlayer
+function toggleTrack() {
+  if (audio.error) select(index, true)
+  else if (audio.paused) playCurrent()
+  else audio.pause()
+}
+
+// Share one playback queue with the full player, including after a Dock reorder.
+export function mountPlayer(host, icon, open) {
+  host.innerHTML = `<button class="nowTitle row" aria-label="打开本地音乐">
+    <span class="record">${icon('music', 18)}</span><span dir="auto"></span></button>
+    <button class="nowToggle iconBtn"></button>
+    <button class="nowNext iconBtn" title="下一首" aria-label="下一首">${icon('skip', 20, 2)}</button>`
+  const title = host.querySelector('.nowTitle')
+  const play = host.querySelector('.nowToggle')
+  const next = host.querySelector('.nowNext')
+  title.onclick = open
+  play.onclick = () => (queue.length ? toggleTrack() : open())
+  next.onclick = () => select((index + 1) % queue.length, true)
+  refreshPlayer = () => {
+    const active = !audio.paused && !audio.error
+    const name = queue[index]?.name ?? '本地音乐'
+    title.lastElementChild.textContent = name
+    title.title = name
+    title.setAttribute('aria-label', '打开播放器 · ' + name)
+    host.classList.toggle('playing', active)
+    next.disabled = queue.length < 2
+    play.title = !queue.length ? '添加本地音频' : audio.error ? '重试' : active ? '暂停' : '播放'
+    play.setAttribute('aria-label', play.title)
+    play.innerHTML = icon(active ? 'pause' : 'play', 20, 2)
+  }
+  refreshPlayer()
+}
+
 function render() {
+  refreshPlayer?.()
   const panel = document.getElementById('music-player')
   if (!panel) return
   const current = queue[index]
@@ -182,11 +217,7 @@ export function openMusic(modal) {
     message = ''
     render()
   }
-  panel.querySelector('.music-play').onclick = () => {
-    if (audio.error) select(index, true)
-    else if (audio.paused) playCurrent()
-    else audio.pause()
-  }
+  panel.querySelector('.music-play').onclick = toggleTrack
   panel.querySelector('.music-prev').onclick = () =>
     select((index + queue.length - 1) % queue.length, true)
   panel.querySelector('.music-next').onclick = () => select((index + 1) % queue.length, true)

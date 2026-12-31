@@ -16,32 +16,58 @@ function dates(week) {
   return week ? `${start} 月 ${first} 日 – ${m} 月 ${d} 日` : `${m} 月 ${d} 日`
 }
 
-// The default illustration is independent of the optional local still.
-function horizon() {
-  const waves = Array.from({ length: 55 }, (_, i) => {
-    const s = i / 54
-    return `<path d="M-60 ${113 + 125 * s} C140 ${80 + 200 * s} 180 ${284 - 105 * s} 309 ${150 + 53 * s} S493 ${97 + 131 * s} 560 ${132 - 85 * s}" stroke="url(#seaLine)" opacity="${0.75 - 0.63 * s}" stroke-width="1.25" fill="none"/>`
+// The illustrative sphere is vector geometry, independent of the local still.
+function sphere() {
+  const strands = Array.from({ length: 72 }, (_, i) => {
+    const t = (i * Math.PI) / 36
+    return `<ellipse cx="125" cy="125" rx="${(83 + 26 * Math.cos(t)).toFixed(1)}" ry="${(57 + 28 * Math.sin(t)).toFixed(1)}"
+      transform="rotate(${i * 2.5 + 38} 125 125)" stroke="url(#fiber)" stroke-opacity=".74" fill="none" stroke-width="1.2" />`
   }).join('')
-  return `<svg viewBox="0 0 500 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs><linearGradient id="seaLine"><stop stop-color="#494cb4"/><stop offset=".54" stop-color="#9fa7ff"/><stop offset=".86" stop-color="#7be4fb"/><stop offset="1" stop-color="#9984f6"/></linearGradient>
-    <radialGradient id="seaGlow"><stop stop-color="#a0c5ff" stop-opacity=".6"/><stop offset=".6" stop-color="#677dd9" stop-opacity=".18"/><stop offset="1" stop-color="#474db2" stop-opacity="0"/></radialGradient>
-    <linearGradient id="moon" x2=".24" y2="1"><stop stop-color="#fff"/><stop offset=".5" stop-color="#cadcff"/><stop offset="1" stop-color="#7c9aff"/></linearGradient></defs>
-    <circle cx="336" cy="104" r="186" fill="url(#seaGlow)"/>
-    <circle cx="336" cy="104" r="38" fill="url(#moon)"/>
-    <circle cx="336" cy="104" r="56" fill="none" stroke="#f2e9ff55" stroke-width=".7"/>
-    <circle cx="336" cy="104" r="76" fill="none" stroke="#dff6ff33" stroke-width=".8"/>
-    ${waves}</svg>`
+  return `<svg class="sphere" viewBox="0 0 250 250" aria-hidden="true">
+    <defs>
+    <linearGradient id="fiber" x2=".45" y2="1"><stop stop-color="#b6fff9"/><stop offset=".4" stop-color="#39eac8"/><stop offset="1" stop-color="#829aff"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#aaffed"/><stop offset=".15" stop-color="#5bf3ee" stop-opacity=".7"/><stop offset=".39" stop-color="#39eac8" stop-opacity=".11"/><stop offset="1" stop-color="#43b0ff" stop-opacity="0"/></radialGradient>
+    </defs><circle cx="125" cy="125" r="125" fill="url(#halo)"/>${strands}
+    <path d="M125 98Q127 124 159 125Q127 126 125 152Q123 126 91 125Q123 124 125 98" fill="#effffc"/>
+  </svg>`
 }
 
-function gauge(used) {
-  const n = 55
-  let ticks = ''
-  for (let i = 0; i < n; i++) {
-    const color = i < Math.round(used * n) ? `hsl(${204 + i * 1.65} 95% 76%)` : '#384356'
-    ticks += `<path d="M100 4v20" stroke="${color}" stroke-linecap="round" stroke-width="3.4" transform="rotate(${(i * 180) / (n - 1) - 90} 100 100)"/>`
-  }
-  return `<div class="budgetGauge"><svg viewBox="0 0 200 106" aria-hidden="true">${ticks}</svg><b>${Math.round(used * 100)}<small>%</small></b></div>`
+function dial(done, max, icon) {
+  const progress = max ? done / max : 0
+  const pct = Math.round(progress * 100)
+  const ticks = Array.from({ length: 121 }, (_, i) => {
+    const major = i % 10 === 0
+    return `<path d="M200 34v${major ? 12 : 5}" stroke="${i < progress * 121 ? '#7cfce4' : '#c2deff'}" opacity="${major ? 0.87 : 0.45}"
+      stroke-width="${major ? 2 : 1}" transform="rotate(${-132 + 2.2 * i} 200 200)"/>`
+  }).join('')
+  return `<section class="orbits" aria-label="项目进度">
+    <svg class="scale" viewBox="0 0 400 400" fill="none" aria-hidden="true">
+      <defs><linearGradient id="arc" x2=".35" y2=".8"><stop stop-color="#7eacff"/><stop offset=".52" stop-color="#62dce1"/><stop offset="1" stop-color="#7efbce"/></linearGradient></defs>
+      <circle cx="200" cy="200" r="185" stroke="#adc9fb" stroke-opacity=".27" stroke-dasharray="2 6"/>
+      <circle cx="200" cy="200" r="176" stroke="#c7e6ff33" pathLength="360" stroke-dasharray="264 96" transform="rotate(138 200 200)"/>
+      ${ticks}
+      <g stroke-linecap="round" stroke-width="6" transform="rotate(138 200 200)">
+        <circle cx="200" cy="200" r="144" stroke="#d0eaff25" pathLength="360" stroke-dasharray="264 96"/>
+        <circle cx="200" cy="200" r="144" stroke="url(#arc)" pathLength="360" stroke-dasharray="${264 * progress} 360"/>
+      </g>
+      <g transform="rotate(${-132 + 264 * progress} 200 200)"><circle cx="200" cy="56" r="13" fill="#78ffe355"/><circle cx="200" cy="56" r="5" fill="#edfffe"/></g>
+      <circle cx="200" cy="200" r="130" stroke="#b1f3ff52"/>
+      <path d="M17 200H3m7 -6v12M383 200h14m-7 -6v12M200 6v17" stroke="#bcf4ff" stroke-opacity=".8" stroke-width="1.6"/>
+    </svg>
+    <button type="button" class="showArt" data-act="backdrop" aria-label="查看壁纸" title="查看壁纸">
+      ${sphere()}<span class="dialExpand">${icon('expand', 23)}</span>
+    </button>
+    <div class="completion"><b class="number">${pct}<small>%</small></b><span>已完成 ${done} / ${max} 步</span></div>
+  </section>`
 }
+
+function nextTask(p, i) {
+  if (p.draft) return '继续编辑草稿'
+  if (p.rev && i < 2) return i === 0 ? '查看短片预览方案' : '查看素材归档方案'
+  return ['确认第 12 秒的钟声', '确认归档目录结构', '测试多屏切换', '查看选题与大纲'][i]
+}
+
+let order = 'state'
 export function sampleOverview(main, { projects, week, filter, states, colorState, esc, icon }) {
   const key = week ? 'days' : 'day',
     total = projects.reduce((sum, p) => sum + p[key], 0)
@@ -49,73 +75,89 @@ export function sampleOverview(main, { projects, week, filter, states, colorStat
     limit = week ? 35 : 5
   const input = total * 0.75,
     output = total - input
+  const done = projects.reduce((n, p) => n + p.done, 0)
+  const max = projects.reduce((n, p) => n + p.max, 0)
   const segments = states
     .map((s, i) => {
       const count = projects.filter((p) => p.state === i).length
-      return `<button class="seg" data-filter="${i}" aria-pressed="${filter === i}" title="筛选${s}项目" style="--tone:${colorState[i]}">
-      <b>${count}</b><span><i class="dot"></i>${s}</span></button>`
+      return `<button class="seg row" data-filter="${i}" aria-pressed="${filter === i}" title="筛选${s}项目" style="--tone:${colorState[i]}">
+      <i class="dot"></i>${s}<b class="number">${count}</b></button>`
     })
     .join('')
-  const rows = projects
-    .map((p, i) => ({ p, i }))
-    .sort((a, b) => b.p[key] - a.p[key])
-    .filter(({ p }) => filter === -1 || p.state === filter)
-    .map(
-      ({ p, i }) => `
-    <button class="barrow" data-proj="${i}" style="--p:${p.c}">
-      <span class="row">${icon(p.ico, 19)}${esc(p.name)}</span>
-      <div class="track"><div class="fill" style="width:${pct(p[key] / total)}"></div></div>
-      <span class="number">${fmt(p[key])}</span><span class="number muted">${pct(p[key] / total)}</span>${icon('next', 16)}
-    </button>`,
+
+  function rows() {
+    return (
+      projects
+        .map((p, i) => ({ p, i }))
+        .filter(({ p }) => filter === -1 || p.state === filter)
+        .sort(({ p: a }, { p: b }) => (order === 'usage' ? b[key] - a[key] : a.state - b.state))
+        .map(
+          ({
+            p,
+            i,
+          }) => `<button class="barrow" data-proj="${i}" style="--p:${p.c};--tone:${colorState[p.state]}">
+        <span class="row tileTop"><span class="projIcon">${icon(p.ico, 22)}</span><b>${esc(p.name)}</b>${icon('arrow2', 19)}</span>
+        <span class="tileFocus">${esc(nextTask(p, i))}</span>
+        <span class="row tileState"><i class="dot"></i>${states[p.state]}</span>
+        <span class="tileUsage row sb"><span><b class="number">${fmt(p[key])}</b> Token</span><span class="number">${pct(p[key] / total)}</span></span>
+        <span class="usageTrack"><i style="width:${pct(p[key] / total)}"></i></span>
+      </button>`,
+        )
+        .join('') || '<p class="muted">该状态下没有项目</p>'
     )
-    .join('')
-  main.innerHTML = `<div class="hdr sb overviewHeader">
-      <div class="heading"><h1>项目总览</h1></div>
-      <div class="row"><span class="rangeLabel row">${icon('calendar', 18)} ${dates(week)}</span>
-        <div class="period" role="group" aria-label="统计范围">
-        <button aria-pressed="${!week}" data-time="0">今日</button>
-        <button aria-pressed="${week}" data-time="1">近 7 天</button></div>
-      </div></div>
-    <div id="dash">
-      <section class="surface panel trend usage">
-        <div class="row sb"><h2>Token 消耗</h2>
+  }
+
+  main.innerHTML = `<div id="dash">
+    <section class="usage">
+      <div class="row sb usageHead">
+        <h1 class="row">${icon('pulse', 25)}Token 消耗</h1>
+        <div class="row">
+          <div class="period" role="group" aria-label="统计范围" title="${dates(week)}">
+            <button aria-pressed="${!week}" data-time="0">今日</button>
+            <button aria-pressed="${week}" data-time="1">近 7 天</button></div>
           <div class="chartModes row" role="group" aria-label="图表类型">
-          <button data-chart="line" title="折线图" aria-label="折线图">${icon('activity', 20)}</button>
-          <button data-chart="bars" title="柱状图" aria-label="柱状图">${icon('chart', 20)}</button>
-          </div></div>
-        <div class="topnums">
-          <div class="big number">${fmt(total)}</div>
-          <div class="keys row">
-            <span class="key"><i class="dot"></i>输入 <b>${fmt(input)}</b></span>
-            <span class="key"><i class="dot"></i>输出 <b>${fmt(output)}</b></span>
+            <button data-chart="line" title="折线图" aria-label="折线图">${icon('activity', 20)}</button>
+            <button data-chart="bars" title="柱状图" aria-label="柱状图">${icon('chart', 20)}</button>
           </div>
         </div>
-        <div id="plot" role="slider" tabindex="0" aria-label="分时 Token 消耗" aria-valuemin="1"></div>
-      </section>
-      <section class="surface statusCard">
-        <div class="stateArt">${horizon()}</div>
-        <div class="statusTitle"><h2>项目状态</h2><strong class="number">${projects.length}</strong><span>个项目</span></div>
-        <button type="button" class="showArt" data-act="backdrop" aria-label="查看壁纸" title="查看壁纸">${icon('expand', 19)}</button>
-        <div class="statRow">${segments}</div>
-      </section>
-      <section class="surface panel distribution">
-        <div class="row sb"><h2>各项目用量</h2>
-          ${filter === -1 ? '<span class="caption">Token / 占比</span>' : `<button class="chip" data-filter="${filter}">${states[filter]} ${icon('x', 16)}</button>`}
+      </div>
+      <div class="topnums row">
+        <div class="big number">${fmt(total)}</div>
+        <div class="budget" title="${week ? '7 天' : '当日'}预算 ¥ ${limit.toFixed(2)}，剩余 ¥ ${(limit - amount).toFixed(2)}">
+          <div class="row">预估费用 <b class="number">¥ ${amount.toFixed(2)}</b></div>
+          <div class="row"><span class="budgetMeter"><i style="width:${pct(amount / limit)}"></i></span>预算 ${Math.round((100 * amount) / limit)}%</div>
         </div>
-        <div class="barrows">${rows || '<p class="muted small">该状态下没有项目</p>'}</div>
-      </section>
-      <section class="surface panel cost">
-        <h2>预估费用</h2>
-        <div class="budgetMain row sb">
-          <div class="big number"><small>¥</small> ${amount.toFixed(2)}</div>
-          ${gauge(amount / limit)}
+      </div>
+      <div class="keys row">
+        <span class="key"><i></i>输入 <b>${fmt(input)}</b></span>
+        <span class="key"><i></i>输出 <b>${fmt(output)}</b></span>
+      </div>
+      <div id="plot" role="slider" tabindex="0" aria-label="分时 Token 消耗" aria-valuemin="1"></div>
+    </section>
+    ${dial(done, max, icon)}
+    <section class="distribution">
+      <div class="row sb">
+        <div class="row"><h2>项目动态</h2>
+          <div class="row statusFilters" role="group" aria-label="按项目状态筛选">
+            <button data-filter="-1" class="row" aria-pressed="${filter === -1}">全部 <b class="number">${projects.length}</b></button>${segments}
+          </div>
         </div>
-        <div class="budgetInfo row sb">
-          <span>${week ? '7 天预算' : '当日预算'} <b>¥ ${limit.toFixed(2)}</b></span>
-          <span>剩余 <b>¥ ${(limit - amount).toFixed(2)}</b></span>
-        </div>
-      </section>
-    </div>`
+        <button type="button" id="sortUsage" class="row" title="切换项目排序" aria-pressed="${order === 'usage'}"></button>
+      </div>
+      <div class="barrows">${rows()}</div>
+    </section>
+  </div>`
+  const sort = main.querySelector('#sortUsage')
+  function reportSort() {
+    sort.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18M3 12h12M3 19h6"/></svg>${order === 'usage' ? '按用量排序' : '按状态排序'}`
+    sort.setAttribute('aria-pressed', String(order === 'usage'))
+  }
+  sort.onclick = () => {
+    order = order === 'usage' ? 'state' : 'usage'
+    reportSort()
+    main.querySelector('.barrows').innerHTML = rows()
+  }
+  reportSort()
   const art = document.getElementById('mo-art')
   if (art) {
     // Retain a single element when changing periods or resizing the desktop.
@@ -125,7 +167,7 @@ export function sampleOverview(main, { projects, week, filter, states, colorStat
       cover.draggable = false
       cover.src = art.src
     }
-    main.querySelector('.stateArt').append(cover)
+    main.querySelector('.showArt').prepend(cover)
   }
   const plot = main.querySelector('#plot')
   const controls = main.querySelectorAll('[data-chart]')
@@ -172,11 +214,11 @@ function renderPlot(chart, input, output, week) {
     step = (right - left) / n
   const x = (i) => left + (i + 0.5) * step,
     y = (v) => base - ((base - 12) * v) / limit
-  const color = ['#8faeff', '#65d7cb']
+  const color = ['#68f3d6', '#8ba7ff']
   let grid = ''
   for (let k = 0; k <= 3; k++) {
     const value = (k * limit) / 3
-    grid += `<path d="M${left} ${y(value)}H${right}" stroke="#b6c9ed" stroke-opacity="${k ? 0.13 : 0.18}" stroke-dasharray="${k ? '3 5' : 'none'}"/>
+    grid += `<path d="M${left} ${y(value)}H${right}" stroke="#b6c9ed" stroke-opacity="${k ? 0.15 : 0.21}" stroke-dasharray="${k ? '3 5' : 'none'}"/>
       <text x="39" y="${y(value) + 5}" text-anchor="end">${k ? value / 1000 + 'k' : 0}</text>`
   }
   for (let k = 0; k <= (week ? 6 : 18); k += week ? 1 : 3) {
@@ -202,9 +244,10 @@ function renderPlot(chart, input, output, week) {
     const end = x(n - 1),
       last = y(data[n - 1])
     return `<defs><linearGradient id="${id}" x2="0" y2="1">
-      <stop stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity=".012"/></linearGradient></defs>
+      <stop stop-color="${c}" stop-opacity=".32"/><stop offset="1" stop-color="${c}" stop-opacity=".008"/></linearGradient></defs>
       <path d="${path}L${end} ${base}H${x(0)}Z" fill="url(#${id})"/>
-      <path d="${path}" stroke="${c}" stroke-width="2.9" stroke-linecap="round" fill="none"/>
+      <path d="${path}" stroke="${c}" stroke-width="10" opacity=".055" fill="none"/>
+      <path d="${path}" stroke="${c}" stroke-width="3" stroke-linecap="round" fill="none"/>
       <circle cx="${end}" cy="${last}" r="9" fill="${c}" opacity=".16"/>
       <circle cx="${end}" cy="${last}" r="4" fill="${c}"/>`
   }

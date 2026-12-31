@@ -129,7 +129,11 @@ async function run() {
       title: 'write',
       detail:
         '将在工作区写入会议准备清单。\n' +
-        JSON.stringify({ path: '会议准备清单.md', content: '周一整理资料，周二确认议题。' }, null, 2),
+        JSON.stringify(
+          { path: '会议准备清单.md', content: '周一整理资料，周二确认议题。' },
+          null,
+          2,
+        ),
     })
     await $('#mo-open').click()
     state.approvals = [card()]
@@ -138,6 +142,17 @@ async function run() {
     await $('#mo-alert').click()
     assert.equal(await $('#mo-view').isVisible(), false)
     assert.equal(calls.length, 2)
+    assert.ok(
+      await page.evaluate(() => {
+        const box = (s) => document.querySelector(s).getBoundingClientRect()
+        const badge = box('#mo-alert')
+        return (
+          badge.left > box('#lookup').right &&
+          badge.right < box('#desk-date').left &&
+          badge.bottom < box('#work').top
+        )
+      }),
+    )
     await action('reviewApproval')
     await $('.sync-request').waitFor()
     assert.equal(await $('.sync-request').innerText(), state.approvals[0].detail)
@@ -226,7 +241,8 @@ async function run() {
     // the current one would bounce between two pending requests forever.
     const catalog = ['任务甲', '已归档', '任务乙', '任务丙']
     const pending = new Map([catalog[0], catalog[2], catalog[3]].map((name) => [name, card()]))
-    host.list = () => catalog.map((id, i) => ({ id, stamp: '1', modified: 1700000000000 - i * 1000 }))
+    host.list = () =>
+      catalog.map((id, i) => ({ id, stamp: '1', modified: 1700000000000 - i * 1000 }))
     host.history = (id) => {
       const [header, ...events] = fixture(id).split('\n').map(JSON.parse)
       return { header: { ...header, id }, events, partial: false }

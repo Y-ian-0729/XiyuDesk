@@ -1,5 +1,14 @@
+import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { sampleOverview } from './overview.js'
-import { live, setup, createProject, liveComposer, sendLive, endProject, liveGraph } from './live.js'
+import {
+  live,
+  setup,
+  createProject,
+  liveComposer,
+  sendLive,
+  endProject,
+  liveGraph,
+} from './live.js'
 import { liveDashboard } from './live-dashboard.js'
 import { sampleWorkspace } from './examples.js'
 import {
@@ -21,7 +30,7 @@ import {
 } from './mirror.js'
 import { createBackdrop } from './ambient.js'
 import { createDesktop, background } from './desktop.js'
-import { openMusic } from './music.js'
+import { openMusic, mountPlayer } from './music.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
 const $ = (s) => document.querySelector(s),
   root = $('#desktop'),
@@ -39,9 +48,15 @@ function resize() {
 addEventListener('resize', resize)
 resize()
 const icons = {
+  sidebar: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16',
+  orbit: 'M2 17H22M5 21H19M4 14A8 8 0 0 1 20 14M12 3V1',
+  skip: 'M6 5l10 7-10 7zM18 5v14',
+  pause: 'M8 6v12m8-12v12',
+  importLog: 'M3 14v4q0 2 2 2h14q2 0 2-2v-4M12 3v12M7 10l5 5 5-5',
   calendar:
     'M7 3v4m10-4v4M3 10h18M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z',
-  expand: 'M4 10V5a1 1 0 0 1 1-1h5m4 0h5a1 1 0 0 1 1 1v5M4 14v5a1 1 0 0 0 1 1h5m4 0h5a1 1 0 0 0 1-1v-5',
+  expand:
+    'M4 10V5a1 1 0 0 1 1-1h5m4 0h5a1 1 0 0 1 1 1v5M4 14v5a1 1 0 0 0 1 1h5m4 0h5a1 1 0 0 0 1-1v-5',
   pulse: 'M2 12h5l3-8 4 16 3-8h5',
   activity: 'M3 5v14h18M6 15l4-5 4 3 6-7',
   copy: 'M9 9h11v12H9z M5 15H3V3h12v2',
@@ -92,23 +107,13 @@ const icon = (k, s = 20, sw = 1.8) =>
   '"><path d="' +
   icons[k] +
   '"/></svg>'
-const mark = (w = 45) =>
-  '<svg width="' +
-  w +
-  '" height="' +
-  Math.round(w * 0.87) +
-  '" viewBox="0 0 46 40" fill="none" aria-hidden="true">' +
-  ['#cddcff', '#93b6ff', '#9286fa']
-    .map(
-      (cl, i) =>
-        '<path stroke="' +
-        cl +
-        '" stroke-width="4.5" stroke-linecap="round" d="M3 ' +
-        (16 + i * 9) +
-        'c12 0 11-11 23-11 7 0 8 5 17 5"/>',
-    )
-    .join('') +
-  '</svg>'
+const mark = (
+  w = 45,
+) => `<svg width="${w}" height="${w}" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+  <path d="M6 27a18 18 0 0 1 34-11C30 8 22 28 6 27Z" fill="#96f9ed"/>
+  <path d="M2 31c20 2 30-25 44-9-19-4-25 26-44 9Z" fill="#44dacb"/>
+  <path d="M10 37c14 6 23-16 32-11a18 18 0 0 1-32 11" fill="#698fff"/>
+  </svg>`
 const fmt = (n) => n.toLocaleString('en-US'),
   esc = (s) =>
     String(s)
@@ -117,9 +122,9 @@ const fmt = (n) => n.toLocaleString('en-US'),
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;'),
   dot = (c) => '<i class="dot" style="color:' + c + '"></i>',
-  hue = ['#91b9ff', '#f1bc8b', '#b0a0fd', '#70d6bf']
+  hue = ['#71e3d4', '#f8bb83', '#99a9ff', '#8bcafa']
 const states = ['待处理', '执行中', '已完成'],
-  colorState = ['#f5bd81', '#93baff', '#6eddbd']
+  colorState = ['#ffbd78', '#92adff', '#5ee4c4']
 let current = -1,
   week = false,
   filter = -1,
@@ -192,35 +197,36 @@ const steps = (d, m, c) =>
       '">' +
       Array.from({ length: m }, (_, i) => '<i class="' + (i < d ? 'ok' : '') + '"></i>').join('') +
       '</div>'
+const mast = $('#mast')
+mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工作台</span>
+    <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
+  <div id="lookup"></div>
+  <div class="row mast-end">
+    <span id="desk-date"></span><span id="desk-clock" class="time number"></span>
+    <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button></div>`
+
+function rail(compact) {
+  root.classList.toggle('compact', compact)
+  const toggle = $('#rail-toggle')
+  toggle.title = compact ? '展开项目栏' : '收起项目栏'
+  toggle.setAttribute('aria-label', toggle.title)
+  toggle.setAttribute('aria-expanded', String(!compact))
+  if (current < 0) dashboard()
+}
+
 function renderSide() {
-  side.innerHTML =
-    '<div class="brand row">' +
-    mark(36) +
-    '<b>汐屿</b><span>DSH 工作台</span></div><button class="nav ' +
-    (current === -1 ? 'chosen' : '') +
-    '" data-act="home" ' +
-    (current === -1 ? 'aria-current="page"' : '') +
-    '>' +
-    icon('home', 21) +
-    '项目总览</button><div class="row group">我的项目 <span class="number">' +
-    projects.length +
-    '</span><i class="grow"></i>' +
-    (isLive()
-      ? '<button data-act="newLive" class="chip import">' +
-        icon('plus', 15) +
-        '新建</button><button data-act="import" class="chip import">导入</button>'
-      : '<button data-act="import" class="chip import" title="导入 DSH 导出包">' +
-        icon('plus', 15) +
-        '导入</button>') +
-    '<button data-act="search" class="iconBtn" aria-label="搜索项目" title="搜索项目 (Ctrl + K)" aria-keyshortcuts="Control+k">' +
-    icon(searchOn ? 'x' : 'search', 19) +
-    '</button></div>' +
-    (searchOn
-      ? '<input aria-label="输入项目关键词" type="search" placeholder="搜索项目" value="' +
-        esc(query) +
-        '" id="find">'
-      : '') +
-    '<div id="plist"></div><div id="sideFooter"></div>'
+  $('#lookup').innerHTML = searchOn
+    ? `<div class="row">${icon('search', 19)}
+      <input aria-label="输入项目关键词" type="search" placeholder="搜索项目" value="${esc(query)}" id="find" autocomplete="off">
+      <button class="iconBtn" data-act="search" aria-label="关闭搜索">${icon('x', 17)}</button></div>`
+    : `<button data-act="search" class="row" aria-label="搜索项目" aria-keyshortcuts="Control+k">${icon('search', 19)}搜索项目<kbd>Ctrl K</kbd></button>`
+  side.innerHTML = `<button class="nav ${current === -1 ? 'chosen' : ''}" data-act="home"
+    ${current === -1 ? 'aria-current="page"' : ''} title="项目总览" aria-label="项目总览">
+    ${icon('home', 22)}<span>项目总览</span></button>
+    <div class="row group">${isMirror() ? '我的会话' : '我的项目'}<span class="number">${projects.length}</span><i class="grow"></i>
+    ${isLive() ? '<button data-act="newLive" class="chip import" title="新建实时项目">' + icon('plus', 15) + '新建</button>' : ''}
+    <button data-act="import" class="chip import" title="导入 DSH 导出包">${icon('importLog', 17)}导入</button></div>
+    <div id="plist"></div><div id="sideFooter"></div>`
   renderList()
 }
 function renderList() {
@@ -232,32 +238,23 @@ function renderList() {
     )
       return
     const badge = controlBadge(p) ?? p
-    rows +=
-      '<button data-proj="' +
-      i +
-      '" style="--p:' +
-      p.c +
-      '" class="proj ' +
-      (i === current ? 'chosen' : '') +
-      '" ' +
-      (current === i ? 'aria-current="page"' : '') +
-      '><span class="projIcon">' +
-      icon(p.ico, 21) +
-      '</span><div><div class="projTop sb"><span class="name">' +
-      esc(p.name) +
-      '</span><span class="frac number">' +
-      p.done +
-      ' / ' +
-      p.max +
-      '</span></div><div class="status" style="color:' +
-      colorState[badge.state] +
-      '">' +
-      dot(colorState[badge.state]) +
-      esc(badge.status ?? states[badge.state]) +
-      (p.draft ? '<span class="muted"> · 有草稿</span>' : '') +
-      '</div>' +
-      steps(p.done, p.max, p.c) +
-      '</div></button>'
+    const status = badge.status ?? states[badge.state]
+    const ratio = p.max ? Math.min(100, Math.round((100 * p.done) / p.max)) : 0
+    const label = esc(
+      p.name + ' · ' + status + ' · ' + p.done + ' / ' + p.max + (p.draft ? ' · 有草稿' : ''),
+    )
+    rows += `<button data-proj="${i}" style="--p:${p.c}" class="proj ${i === current ? 'chosen' : ''}"
+      title="${label}" aria-label="${label}" ${current === i ? 'aria-current="page"' : ''}>
+      <span class="projIcon">${icon(p.ico, 20)}
+        <svg viewBox="0 0 50 50" aria-hidden="true" fill="none" stroke-width="2.3">
+          <circle cx="25" cy="25" r="22.5" stroke="#c6e8ff22"/>
+          <circle cx="25" cy="25" r="22.5" stroke="currentColor" stroke-linecap="round"
+            transform="rotate(-90 25 25)" pathLength="100" stroke-dasharray="${ratio} 100"/>
+        </svg>
+      </span><div><div class="projTop sb"><span class="name">${esc(p.name)}</span></div>
+        <div class="status" style="color:${colorState[badge.state]}">${dot(colorState[badge.state])}${esc(status)}
+        ${p.draft ? '<span class="muted">· 草稿</span>' : ''}
+        <span class="frac number">${p.done} / ${p.max}</span></div></div></button>`
   })
   $('#plist').innerHTML =
     rows ||
@@ -319,105 +316,13 @@ function dashboard() {
 function nodeGraph(p, i) {
   if (p.live && !p.max)
     return (
-      '<div class="live-first">' + icon('flow', 31) + '发送消息后，每轮对话将成为一个流程节点。</div>'
+      '<div class="live-first">' +
+      icon('flow', 31) +
+      '发送消息后，每轮对话将成为一个流程节点。</div>'
     )
   if (p.synced && !p.nodes.length) return '<div class="live-first">正在读取本机会话…</div>'
   if (p.live || p.synced) return liveGraph(p, icon, esc, fmt, colorState)
-  const nodes = graphData(p, i),
-    fork = !p.recorded && i === 0
-  const xy = fork
-    ? [
-        [8, 50],
-        [30, 50],
-        [59, 25],
-        [59, 75],
-        [92, 50],
-      ]
-    : nodes.map((n, j) => [nodes.length === 1 ? 50 : 11 + (78 * j) / (nodes.length - 1), 50])
-  const edges = fork
-    ? [
-        [0, 1],
-        [1, 2],
-        [1, 3],
-        [2, 4],
-        [3, 4],
-      ]
-    : nodes.slice(1).map((n, j) => [j, j + 1])
-  let lines = '',
-    btns = ''
-  const colors = [...colorState, '#91a8c7']
-  edges.forEach(([u, v]) => {
-    let from = xy[u],
-      to = xy[v],
-      forkIn = fork && u === 1,
-      join = fork && v === 4
-    // Half-widths in the 1000-unit viewBox match the 14.5% and 24% cards.
-    const x = from[0] * 10 + (join ? 121 : 73),
-      y = from[1] * 2.14,
-      a = to[0] * 10 - (forkIn ? 126 : 77),
-      b = to[1] * 2.14
-    let mid = (x + a) / 2,
-      route = 'M' + x + ' ' + y + ' C' + mid + ' ' + y + ' ' + mid + ' ' + b + ' ' + a + ' ' + b
-    let state = nodes[v][2],
-      cl = colors[state]
-    lines +=
-      '<g stroke="' +
-      cl +
-      '" stroke-width="2.1" opacity="' +
-      (state === 3 ? 0.76 : 1) +
-      '" fill="none" stroke-linecap="round"><path d="' +
-      route +
-      '" ' +
-      (state === 3 ? 'stroke-dasharray="5 7"' : '') +
-      '/>' +
-      (state !== 3 ? '<path d="' + route + '" opacity=".09" stroke-width="9"/>' : '') +
-      (state === 0 || state === 1
-        ? '<path class="moving" d="' + route + '" stroke="#f8fcff" stroke-width="3.3"/>'
-        : '') +
-      '<path d="M' +
-      (a - 8) +
-      ' ' +
-      (b - 5) +
-      ' l7 5-7 5"/></g>'
-  })
-  nodes.forEach(([title, s, state, note], j) => {
-    let br = fork && (j === 2 || j === 3),
-      cl = colors[state]
-    btns +=
-      '<button type="button" class="node ' +
-      (br ? 'branch ' : '') +
-      (p.focus === j ? 'picked' : '') +
-      '" style="--n:' +
-      cl +
-      ';left:' +
-      xy[j][0] +
-      '%;top:' +
-      xy[j][1] +
-      '%" data-node="' +
-      j +
-      '" aria-pressed="' +
-      (p.focus === j) +
-      '"><span class="face">' +
-      icon(s, br ? 23 : 28) +
-      (br
-        ? ''
-        : '<span class="tick">' +
-          icon(['clock', 'wave', 'check', 'lock'][state], 14, 2.5) +
-          '</span>') +
-      '</span><span class="col" style="gap:3px"><strong>' +
-      title +
-      '</strong><small>' +
-      note +
-      '</small></span>' +
-      (br ? '<span class="go">' + icon('next', 16) + '</span>' : '') +
-      '</button>'
-  })
-  return (
-    '<svg class="edges" viewBox="0 0 1000 214" preserveAspectRatio="none" aria-hidden="true">' +
-    lines +
-    '</svg>' +
-    btns
-  )
+  return flowGraph(graphData(p, i), p.focus, !p.recorded && i === 0, icon, esc)
 }
 function summary(p, i) {
   const data = content[i],
@@ -452,7 +357,8 @@ function summary(p, i) {
   if (!hasNode)
     actions += [...data.files, ...(p.rev ? [data.result] : [])]
       .map(
-        (f, k) => '<button class="chip" data-file="' + k + '">' + icon('doc', 16) + f[0] + '</button>',
+        (f, k) =>
+          '<button class="chip" data-file="' + k + '">' + icon('doc', 16) + f[0] + '</button>',
       )
       .join('')
   return (
@@ -705,7 +611,11 @@ function drawLine(e, idx, p, i) {
   const ref =
     step < 0
       ? ''
-      : '<button class="stepLink" data-ref="' + idx + '">' + icon('pen', 16) + '针对这一步提问</button>'
+      : '<button class="stepLink" data-ref="' +
+        idx +
+        '">' +
+        icon('pen', 16) +
+        '针对这一步提问</button>'
   const sample =
     critical && !p.rev
       ? '<button data-act="sample" class="stepLink" style="color:var(--orange)">' +
@@ -778,7 +688,9 @@ function visibleMessages(i, p) {
     if (
       (p.category === 1 && proc) ||
       (p.category === 2 && !proc) ||
-      (p.category === 3 && !p.recorded && !(kind === 'write' || kind === 'diff' || kind === 'answer'))
+      (p.category === 3 &&
+        !p.recorded &&
+        !(kind === 'write' || kind === 'diff' || kind === 'answer'))
     )
       return
     const values = [
@@ -877,7 +789,17 @@ function renderConversation(p, i) {
       icon('x', 17) +
       '</button></div>'
     : ''
-  const ask = p.recorded ? null : p.rev && i < 2 ? null : i === 0 ? 3 : i === 1 ? 2 : i === 2 ? 2 : null
+  const ask = p.recorded
+    ? null
+    : p.rev && i < 2
+      ? null
+      : i === 0
+        ? 3
+        : i === 1
+          ? 2
+          : i === 2
+            ? 2
+            : null
   let hint = p.recorded
     ? '最新消息'
     : ask === null
@@ -922,6 +844,7 @@ function renderConversation(p, i) {
     hint +
     icon('next', 14) +
     '</button></div>' +
+    (full ? '' : stepDirectory(graphData(p, i), sessions[i], p.recorded, esc, icon)) +
     composer(p, true) +
     '</section>'
   )
@@ -951,6 +874,7 @@ function project() {
         nodeGraph(p, i) +
         '</div></section><section class="surface result">' +
         summary(p, i) +
+        activityPreview(sessions[i], p.focus, progressNames, icon, esc) +
         '</section>' +
         composer(p, false) +
         '</div>')
@@ -989,6 +913,13 @@ function eventActions(d, button) {
     p.category = +d.cat
     p.threadTop = null
     project()
+    return true
+  }
+  if (d.jumpmark !== undefined) {
+    const row = +d.jumpmark
+    if (progressNames[sessions[i][row][1]]) p.open.add(row)
+    switchView('detail', row)
+    $('#log8').focus({ preventScroll: true })
     return true
   }
   if (d.jumpstep !== undefined) {
@@ -1082,6 +1013,7 @@ function navigate(i) {
   searchOn = false
   pop.innerHTML = ''
   renderSide()
+  if (i >= 0) $('#plist [aria-current]')?.scrollIntoView({ block: 'nearest' })
   root.classList.remove('reading')
   if (i < 0) dashboard()
   else project()
@@ -1155,7 +1087,11 @@ function send() {
     }
   }
   let answer = custom
-    ? '已在本次演示中记下「' + (step || p.name) + '」的补充要求：' + text + '\n未连接 DSH，未执行任务。'
+    ? '已在本次演示中记下「' +
+      (step || p.name) +
+      '」的补充要求：' +
+      text +
+      '\n未连接 DSH，未执行任务。'
     : data.answer
   const turn = { text, answer, step, custom, node: p.focus, model: p.model, mode: p.mode }
   p.log.push(turn)
@@ -1215,7 +1151,8 @@ function showOptions(which, p) {
           (v === p[which] ? icon('check') : '') +
           '</button>',
       )
-      .join('') + '<div class="muted small" style="padding:10px 14px">仅用于本项目的界面演示。</div>',
+      .join('') +
+      '<div class="muted small" style="padding:10px 14px">仅用于本项目的界面演示。</div>',
   )
 }
 const desktopTools = createDesktop({
@@ -1244,8 +1181,14 @@ const backdrop = createBackdrop({
 })
 function updateTime() {
   const now = new Date()
-  $('#desk-date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
-  $('#desk-clock').textContent = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  $('#desk-date').textContent =
+    now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) +
+    '　' +
+    now.toLocaleDateString('zh-CN', { weekday: 'short' })
+  $('#desk-clock').textContent = now.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 }
 setInterval(updateTime, 15000)
 function dock() {
@@ -1266,7 +1209,8 @@ function dock() {
     (!isMirror() && following() ? ' · DSH 同步中' : '') +
     '</span></div><div id="dock" class="row">' +
     desktopTools.dockHTML() +
-    '</div><div class="row" style="gap:14px"><button id="mo-open" data-act="backdrop" title="壁纸与海境设置"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2 17H22M5 21H19M4 14A8 8 0 0 1 20 14"/></svg>壁纸</button><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
+    '</div><div id="miniMusic" class="row"></div>'
+  mountPlayer($('#miniMusic'), icon, () => openMusic(modal))
   updateTime()
   backdrop.footer()
   backdrop.waiting(pendingReviews().length)
@@ -1397,11 +1341,15 @@ function act(key) {
     case 'close':
       dismiss()
       break
+    case 'rail':
+      return rail(!root.classList.contains('compact'))
     case 'search':
+      if (!searchOn && root.classList.contains('compact')) rail(false)
       searchOn = !searchOn
       query = ''
       renderSide()
       if (searchOn) $('#find').focus()
+      else $('#lookup button').focus()
       break
     case 'clear':
       query = ''
@@ -1490,6 +1438,7 @@ root.addEventListener('click', (e) => {
   if (d.node !== undefined) {
     p.focus = p.focus === +d.node ? -1 : +d.node
     project()
+    main.querySelector('[data-node="' + d.node + '"]')?.focus({ preventScroll: true })
     return
   }
   if (d.file !== undefined) {

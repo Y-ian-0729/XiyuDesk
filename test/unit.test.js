@@ -80,6 +80,9 @@ test('only allowlisted static GET and HEAD requests reach the loopback app', asy
     ['ambient.js', 'text/javascript'],
     ['ambient.css', 'text/css'],
     ['overview.js', 'text/javascript'],
+    ['project-view.js', 'text/javascript'],
+    ['orbit.css', 'text/css'],
+    ['horizon.css', 'text/css'],
     ['project-polish.css', 'text/css'],
   ]) {
     const asset = await fetch(base + '/' + file)
