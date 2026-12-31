@@ -3,16 +3,22 @@ import { randomBytes } from 'node:crypto'
 import { sessionMirror } from './mirror.js'
 import { liveApi } from './live.js'
 import { routes } from './assets.js'
+import { mediaService } from './media.js'
 
 export function createWorkbench(options = {}) {
   const nonce = options.live ? randomBytes(32).toString('hex') : null
   const api = nonce ? liveApi(nonce, options.live) : null
   const mirror = options.desktopToken && options.sync ? sessionMirror(options.sync) : null
-  const app = routes('/', nonce, options.desktopToken, !!mirror)
+  const media = options.desktopToken && options.media ? mediaService(options.media) : null
+  const app = routes('/', nonce, options.desktopToken, !!mirror, !!media)
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)
       res.end()
+      return
+    }
+    if (media && req.url === '/api/media') {
+      media(req, res).catch(() => res.destroy())
       return
     }
     if (mirror && ['/api/sessions/sync', '/api/sessions/end', '/api/sessions/act'].includes(req.url)) {

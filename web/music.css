@@ -278,8 +278,17 @@
 #music-player .music-list button:focus-visible {
   outline-offset: -3px;
 }
-#music-player .music-hint {
+#music-player .music-save {
   border-top: 1px solid var(--hair);
   padding-top: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#music-player .music-hint {
   margin: 0;
+}
+#music-player .music-retry {
+  font-size: 15px;
+  color: var(--mint);
 }

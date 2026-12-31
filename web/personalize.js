@@ -1,15 +1,104 @@
 import { palettes, presets, slots, shareCode, readCode } from './workspace.js'
+import { mediaStore } from './media.js'
 
-// A photo chosen in the inspector is a temporary layer, never part of a
-// profile code, localStorage or the host preference file.
+// Photo files live in their own per-profile media slots. They never become
+// part of the JSON preferences or the appearance code. Only the visible slot
+// keeps a decoded image. The file remains available for undo after import.
 const photos = new Map()
-function showPhoto(slot) {
-  const next = photos.get(slot)
-  const prev = document.getElementById('local-scene')
-  if (next === prev) return
-  prev?.remove()
-  if (next) document.getElementById('ambient').before(next)
+const revisions = [0, 0, 0]
+const photoStates = new Map()
+let activePhoto
+let ready
+let report
+
+function updatePhotoState(slot, state) {
+  photoStates.set(slot, state)
+  if (slot === activePhoto)
+    document.getElementById('studio')?.dispatchEvent(new Event('photo-state'))
 }
+
+function showPhoto(slot) {
+  if (activePhoto !== slot) {
+    const previous = photos.get(activePhoto)
+    if (previous) previous.image = null
+    activePhoto = slot
+  }
+  const record = photos.get(slot)
+  const previous = document.getElementById('local-scene')
+  if (previous && previous !== record?.image) previous.remove()
+  if (!record) return
+  if (record.image) {
+    if (!record.image.isConnected) document.getElementById('ambient').before(record.image)
+    return
+  }
+  if (record.loading || record.broken) return
+  record.loading = true
+  decodePhoto(record.file).then(
+    ({ image }) => {
+      record.loading = false
+      if (activePhoto !== slot || photos.get(slot) !== record) return
+      record.image = image
+      showPhoto(slot)
+    },
+    () => {
+      record.loading = false
+      if (photos.get(slot) !== record) return
+      record.broken = true
+      updatePhotoState(slot, 'broken')
+      if (slot === activePhoto) report?.('背景图片已损坏，请在个性化中移除或重新选择。')
+    },
+  )
+}
+
+export function restorePhotos(prefs, notify) {
+  report = notify
+  ready ??= Promise.all(
+    slots.map(async (_, slot) => {
+      try {
+        const item = (await mediaStore.read('wall' + slot))?.files[0]
+        if (revisions[slot]) return
+        if (!item) return updatePhotoState(slot, 'empty')
+        const file = await mediaStore.file('wall' + slot, item.id)
+        if (revisions[slot]) return
+        photos.set(slot, { file, id: item.id })
+        if (prefs.state.active === slot) showPhoto(slot)
+        updatePhotoState(slot, 'saved')
+      } catch {
+        if (!revisions[slot]) updatePhotoState(slot, 'broken')
+      }
+    }),
+  )
+  return ready
+}
+
+function changePhoto(slot, record) {
+  const state = photoStates.get(slot)
+  if (!record && !photos.has(slot) && (state === 'empty' || state === 'removing')) return
+  const revision = ++revisions[slot]
+  const files = []
+  if (record) {
+    const { id, file } = record
+    files.push({ id, file, name: file.name, type: file.type, size: file.size })
+    photos.set(slot, record)
+  } else photos.delete(slot)
+  showPhoto(slot)
+  updatePhotoState(slot, record ? 'saving' : 'removing')
+  mediaStore.write('wall' + slot, { files, index: 0, position: 0 }).then(
+    () => {
+      if (revision === revisions[slot]) updatePhotoState(slot, record ? 'saved' : 'empty')
+    },
+    () => {
+      if (revision !== revisions[slot]) return
+      updatePhotoState(slot, record ? 'failed' : 'removeFailed')
+      report?.(
+        record
+          ? '未能保存背景图片，本次调整仅在当前页面有效。'
+          : '未能移除本机保存的图片，请重试。',
+      )
+    },
+  )
+}
+
 async function decodePhoto(file) {
   if (!file || file.size > 8 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type))
     throw new Error('请选择 8 MB 以内的静态 PNG 或 JPEG 图片。')
@@ -28,6 +117,10 @@ async function decodePhoto(file) {
     }
   } else if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255)
     throw new Error('JPEG 文件无效。')
+  // Hold immutable bytes after a selection. A later profile switch or undo
+  // must not depend on the original file remaining at its old path.
+  const name = file.type === 'image/png' ? 'wallpaper.png' : 'wallpaper.jpg'
+  const copy = new File([bytes], name, { type: file.type })
   const image = new Image()
   image.id = 'local-scene'
   image.alt = ''
@@ -35,12 +128,12 @@ async function decodePhoto(file) {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
     reader.onerror = () => reject(new Error('读取图片失败'))
-    reader.readAsDataURL(file)
+    reader.readAsDataURL(copy)
   })
   await image.decode()
   if (image.naturalWidth * image.naturalHeight > 20000000)
     throw new Error('请使用 2000 万像素以内的图片。')
-  return image
+  return { image, file: copy }
 }
 
 export function applyAppearance(prefs) {
@@ -87,9 +180,12 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       ['ink', '纯色'],
     ]
     const local = photos.has(prefs.state.active)
-    return `<h3 class="row sb">桌面背景<button class="photoChoose row" id="choosePhoto" title="选择 8 MB 以内的 JPEG 或 PNG，仅本次使用">${icon('plus', 16)}${local ? '更换图片' : '本地图片'}</button></h3>
+    const free = ['home', 'live', 'welcome'].some(
+      (key) => Object.keys(p.frames?.[key] || {}).length,
+    )
+    return `<h3 class="row sb">桌面背景<button class="photoChoose row" id="choosePhoto" title="选择 8 MB 以内的 JPEG 或 PNG，图片将随当前方案保存在本机">${icon('plus', 16)}${local ? '更换图片' : '本地图片'}</button></h3>
       <input id="localPhoto" type="file" accept="image/jpeg,image/png" hidden>
-      ${local ? '<div class="photoNote row sb">图片仅在当前页面生效<button id="clearPhoto">移除图片</button></div>' : ''}
+      <div class="photoNote row sb"><span role="status"></span><button id="clearPhoto">移除图片</button></div>
       <div class="sceneList">${scenes
         .map(
           ([id, label]) =>
@@ -104,7 +200,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
             `<button data-setting="palette" data-choice="${key}" aria-label="${name}" title="${name}" aria-pressed="${key === p.palette}" style="--sw:${a};--end:${b}">${key === p.palette ? icon('check', 20, 2.6) : ''}</button>`,
         )
         .join('')}</div>
-      <h3>总览布局</h3>
+      <h3>总览布局 ${free ? '<span>已自定义，选预设将还原总览排布</span>' : ''}</h3>
       <div class="layoutList">${[
         ['overview', '数据在左'],
         ['reverse', '仪表在左'],
@@ -112,7 +208,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       ]
         .map(
           ([id, label]) =>
-            `<button data-setting="layout" data-choice="${id}" aria-pressed="${p.layout === id}"><i class="wire-${id}"><em></em><em></em><em></em></i>${label}</button>`,
+            `<button data-setting="layout" data-choice="${id}" aria-pressed="${!free && p.layout === id}"><i class="wire-${id}"><em></em><em></em><em></em></i>${label}</button>`,
         )
         .join('')}</div>
       <h3>Dock 图标大小</h3>${segment('dockSize', [
@@ -149,11 +245,37 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       <textarea aria-label="当前方案代码" readonly id="shareOut" spellcheck="false"></textarea>
       <button class="btn" id="copyStyle">${icon('copy', 17)}复制方案代码</button>
       <h3>导入方案</h3><p>点「应用」替换当前方案。关闭面板前，可撤销此方案最近一次导入，恢复导入前的设置。</p>
-      <textarea aria-label="粘贴方案代码" id="shareIn" placeholder="XIYU-1 …" maxlength="1600" spellcheck="false"></textarea>
+      <textarea aria-label="粘贴方案代码" id="shareIn" placeholder="XIYU-1 …" maxlength="6000" spellcheck="false"></textarea>
       <div class="row"><button class="btn cta" id="loadStyle">应用</button>
       <button class="btn" id="undoStyle" disabled>撤销导入</button></div>
       <p role="status" id="shareStatus"></p>`
   }
+  function reflectPhoto() {
+    const note = pane.querySelector('.photoNote')
+    if (!note) return
+    const active = prefs.state.active
+    const local = photos.has(active)
+    const labels = {
+      saved: '当前方案的背景已保存到本机',
+      saving: '正在保存背景图片…',
+      failed: '保存失败，图片仅本次有效',
+      removing: '正在移除本机副本…',
+      removeFailed: '移除失败，请重试',
+      broken: '无法读取保存的图片',
+    }
+    const state = photoStates.get(active)
+    pane.querySelector('#choosePhoto').lastChild.textContent = local ? '更换图片' : '本地图片'
+    for (const scene of pane.querySelectorAll('[data-setting="scene"]'))
+      scene.setAttribute(
+        'aria-pressed',
+        String(!local && scene.dataset.choice === prefs.current().scene),
+      )
+    note.hidden = !labels[state]
+    note.querySelector('span').textContent = labels[state] || ''
+    note.querySelector('button').hidden = state === 'removing'
+    note.dataset.state = state || 'reading'
+  }
+  pane.addEventListener('photo-state', reflectPhoto)
   function paint(focusTarget) {
     const previous = pane.querySelector('.studioPage')?.scrollTop || 0
     pane.innerHTML = `<div class="studioSlots">${slots.map((name, i) => `<button data-slot="${i}" title="Ctrl + Alt + ${i + 1}" aria-pressed="${prefs.state.active === i}"><i style="background:${palettes[prefs.state.profiles[i].palette][1]}"></i>${name}</button>`).join('')}</div>
@@ -170,6 +292,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         .join('')}</nav>
       <div class="studioPage">${page === 'look' ? look() : page === 'tools' ? options() : transfer()}</div>
       <div class="row sb studioEnd"><button id="restoreProfile" class="row">${icon('reset', 17)}重置当前方案</button><button class="btn cta" data-act="close">完成</button></div>`
+    if (page === 'look') reflectPhoto()
     if (page === 'code') {
       pane.querySelector('#shareOut').value = shareCode(prefs.current())
       pane.querySelector('#undoStyle').disabled = !imports.has(prefs.state.active)
@@ -191,12 +314,10 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       const file = f.files[0]
       if (!file) return
       try {
-        const image = await decodePhoto(file)
+        const photo = await decodePhoto(file)
         if (!f.isConnected || prefs.state.active !== slot) return
-        photos.set(slot, image)
-        showPhoto(slot)
+        changePhoto(slot, { id: crypto.randomUUID(), ...photo })
         paint('#choosePhoto')
-        notify('已使用本地图片，刷新后恢复内置背景。')
       } catch (e) {
         f.value = ''
         notify(e.name === 'Error' ? e.message : '无法显示图片，请选择静态 PNG 或 JPEG。')
@@ -223,8 +344,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
     let target
     if (btn.id === 'choosePhoto') return pane.querySelector('#localPhoto').click()
     if (btn.id === 'clearPhoto') {
-      photos.delete(prefs.state.active)
-      showPhoto(prefs.state.active)
+      changePhoto(prefs.state.active)
       return paint('#choosePhoto')
     }
     if (btn.id === 'cleanStars') {
@@ -247,8 +367,14 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       prefs.update({ active: +slot })
       target = `[data-slot="${slot}"]`
     } else if (setting) {
-      if (setting === 'scene') photos.delete(prefs.state.active)
-      prefs.edit({ [setting]: choice })
+      const patch = { [setting]: choice }
+      if (setting === 'layout') {
+        const frames = { ...prefs.current().frames }
+        for (const key of ['home', 'live', 'welcome']) delete frames[key]
+        patch.frames = frames
+      }
+      if (!prefs.edit(patch)) return
+      if (setting === 'scene') changePhoto(prefs.state.active)
       target = `[data-setting="${setting}"][data-choice="${choice}"]`
     } else if (flag) {
       prefs.edit({ [flag]: !prefs.current()[flag] })
@@ -265,9 +391,9 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         }, 4000)
         return
       }
-      photos.delete(prefs.state.active)
+      if (!prefs.edit(presets[prefs.state.active])) return
+      changePhoto(prefs.state.active)
       imports.delete(prefs.state.active)
-      prefs.edit(presets[prefs.state.active])
       target = '#restoreProfile'
     } else if (btn.id === 'copyStyle') {
       const code = pane.querySelector('#shareOut')
@@ -290,12 +416,13 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         return
       }
       const active = prefs.state.active
+      await ready
+      if (!btn.isConnected || prefs.state.active !== active) return
       const snapshot = { profile: prefs.current(), photo: photos.get(active) }
       if (!prefs.edit(data)) return
       if (restore) imports.delete(active)
       else imports.set(active, snapshot)
-      if (restore && undo.photo) photos.set(active, undo.photo)
-      else photos.delete(active)
+      changePhoto(active, restore ? undo.photo : null)
       apply()
       paint('#loadStyle')
       pane.querySelector('#shareStatus').textContent = restore

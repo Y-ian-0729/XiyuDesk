@@ -1,4 +1,5 @@
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
+import { createCanvas } from './canvas.js'
 import { sampleOverview } from './overview.js'
 import {
   live,
@@ -32,7 +33,7 @@ import { createBackdrop } from './ambient.js'
 import { createDesktop, background, workspaceStorage } from './desktop.js'
 import { openMusic, mountPlayer, configureMusic } from './music.js'
 import { workspace, slots } from './workspace.js'
-import { customize, applyAppearance } from './personalize.js'
+import { customize, applyAppearance, restorePhotos } from './personalize.js'
 import { openCommands } from './commands.js'
 import { createFocus } from './focus.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
@@ -43,16 +44,19 @@ const $ = (s) => document.querySelector(s),
   pop = $('#pop'),
   foot = $('#foot')
 function resize() {
+  const editing = document.body.classList.contains('arranging')
   const w = innerWidth,
     h = innerHeight,
     W = Math.min(1860, Math.max(1540, (w / h) * 1000))
   root.style.width = W + 'px'
-  root.style.transform = 'translate(-50%,-50%) scale(' + Math.min(w / W, h / 1000) + ')'
+  const area = editing ? Math.min((w - 32) / W, (h - 112) / 1000) : Math.min(w / W, h / 1000)
+  root.style.transform = 'translate(-50%,-50%) scale(' + Math.max(0.1, area) + ')'
 }
 addEventListener('resize', resize)
 resize()
 const icons = {
   star: 'M12 2l3 6 6.7 1-4.8 4.8 1.1 6.8-6-3.1-6 3.1 1.1-6.8L2.3 9 9 8Z',
+  layout: 'M3 4h18v16H3zM10 4v16M10 12h11',
   sliders:
     'M3 6h4m6 0h8M3 18h9m6 0h3M7 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M12 18a3 3 0 1 1 6 0 3 3 0 1 1-6 0',
   bolt: 'M14 2L4 14h7l-1 8L20 10h-7l1-8Z',
@@ -243,9 +247,10 @@ mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工�
   <button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button>
   <div id="lookup"></div>
   <div class="row mast-end">
-    <span id="desk-date"></span><span id="desk-clock" class="time number"></span>
+    <div class="desk-time row"><span id="desk-date"></span><span id="desk-clock" class="time number"></span></div>
+    <div class="desk-tools row"><button class="row" id="layout-open" data-act="layout" aria-keyshortcuts="Control+Shift+l" title="编辑布局 (Ctrl + Shift + L)">${icon('layout', 19)}布局</button>
     <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button>
-    <button class="row" id="settings-open" data-act="settings" aria-keyshortcuts="Control+," title="个性化">${icon('sliders', 19)}个性化</button></div>`
+    <button class="row" id="settings-open" data-act="settings" aria-keyshortcuts="Control+," title="个性化">${icon('sliders', 19)}个性化</button></div></div>`
 
 function rail(compact, redraw = true) {
   root.classList.toggle('compact', compact)
@@ -254,6 +259,7 @@ function rail(compact, redraw = true) {
   toggle.setAttribute('aria-label', toggle.title)
   toggle.setAttribute('aria-expanded', String(!compact))
   if (redraw && current < 0 && prefs) dashboard()
+  else canvas?.refresh()
 }
 
 function renderSide() {
@@ -262,16 +268,17 @@ function renderSide() {
       <input aria-label="输入项目关键词" type="search" placeholder="搜索项目" value="${esc(query)}" id="find" autocomplete="off">
       <button class="iconBtn" data-act="search" aria-label="关闭搜索">${icon('x', 17)}</button></div>`
     : `<button data-act="search" class="row" aria-label="搜索项目" aria-keyshortcuts="Control+k">${icon('search', 19)}搜索项目<kbd>Ctrl K</kbd></button>`
-  side.innerHTML = `<button class="nav ${current === -1 ? 'chosen' : ''}" data-act="home"
+  side.innerHTML = `<div class="railCore"><button class="nav ${current === -1 ? 'chosen' : ''}" data-act="home"
     ${current === -1 ? 'aria-current="page"' : ''} title="项目总览" aria-label="项目总览">
     ${icon('home', 22)}<span>项目总览</span></button>
     <div class="row group">${isMirror() ? '我的会话' : '我的项目'}<span class="number">${projects.length}</span><i class="grow"></i>
     <button class="iconBtn" id="star-filter" title="仅看星标项目" aria-label="仅看星标项目" aria-pressed="${starredOnly}" data-act="starFilter">${icon('star', 17)}</button>
     ${isLive() ? '<button data-act="newLive" class="chip import" title="新建实时项目">' + icon('plus', 15) + '新建</button>' : ''}
     <button data-act="import" class="chip import" title="导入 DSH 导出包">${icon('importLog', 17)}导入</button></div>
-    <div id="plist"></div><div id="focus-widget"></div><div id="sideFooter"></div>`
+    <div id="plist"></div></div><div id="focus-widget"></div><div id="sideFooter"></div>`
   focusTimer.mount()
   renderList()
+  canvas?.refresh()
 }
 function renderList() {
   let rows = ''
@@ -347,6 +354,10 @@ function renderList() {
 }
 
 function dashboard() {
+  paintDashboard()
+  canvas?.refresh()
+}
+function paintDashboard() {
   if (isMirror()) {
     main.innerHTML = mirrorDashboard(esc, fmt, icon)
     return
@@ -855,7 +866,7 @@ function renderConversation(p, i) {
       ? '查看最新结论'
       : ['第 12 秒缺少钟声音效', '等待确认归档范围', '正在测试窗口切换'][i]
   return (
-    '<section class="threadPane surface"><div class="row convoHead"><h2>' +
+    '<section class="threadPane surface"><div class="threadCore"><div class="row convoHead"><h2>' +
     esc(p.title) +
     '</h2><span class="dim">' +
     sessions[i].length +
@@ -877,7 +888,7 @@ function renderConversation(p, i) {
     btn('first8', 'first', '跳到开头') +
     btn('last8', 'last', '跳到最新消息') +
     '</div></div>' +
-    '<div class="task8 row"><button class="chip" data-view="flow" title="查看流程图">' +
+    '</div><div class="stepsCore"><div class="task8 row"><button class="chip" data-view="flow" title="查看流程图">' +
     icon('flow', 17) +
     (p.recorded
       ? '已完成 ' + p.done + ' / ' + p.max + ' 轮'
@@ -894,6 +905,7 @@ function renderConversation(p, i) {
     icon('next', 14) +
     '</button></div>' +
     (full ? '' : stepDirectory(graphData(p, i), sessions[i], p.recorded, esc, icon)) +
+    '</div>' +
     composer(p, true) +
     '</section>'
   )
@@ -929,6 +941,7 @@ function project() {
         '</div>')
   $('#draft').value = p.draft
   $('#send').disabled = sendDisabled(p)
+  canvas?.refresh()
   if (thread) {
     paintThread()
     $('#log8').onscroll = syncScroll
@@ -1266,6 +1279,7 @@ function dock() {
     desktopTools.dockHTML() +
     '</div><div id="miniMusic" class="row"></div>'
   mountPlayer($('#miniMusic'), icon, () => openMusic(modal))
+  canvas?.refresh()
   updateTime()
   backdrop.footer()
   backdrop.waiting(pendingReviews().length)
@@ -1288,6 +1302,8 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'layout':
+      return canvas.open()
     case 'backdrop':
       return backdrop.open()
     case 'home':
@@ -1554,9 +1570,13 @@ root.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing || !prefs) return
+  if (e.isComposing || !prefs || canvas?.editing) return
   if (!pop.children.length && (e.ctrlKey || e.metaKey) && !root.classList.contains('reading')) {
     const key = e.key.toLowerCase()
+    if (e.shiftKey && key === 'l') {
+      e.preventDefault()
+      return canvas.open()
+    }
     if (key === 'j' || key === ',') {
       e.preventDefault()
       return act(key === 'j' ? 'commands' : 'settings')
@@ -1620,6 +1640,7 @@ document.addEventListener('keydown', (e) => {
 })
 addEventListener('resize', () => {
   if (current < 0 && prefs) dashboard()
+  else canvas?.refresh()
 })
 
 function applyPreferences() {
@@ -1666,6 +1687,13 @@ function commandMenu() {
       protect(() => toggleStar(current)),
     )
   }
+  add(
+    '编辑布局',
+    'sliders',
+    '拖动组件、调整大小与还原排列',
+    () => act('layout'),
+    '自定义 排列 窗格',
+  )
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
   add('整理桌面', 'model', '查看分类与整理预览', () => desktopTools.launch('7'))
@@ -1745,6 +1773,7 @@ function commandMenu() {
   })
 }
 
+let canvas
 async function startWorkspace() {
   root.inert = true
   prefs = await workspace(workspaceStorage, notify)
@@ -1755,7 +1784,9 @@ async function startWorkspace() {
     save: (clock) => prefs.update({ clock }),
   })
   focusTimer.configure(prefs.state.minutes, prefs.state.rest)
-  configureMusic(prefs.state, prefs.update)
+  configureMusic(prefs.state, prefs.update, notify)
+  canvas = createCanvas({ root, prefs, resize, icon, notify, footer: backdrop.footer })
+  void restorePhotos(prefs, notify)
   applyAppearance(prefs)
   week = prefs.current().period === 'week'
   navigate(-1)

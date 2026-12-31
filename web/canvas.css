@@ -1,0 +1,529 @@
+/* Canvas coordinates use the same 1000-unit logical height as the desktop. */
+.railCore,
+.threadCore,
+.stepsCore {
+  display: contents;
+}
+#mast .desk-time,
+#mast .desk-tools {
+  gap: 14px;
+}
+#mast #layout-open {
+  gap: 9px;
+  font-size: 16px;
+  white-space: nowrap;
+  color: #dce9f6;
+  padding: 9px 15px;
+  border: 1px solid var(--hair);
+  border-radius: 24px;
+}
+#mast #layout-open:is(:hover, :focus-visible) {
+  color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 14%, transparent);
+}
+#mast #lookup {
+  left: 45.5%;
+}
+
+/* A single containing block keeps pins predictable through the different view trees. */
+#desktop.freeboard
+  :is(#mast, #work, #side, #right, #foot, #dash, .live-stats, .detail, .threadPane, .mast-end) {
+  display: contents !important;
+}
+#desktop.freeboard #work::before {
+  display: none;
+}
+#desktop.freeboard [data-widget] {
+  position: fixed !important;
+  margin: 0 !important;
+  inset: var(--fy) auto auto var(--fx) !important;
+  width: var(--fw) !important;
+  height: var(--fh) !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  transform: scale(var(--fz, 1)) !important;
+  transform-origin: 0 0 !important;
+  grid-area: auto !important;
+  box-sizing: border-box;
+  z-index: var(--layer, 1);
+}
+#desktop.freeboard [data-widget]:focus-within {
+  z-index: 5;
+}
+#desktop.freeboard .railCore {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#desktop.freeboard .railCore #plist {
+  min-height: 0;
+  flex: 1;
+}
+#desktop.freeboard #focus-widget .focus-panel {
+  height: 100%;
+  align-content: center;
+}
+#desktop.freeboard #miniMusic {
+  justify-content: center;
+  gap: 10px;
+}
+#desktop.freeboard #miniMusic .nowTitle {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+#desktop.freeboard #foot .demo {
+  align-content: center;
+}
+#desktop.freeboard #dock {
+  justify-content: center;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#desktop.freeboard #dock > * {
+  flex: none;
+}
+#desktop.freeboard #lookup > .row {
+  width: 100%;
+  height: 100%;
+}
+#desktop.freeboard :is(.desk-time, .desk-tools, .brand) {
+  justify-content: center;
+}
+#desktop.freeboard .usage {
+  padding-top: 15px;
+}
+#desktop.freeboard .distribution .barrows {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#desktop.freeboard #right .live-projects {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#desktop.freeboard #right .live-cards {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+#desktop.freeboard .threadCore,
+#desktop.freeboard .stepsCore {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 17px;
+  background: var(--glass);
+  border: 1px solid var(--hair);
+}
+#desktop.freeboard .threadCore .convoHead {
+  flex: none;
+  padding-inline: 20px 14px;
+}
+#desktop.freeboard .threadCore .threadOuter {
+  flex: 1;
+  min-height: 0;
+}
+#desktop.freeboard .stepsCore .stepDirectory {
+  flex: 1;
+  margin: 0;
+  border: 0;
+  min-height: 0;
+}
+#desktop.freeboard .stepsCore .task8 {
+  order: 1;
+  border: 0;
+  flex: none;
+}
+#desktop.freeboard .entry {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#desktop.freeboard .entry textarea {
+  min-height: 45px;
+  flex: 1;
+}
+#desktop.freeboard :is(.header, .result, .graph) {
+  scrollbar-width: thin;
+}
+#desktop.freeboard .hdr {
+  align-items: center;
+  padding-block: 0;
+}
+#desktop.freeboard .result {
+  overflow: auto;
+  padding: 19px 23px;
+  scrollbar-width: thin;
+}
+#desktop.freeboard .resultText {
+  min-height: 48px;
+  overflow-y: auto;
+}
+#desktop.freeboard .header .heading {
+  min-width: 0;
+}
+#desktop.freeboard .stepsCore .stepDirectory {
+  padding-inline: 9px;
+}
+#desktop.freeboard .threadCore .convoHead h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#desktop.freeboard .threadCore .convoHead > :not(h2, .grow) {
+  flex-shrink: 0;
+}
+#desktop.freeboard [data-widget='controls'] {
+  --layer: 6;
+}
+#desktop.freeboard [data-widget='header'] {
+  --layer: 3;
+}
+#desktop.freeboard [data-widget='composer'] {
+  --layer: 4;
+}
+#desktop.freeboard [data-widget='side'] {
+  --layer: 2;
+}
+#desktop.freeboard #pop:not(:empty) {
+  z-index: 12;
+}
+
+body.arranging #desktop {
+  top: calc(50% + 12px);
+  outline: 1px solid #adc4dd42;
+  overflow: visible;
+  border-radius: 16px;
+  background: #09121c38;
+  box-shadow: 0 0 0 200vmax #040911b8;
+}
+body.arranging :is(#mo-alert, #mo-mini, #mo-pilot) {
+  visibility: hidden !important;
+}
+body.arranging #notice {
+  pointer-events: none;
+  z-index: 35;
+}
+#board-tools,
+#board-help {
+  --sky: var(--accent, #65efd3);
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: inherit;
+  color: #ddecfa;
+  font-size: clamp(12px, 0.88vw, 16px);
+  line-height: 1.35;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 0.7vw, 16px);
+}
+#board-tools {
+  top: 9px;
+  padding: 7px 9px 7px 18px;
+  background: linear-gradient(112deg, #132334f7, #0c1724fa);
+  border: 1px solid #b8ddff2e;
+  border-radius: 16px;
+  box-shadow: 0 7px 25px #01071180;
+}
+#board-tools .board-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+#board-tools .board-title svg {
+  color: var(--sky);
+}
+#board-tools .board-title span {
+  color: #92aabe;
+  font-weight: 400;
+  padding-left: 3px;
+}
+#board-tools button,
+#board-tools select {
+  background: none;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 8px 11px;
+  height: 34px;
+  min-width: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+#board-tools select {
+  background: #08111e;
+  padding: 0 8px;
+  border: 1px solid #b1d1f32b;
+  color: #c6deef;
+}
+#board-tools option {
+  background: #101b2b;
+}
+#board-tools button svg {
+  flex: none;
+}
+#board-tools button[aria-pressed='true'],
+#board-tools button:hover:enabled {
+  color: var(--sky);
+  background: color-mix(in srgb, var(--sky) 11%, transparent);
+}
+#board-tools button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+#board-tools [data-cmd='save'],
+#board-tools [data-cmd='save']:hover:enabled {
+  background: var(--sky);
+  color: #071c20;
+  font-weight: 650;
+  padding-inline: 18px;
+}
+#board-tools [data-cmd='save']:hover {
+  filter: brightness(1.14);
+}
+#board-tools [data-cmd='save'][data-warning] {
+  background: #ffd99b;
+}
+#board-tools .board-sep {
+  height: 20px;
+  width: 1px;
+  background: #bbd8fb25;
+}
+#board-tools :is([data-cmd='undo'], [data-cmd='redo']) {
+  padding: 7px;
+}
+#board-tools [data-cmd='redo'] svg {
+  transform: scaleX(-1);
+}
+#board-tools :focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+}
+#board-help {
+  bottom: 12px;
+  pointer-events: none;
+  color: #b9cddd;
+  letter-spacing: 0.015em;
+}
+#board-help .board-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--sky);
+}
+#board-help .board-warn {
+  color: #ffd39b;
+}
+#board-edit {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  touch-action: none;
+  user-select: none;
+  border-radius: 16px;
+  --pin: color-mix(in srgb, var(--mint) 80%, white);
+  background-image: radial-gradient(circle at 1px 1px, #b7d9ed35 1px, transparent 1.4px);
+  background-size: 16px 16px;
+}
+#board-edit .frame {
+  position: absolute;
+  display: block;
+  cursor: grab;
+  background: #0d19220a;
+  border-radius: 13px;
+  border: 1.5px dashed #cce5ff69;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: visible;
+  transition:
+    background 0.13s,
+    border-color 0.13s;
+  touch-action: none;
+  outline: none;
+}
+#board-edit .frame:hover {
+  background: #86b8eb0a;
+  border-color: #bbdafa;
+}
+#board-edit .frame[aria-pressed='true'] {
+  border: 2px solid var(--pin);
+  z-index: 2;
+  background: color-mix(in srgb, var(--pin) 4%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--pin) 13%, transparent),
+    inset 0 0 40px #75fbe40a;
+}
+#board-edit .frame[aria-pressed='true']:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+#board-edit .frame.hit:not([aria-pressed='true']) {
+  border-color: #ffbd71;
+}
+#board-edit .tag {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  gap: 6px;
+  background: #122439ee;
+  border: 1px solid #aacbf438;
+  color: #d3e3f3;
+  font-size: 14px;
+  line-height: 1.15;
+  white-space: nowrap;
+  border-radius: 7px;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 3px 9px #0003;
+}
+#board-edit .frame:is(:hover, [aria-pressed='true']) .tag {
+  opacity: 1;
+}
+#board-edit .frame[aria-pressed='true'] .tag {
+  color: #081922;
+  background: var(--pin);
+  border-color: transparent;
+}
+#board-edit .frame:active {
+  cursor: grabbing;
+}
+#board-edit .grip {
+  display: block;
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  top: var(--gy);
+  left: var(--gx);
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+#board-edit .grip::after {
+  position: absolute;
+  inset: 3px;
+  content: '';
+  border-radius: 4px;
+  background: var(--pin);
+  border: 2px solid #0a2230;
+  box-shadow: 0 0 0 1px var(--pin);
+  opacity: 0;
+}
+#board-edit .frame:is(:hover, [aria-pressed='true']) .grip::after {
+  opacity: 1;
+}
+#board-edit .frame:not(:hover, [aria-pressed='true']) [data-edge='se']::after {
+  opacity: 0.8;
+}
+#board-edit .guide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  background: var(--pin);
+  box-shadow: 0 0 6px #5af5ec6b;
+}
+#board-edit .line-x {
+  inset: 0 auto 0 0;
+  width: 1px;
+}
+#board-edit .line-y {
+  inset: 0 0 auto;
+  height: 1px;
+}
+body.board-preview #board-edit {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 1120px) {
+  #board-tools {
+    gap: 3px;
+    padding-inline: 7px;
+  }
+  #board-tools .board-title span,
+  #board-help .key-tip {
+    display: none;
+  }
+  #board-tools button {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 850px) {
+  #board-tools {
+    max-width: 97vw;
+    overflow-x: auto;
+  }
+  #board-tools .board-title,
+  #board-tools .board-sep,
+  #board-help .board-tip {
+    display: none;
+  }
+}
+
+#notice {
+  pointer-events: none;
+}
+#desktop.freeboard .stepsCore .task8 {
+  align-self: stretch;
+}
+#desktop.freeboard .live-ring {
+  max-width: min(325px, var(--fh));
+}
+#desktop.freeboard #foot .demo span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#desktop.freeboard .desk-time {
+  white-space: nowrap;
+}
+#desktop.freeboard .hdr .heading {
+  min-width: 0;
+}
+#desktop.freeboard .live-rounds {
+  align-content: center;
+  grid-template-rows: minmax(0, 1fr);
+}
+#desktop.freeboard #sideFooter .live-tabs {
+  width: 100%;
+}
+#desktop.freeboard .stepsCore .task8 {
+  justify-self: stretch;
+}
+#desktop.freeboard #right .live-usage {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#desktop.freeboard #right .live-usage .live-bar {
+  flex-shrink: 0;
+}
+#board-edit .frame[data-room] .tag {
+  top: -15px;
+  left: 12px;
+}
+#board-edit .frame[data-narrow] .tag {
+  display: none;
+}
+#board-edit .frame[data-frame='dial'] .tag {
+  top: 8px;
+  left: 8px;
+}
+#desktop.freeboard:has(#rail-toggle[aria-expanded='true']) .railCore {
+  z-index: 2;
+}
+#desktop.freeboard .desk-tools,
+#desktop.freeboard .desk-time {
+  align-items: center;
+}

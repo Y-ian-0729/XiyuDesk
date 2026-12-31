@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createWorkbench } from './http.js'
 
 const live = process.argv.includes('--live')
@@ -14,6 +16,17 @@ const desktopToken = native ? randomBytes(32).toString('hex') : null
 const syncToken = native ? randomBytes(32).toString('hex') : null
 const app = createWorkbench({
   desktopToken,
+  media:
+    native && process.platform === 'win32'
+      ? {
+          token: syncToken,
+          root: join(
+            process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+            'XiyuDesk',
+            'media-v1',
+          ),
+        }
+      : null,
   sync: native ? { token: syncToken, root: process.env.XIYU_DSH_SESSIONS } : null,
   live: live
     ? { apiKey: process.env.DEEPSEEK_API_KEY.trim(), installDir: process.env.XIYU_DSH_DIR }

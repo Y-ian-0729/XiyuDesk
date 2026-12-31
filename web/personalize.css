@@ -599,3 +599,19 @@ body:has(#local-scene):not(.watching)::before {
   margin: 0;
   padding: 0;
 }
+
+.watching.view-photo #local-scene {
+  display: block;
+  opacity: 1;
+}
+.view-photo #mo-status {
+  display: none;
+}
+.view-photo #mo-controls {
+  background: #09131feb;
+}
+#mo-controls {
+  max-width: 96vw;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}

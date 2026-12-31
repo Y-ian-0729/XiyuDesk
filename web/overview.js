@@ -1,6 +1,6 @@
 // This report is exclusively for the sample workspace. Synced sessions and
 // imported transcripts have their own renderers and never use demo estimates.
-let cover
+let cover, plotObserver
 const fmt = (n) => n.toLocaleString('en-US')
 const pct = (n) => Math.round(n * 1000) / 10 + '%'
 const pad = (n) => String(n).padStart(2, '0')
@@ -186,6 +186,13 @@ export function sampleOverview(
       draw()
     }
   draw()
+  plotObserver?.disconnect()
+  plotObserver = new ResizeObserver(() => {
+    if (!plot.isConnected) return plotObserver.disconnect()
+    const current = plot.querySelector('svg')?.viewBox.baseVal
+    if (current?.width !== plot.clientWidth || current.height !== plot.clientHeight) draw()
+  })
+  plotObserver.observe(plot)
 }
 
 // Round each bucket while retaining the total displayed above the plot.
@@ -213,6 +220,7 @@ function renderPlot(chart, input, output, week, chartType) {
     h = chart.clientHeight,
     base = h - 34,
     limit = week ? 150000 : 15000
+  if (w < 100 || h < 50) return
   const left = 52,
     right = w - 20,
     step = (right - left) / n

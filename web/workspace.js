@@ -23,6 +23,7 @@ const standard = {
   chart: 'line',
   order: 'state',
   opening: 'last',
+  frames: Object.freeze({}),
 }
 export const presets = [
   standard,
@@ -68,44 +69,135 @@ const rules = {
 function validFields(data) {
   return !!data && typeof data === 'object' && !Array.isArray(data)
 }
-function profile(value, index) {
-  const result = { ...presets[index] }
-  if (validFields(value))
-    for (const key of Object.keys(result)) {
+const pages = ['home', 'live', 'flow', 'detail', 'welcome']
+// Indices are used only by the compact local representation. Append new names at the end.
+const widgets = [
+  'side',
+  'focus',
+  'status',
+  'dock',
+  'music',
+  'usage',
+  'dial',
+  'cards',
+  'header',
+  'graph',
+  'summary',
+  'composer',
+  'thread',
+  'index',
+  'welcome',
+  'footer',
+  'search',
+  'brand',
+  'clock',
+  'tools',
+  'controls',
+]
+function copyFrames(value) {
+  if (!validFields(value)) return null
+  const frames = {}
+  for (const [page, boxes] of Object.entries(value)) {
+    if (!pages.includes(page) || !validFields(boxes)) return null
+    frames[page] = {}
+    for (const [name, rect] of Object.entries(boxes)) {
+      if (!widgets.includes(name) || !Array.isArray(rect) || rect.length !== 4) return null
+      const [x, y, w, h] = rect
       if (
-        Object.hasOwn(value, key) &&
-        (rules[key] ? rules[key](value[key]) : typeof value[key] === 'boolean')
+        !int(x, 0, 10000) ||
+        !int(y, 0, 10000) ||
+        !int(w, 100, 10000 - x) ||
+        !int(h, 100, 10000 - y)
       )
-        result[key] = value[key]
+        return null
+      frames[page][name] = [x, y, w, h]
     }
+  }
+  return frames
+}
+function profile(value, index, strict = false) {
+  const result = { ...presets[index], frames: {} }
+  if (!validFields(value)) return strict ? null : result
+  if (strict && Object.keys(value).some((key) => !Object.hasOwn(result, key))) return null
+  for (const key of Object.keys(result)) {
+    if (key === 'frames') {
+      if (!Object.hasOwn(value, key)) continue // XIYU-1 codes from 0.10
+      const frames = copyFrames(value.frames)
+      if (!frames && strict) return null
+      result.frames = frames ?? {}
+    } else if (
+      Object.hasOwn(value, key) &&
+      (rules[key] ? rules[key](value[key]) : typeof value[key] === 'boolean')
+    )
+      result[key] = value[key]
+    else if (strict) return null
+  }
   return result
 }
 
 // A shared appearance is intentionally much smaller in scope than the persisted workspace.
 export function shareCode(settings) {
-  return 'XIYU-1 ' + JSON.stringify(profile(settings, 0))
+  const safe = profile(settings, 0)
+  if (!Object.keys(safe.frames).length) delete safe.frames
+  return 'XIYU-1 ' + JSON.stringify(safe)
 }
 export function readCode(text) {
-  if (typeof text !== 'string' || text.length > 1600 || !text.trim().startsWith('XIYU-1 '))
+  if (typeof text !== 'string' || text.length > 6000 || !text.trim().startsWith('XIYU-1 '))
     return null
   try {
-    const data = JSON.parse(text.trim().slice(7))
-    const safe = profile(data, 0)
-    if (
-      validFields(data) &&
-      Object.keys(data).length === Object.keys(safe).length &&
-      Object.keys(safe).every((k) => data[k] === safe[k])
-    )
-      return safe
+    return profile(JSON.parse(text.trim().slice(7)), 0, true)
   } catch {}
   return null
+}
+
+// Keep the usual JSON readable. Only a full workspace needs a denser representation
+// to fit the 16 KiB host limit alongside 64 bookmarks and eight long Chinese snippets.
+// Each page holds one dot-separated slot per widget, with four 3-digit base-36 numbers.
+function encodeSettings(state) {
+  const json = JSON.stringify(state)
+  if (fits(json)) return json
+  const profiles = state.profiles.map(({ frames, ...options }) => {
+    const frames36 = {}
+    for (const [page, boxes] of Object.entries(frames)) {
+      frames36[page] = widgets
+        .map((key) => boxes[key]?.map((n) => n.toString(36).padStart(3, '0')).join(''))
+        .join('.')
+    }
+    return { ...options, frames36 }
+  })
+  return JSON.stringify({ ...state, profiles })
+}
+function expandFrames(packed) {
+  if (!validFields(packed)) return null
+  const frames = {}
+  for (const [page, text] of Object.entries(packed)) {
+    if (!pages.includes(page) || typeof text !== 'string') return null
+    const parts = text.split('.')
+    if (parts.length > widgets.length) return null
+    frames[page] = {}
+    for (const [i, rect] of parts.entries()) {
+      if (!rect) continue
+      if (!/^[0-9a-z]{12}$/.test(rect)) return null
+      frames[page][widgets[i]] = rect.match(/.../g).map((part) => Number.parseInt(part, 36))
+    }
+  }
+  return frames
 }
 export function cleanSettings(value) {
   const data = validFields(value) && value.version === 1 ? value : {}
   const result = {
     version: 1,
     active: int(data.active, 0, 2) ? data.active : 0,
-    profiles: presets.map((_, i) => profile(data.profiles?.[i], i)),
+    profiles: presets.map((_, i) => {
+      const source = data.profiles?.[i]
+      if (
+        validFields(source) &&
+        !Object.hasOwn(source, 'frames') &&
+        Object.hasOwn(source, 'frames36')
+      )
+        return profile({ ...source, frames: expandFrames(source.frames36) }, i)
+      return profile(source, i)
+    }),
     volume: int(data.volume, 0, 100) ? data.volume : 100,
     playback: ['order', 'one', 'loop', 'shuffle'].includes(data.playback) ? data.playback : 'order',
     minutes: int(data.minutes, 1, 120) ? data.minutes : 25,
@@ -187,7 +279,7 @@ export async function workspace(storage, notify) {
   }
   function update(patch) {
     const next = cleanSettings({ ...state, ...patch })
-    const encoded = JSON.stringify(next)
+    const encoded = encodeSettings(next)
     if (!fits(encoded)) {
       notify('偏好数据已满，请精简常用指令或星标。')
       return false

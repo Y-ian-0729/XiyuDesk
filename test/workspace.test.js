@@ -50,6 +50,145 @@ test('shared codes accept only display fields, and reject unknown or out-of-rang
     assert.equal(readCode(bad), null)
 })
 
+test('per-page layouts survive restart, stay separate by slot and reset with a legacy code', async () => {
+  let stored
+  const storage = {
+    read: () => stored,
+    write: (text) => {
+      stored = text
+      return true
+    },
+  }
+  const prefs = await workspace(storage, assert.fail)
+  const frames = {
+    home: { usage: [0, 0, 5000, 6500], music: [9000, 9900, 1000, 100] },
+    detail: { thread: [0, 0, 10000, 10000], index: [0, 10, 100, 9900] },
+  }
+  const initial = structuredClone(frames)
+  assert.equal(prefs.edit({ frames }), true)
+  frames.home.music[0] = 0
+  assert.deepEqual(prefs.current().frames, initial)
+  const shared = shareCode(prefs.current())
+  assert.deepEqual(readCode(shared).frames, initial)
+  prefs.update({ active: 1 })
+  assert.deepEqual(prefs.current().frames, {})
+  const second = { live: { cards: [100, 100, 2000, 2500] } }
+  prefs.edit({ frames: second })
+  await new Promise((resolve) => setImmediate(resolve))
+  const restarted = await workspace(storage, assert.fail)
+  assert.deepEqual(restarted.current().frames, second)
+  restarted.update({ active: 0 })
+  assert.deepEqual(restarted.current().frames, initial)
+  const { frames: empty, ...legacy } = presets[0]
+  assert.deepEqual(empty, {})
+  const oldCode = 'XIYU-1 ' + JSON.stringify(legacy)
+  assert.equal(shareCode(presets[0]), oldCode)
+  restarted.edit(readCode(oldCode))
+  assert.deepEqual(restarted.current().frames, {})
+  assert.deepEqual(restarted.state.profiles[1].frames, second)
+})
+
+test('only allowed layout pages, widgets and integer bounds can be shared', () => {
+  const rect = [10, 20, 300, 400]
+  const codeFor = (frames) => 'XIYU-1 ' + JSON.stringify({ ...presets[1], frames })
+  for (const frames of [
+    null,
+    [],
+    'home',
+    { home: [] },
+    { live: null },
+    { project: { graph: rect } },
+    { detail: { hidden: rect } },
+    { welcome: { controls: { x: 200 } } },
+    JSON.parse('{"__proto__":{"side":[0,0,100,100]}}'),
+    JSON.parse('{"home":{"constructor":[0,0,100,100]}}'),
+    ...[
+      [0, 0, 100],
+      [...rect, 'path'],
+      [0, 0, 0, 0],
+      [1, 2, 99, 500],
+      [-1, 0, 100, 100],
+      [0, 0.5, 200, 100],
+      [0, 0, '300', 200],
+      [0, 0, 500, null],
+      [9901, 0, 100, 100],
+      [1, 1, 1000, 10000],
+    ].map((bad) => ({ flow: { graph: bad } })),
+  ]) {
+    assert.equal(readCode(codeFor(frames)), null)
+    const clean = cleanSettings({ version: 1, profiles: [{ palette: 'blue', frames }] })
+    assert.deepEqual(clean.profiles[0].frames, {})
+    assert.equal(clean.profiles[0].palette, 'blue')
+  }
+  assert.equal(readCode(codeFor({}).padEnd(6001)), null)
+  const privateLayout = { home: { usage: rect, secret: 'private file' } }
+  assert.doesNotMatch(shareCode({ frames: privateLayout }), /secret|private file/)
+  assert.equal(readCode('XIYU-1 ' + JSON.stringify({ ...presets[0], frames36: {} })), null)
+})
+
+test('large layouts with bookmarks and full-length Chinese commands fit local storage', async () => {
+  const widgets = [
+    'side',
+    'focus',
+    'status',
+    'dock',
+    'music',
+    'usage',
+    'dial',
+    'cards',
+    'header',
+    'graph',
+    'summary',
+    'composer',
+    'thread',
+    'index',
+    'welcome',
+    'footer',
+    'search',
+    'brand',
+    'clock',
+    'tools',
+    'controls',
+  ]
+  const profiles = presets.map((p, i) => {
+    const frames = {}
+    for (const page of ['home', 'live', 'flow', 'detail', 'welcome']) {
+      frames[page] = Object.fromEntries(
+        widgets.map((key, j) => [key, [1000 + i, 1000 + j, 8000, 8000]]),
+      )
+    }
+    delete frames.home.music
+    return { ...p, frames }
+  })
+  const bookmarks = Array.from({ length: 64 }, (_, i) => i.toString(16).padStart(64, '0'))
+  const snippets = Array(8).fill({ title: '字'.repeat(20), text: '令'.repeat(220) })
+  let value
+  const storage = {
+    read: () => value,
+    write: (text) => {
+      value = text
+      return true
+    },
+  }
+  const prefs = await workspace(storage, assert.fail)
+  assert.equal(prefs.update({ profiles, bookmarks, snippets }), true)
+  assert.ok(Buffer.byteLength(JSON.stringify(prefs.state)) > 16384)
+  assert.ok(Buffer.byteLength(value) <= 16384)
+  assert.match(value, /"frames36"/)
+  const restored = await workspace(storage, assert.fail)
+  assert.deepEqual(restored.state.profiles, profiles)
+  assert.deepEqual(restored.state.bookmarks, bookmarks)
+  assert.deepEqual(restored.state.snippets, snippets)
+  const shared = shareCode(restored.current())
+  assert.ok(shared.length > 1600 && shared.length <= 6000)
+  assert.deepEqual(readCode(shared), profiles[0])
+  assert.doesNotMatch(shared, /frames36|bookmarks|snippets/)
+  for (const home of ['not-a-frame', 'zzzzzzzzzzzz', '.'.repeat(30), null]) {
+    const broken = cleanSettings({ version: 1, profiles: [{ frames36: { home } }] })
+    assert.deepEqual(broken.profiles[0].frames, {})
+  }
+})
+
 test('persisted personal settings are small and validated, including template lengths and clock fields', () => {
   const cfg = cleanSettings({
     version: 1,

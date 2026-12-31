@@ -153,8 +153,9 @@ async function run() {
     assert.equal(await source(), '')
     assert.ok(await $('.music-play').isDisabled())
     assert.ok(await $('.nowNext').isDisabled())
-    // Restore the app's own preference callback and verify that persistence
-    // includes transport preferences, never queue entries or file names.
+    await $('.music-hint[data-saved="true"]').waitFor()
+    // Workspace preferences exclude media details. The separate local media
+    // store restores the queue, current selection, and a paused player.
     await page.reload()
     await click('#dock [data-app="8"]')
     await mode('shuffle')
@@ -167,11 +168,14 @@ async function run() {
       await page.evaluate(() => JSON.stringify(localStorage).includes('private-name.wav')),
       false,
     )
+    await $('.music-hint[data-saved="true"]').waitFor()
     await page.reload()
     await click('#dock [data-app="8"]')
     assert.equal(await $('.music-volume').inputValue(), '47')
     assert.equal(await $('[data-playback="shuffle"]').getAttribute('aria-pressed'), 'true')
-    assert.deepEqual(await rows(), [])
+    await $('.music-pick').first().waitFor()
+    assert.deepEqual(await rows(), ['private-name.wav'])
+    assert.ok(await page.evaluate(() => window.playerAudio.paused))
     assert.deepEqual(errors, [])
     console.log(
       'Music browser passed: transport, modes, queue editing, search, silent audio and preference callbacks.',
@@ -181,7 +185,9 @@ async function run() {
     server.close()
   }
 }
-run().catch((e) => {
-  console.error(e)
-  process.exitCode = 1
-})
+module.exports = { silence }
+if (require.main === module)
+  run().catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+  })

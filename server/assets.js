@@ -4,6 +4,10 @@ const types = { css: 'text/css', js: 'text/javascript', html: 'text/html' }
 const names = [
   'index.html',
   'app.js',
+  'canvas.js',
+  'canvas.css',
+  'media.js',
+  'media-schema.js',
   'overview.js',
   'project-view.js',
   'workspace.js',
@@ -40,14 +44,19 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'"
 
 // Only these public assets can be served. Never resolve URLs against the filesystem.
-export function routes(base, nonce, desktopToken, syncEnabled = false) {
+export function routes(base, nonce, desktopToken, syncEnabled = false, enableMedia = false) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
-  const csp = nonce || syncEnabled ? policy.replace("connect-src 'none'", "connect-src 'self'") : policy
+  const media = !!(enableMedia && desktopToken)
+  const csp =
+    nonce || syncEnabled || media
+      ? policy.replace("connect-src 'none'", "connect-src 'self'")
+      : policy
   const entries = new Map()
   for (const name of names) {
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (media ? '<meta name="xiyu-media" content="1">' : '') +
         (nonce ? '<meta name="xiyu-live" content="' + nonce + '">' : '') +
         (desktopToken ? '<meta name="xiyu-desktop" content="' + desktopToken + '">' : '')
       buffer = Buffer.from(buffer.toString().replace('<head>', '<head>' + tags))

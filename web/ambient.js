@@ -121,7 +121,7 @@ export function createBackdrop({ native, save, load, jump }) {
     image.src = art.src
     miniature.append(image)
     get('mo-alert').before(miniature)
-    miniature.onclick = () => view(true)
+    miniature.onclick = () => view(true, false)
   }
   const particles = Array.from({ length: 14 }, (_, i) => {
     const b = document.createElement('i')
@@ -140,6 +140,7 @@ export function createBackdrop({ native, save, load, jump }) {
     saver = false,
     paused = false,
     viewing = false,
+    showPhoto = false,
     changed = false
   let pending = 0,
     locked = false,
@@ -221,8 +222,13 @@ export function createBackdrop({ native, save, load, jump }) {
   function sync() {
     const hidden =
       paused || document.hidden || pop.childElementCount > 0 || desk.classList.contains('reading')
+    const hasPhoto = !!get('local-scene')
+    const custom = viewing && showPhoto && hasPhoto
+    document.body.classList.toggle('view-photo', custom)
+    get('mo-photo').hidden = !hasPhoto
+    get('mo-photo').setAttribute('aria-pressed', String(custom))
     fps =
-      hidden || reduce.matches || mode === 'still'
+      hidden || custom || reduce.matches || mode === 'still'
         ? 0
         : mode === 'eco' || saver
           ? 20
@@ -230,13 +236,13 @@ export function createBackdrop({ native, save, load, jump }) {
             ? 30
             : 60
     // A bundled still and the moving seascape are mutually exclusive.
-    const portrait = !!art && mode === 'still'
+    const portrait = !custom && !!art && mode === 'still'
     if (art) {
       art.hidden = !portrait
       miniature.hidden = !portrait || hidden || viewing
-      sea.hidden = portrait
       hud.classList.toggle('art-view', portrait)
     }
+    sea.hidden = portrait || custom
     sea.dataset.rate = String(fps)
     if (frame) cancelAnimationFrame(frame)
     frame = 0
@@ -265,7 +271,7 @@ export function createBackdrop({ native, save, load, jump }) {
                 ? '节能动画'
                 : '轻触水面，泛起涟漪'
     for (const b of hud.querySelectorAll('[data-motion]'))
-      b.setAttribute('aria-pressed', String(mode === b.dataset.motion))
+      b.setAttribute('aria-pressed', String(!custom && mode === b.dataset.motion))
     alert.hidden = !pending || hidden
     alert.classList.toggle('mo-float', viewing)
   }
@@ -303,25 +309,57 @@ export function createBackdrop({ native, save, load, jump }) {
         room = 8 * scale
       }
       if (miniature) {
-        miniature.style.left = a.left + 31 * scale + 'px'
+        const factor = desk.classList.contains('freeboard')
+          ? Number(note.style.getPropertyValue('--fz')) || 1
+          : 1
+        miniature.style.left = a.left + 31 * scale * factor + 'px'
         miniature.style.top = a.top + a.height / 2 + 'px'
-        miniature.style.width = 55 * scale + 'px'
+        miniature.style.width = 55 * scale * factor + 'px'
       }
       // Anchor pending reviews in the gap between search and the clock.
       // The lower gutter is reserved for user-pinned apps and music controls.
       const search = get('lookup').getBoundingClientRect()
       const end = get('desk-date').getBoundingClientRect()
-      alert.style.left = (search.right + end.left) / 2 + 'px'
-      alert.style.top = bounds.top + 43 * scale + 'px'
+      let alertX = (search.right + end.left) / 2
+      let alertY = bounds.top + 43 * scale
+      if (desk.classList.contains('freeboard')) {
+        // The clock and search can move anywhere. Find a free spot for a pending
+        // approval, with a bottom-centre fallback if both gutters are occupied.
+        const regions = Array.from(desk.querySelectorAll('[data-widget]'), (el) =>
+          el.getBoundingClientRect(),
+        )
+        let widest = 0
+        alertX = bounds.left + bounds.width / 2
+        alertY = bounds.bottom - 24 * scale
+        for (const y of [bounds.top + 43 * scale, bounds.bottom - 54 * scale]) {
+          let start = bounds.left
+          for (const r of regions
+            .filter((r) => r.width && r.top < y + 22 * scale && r.bottom > y - 22 * scale)
+            .sort((a, b) => a.left - b.left)
+            .concat({ left: bounds.right, right: bounds.right })) {
+            const gap = r.left - start
+            if (gap > widest && gap >= 117 * scale) {
+              widest = gap
+              alertX = (start + r.left) / 2
+              alertY = y
+            }
+            start = Math.max(start, r.right)
+          }
+          if (widest) break
+        }
+      }
+      alert.style.left = alertX + 'px'
+      alert.style.top = alertY + 'px'
       alert.style.setProperty('--mo-scale', Math.min(1.4, scale))
     }
     pilot.style.width = w + 'px'
     pilot.style.height = h + 'px'
     draw(0)
   }
-  function view(value) {
+  function view(value, preferPhoto = true) {
     if (viewing === value || (value && pop.childElementCount)) return
     viewing = value
+    showPhoto = value && preferPhoto && !!get('local-scene')
     desk.inert = value
     document.body.classList.toggle('watching', value)
     hud.hidden = !value
@@ -335,6 +373,7 @@ export function createBackdrop({ native, save, load, jump }) {
   function change(next) {
     if (!Object.hasOwn(names, next)) return
     changed = true
+    showPhoto = false
     mode = next
     overloaded = false
     sync()
@@ -376,6 +415,10 @@ export function createBackdrop({ native, save, load, jump }) {
   hud.onclick = (e) => {
     const btn = e.target.closest('button')
     if (btn === back) view(false)
+    if (btn?.id === 'mo-photo') {
+      showPhoto = true
+      sync()
+    }
     if (btn?.dataset.motion) change(btn.dataset.motion)
   }
   window.addEventListener(
