@@ -21,7 +21,7 @@ npm start
 
 打开 [本地工作台](http://127.0.0.1:47185/)。按 Ctrl+C 停止服务。端口冲突时可先设置环境变量 `XIYU_PORT`。
 
-Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。在仓库根目录运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
+Windows 10/11 另需 .NET 8 SDK 和 WebView2 Runtime。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
 
 默认打开普通窗口。右键托盘图标可以选择实验性的「固定到桌面」，双击托盘图标恢复窗口。固定模式用于查看，输入前先还原。部分 Explorer 版本可能遮挡固定层。详见 [Windows 宿主](windows/README.md)。
 
