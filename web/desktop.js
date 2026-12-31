@@ -3,6 +3,15 @@ import { openOrganizer } from './organize.js'
 const ticket = document.querySelector('meta[name="xiyu-desktop"]')?.content
 const host = ticket && window.chrome?.webview
 export const canSync = !!host
+const appearanceKey = 'xiyu.workspace.v1'
+export const workspaceStorage = {
+  read: () => (host ? request('workspace.load') : localStorage.getItem(appearanceKey)),
+  write: (value) => {
+    if (host) return request('workspace.save', { value })
+    localStorage.setItem(appearanceKey, value)
+    return true
+  },
+}
 export const background = {
   native: !!host,
   load: () => request('background.load'),
@@ -28,7 +37,7 @@ function request(method, params = {}) {
         pending.delete(id)
         reject(new Error('未收到桌面响应，请核对操作结果后刷新。'))
       },
-      method.startsWith('organize.') ? 180000 : 30000,
+      method === 'workspace.load' ? 2200 : method.startsWith('organize.') ? 180000 : 30000,
     )
     pending.set(id, { resolve, reject, timer })
     try {
@@ -76,7 +85,8 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
     view = null,
     loading = false
   const builtin = defaults.slice(1).map((id) => ({ id, name: tools[id][0], category: standard }))
-  const title = (id) => tools[id]?.[0] ?? catalog.get(id)?.name ?? (scanned ? '应用不可用' : '正在载入')
+  const title = (id) =>
+    tools[id]?.[0] ?? catalog.get(id)?.name ?? (scanned ? '应用不可用' : '正在载入')
   const group = (item) => groups[item.id] ?? item.category
   const icons = new Map(),
     waiting = new Set()

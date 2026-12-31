@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-xiyudesk",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "汐屿桌面 · Windows 上的 DeepSeek Harness 项目工作台",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "desktop:live": "node server/start.js --desktop --live",
     "desktop": "node server/start.js --desktop",
     "test": "node --test test/*.test.js",
-    "test:ui": "node test/browser.cjs && node test/live-browser.cjs && node test/desktop-browser.cjs && node test/sync-browser.cjs && node test/control-browser.cjs && node test/ambient-browser.cjs"
+    "test:ui": "node test/browser.cjs && node test/live-browser.cjs && node test/desktop-browser.cjs && node test/sync-browser.cjs && node test/control-browser.cjs && node test/ambient-browser.cjs && node test/workspace-browser.cjs && node test/commands-browser.cjs && node test/music-browser.cjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"

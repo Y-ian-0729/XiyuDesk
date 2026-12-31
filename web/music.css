@@ -1,24 +1,36 @@
-#music-player {
-  line-height: 1.5;
+#desktop .modal:has(#music-player) {
+  width: 1020px;
+}
+.modalBody:has(#music-player) {
+  overflow: visible;
   white-space: normal;
+}
+#music-player {
+  display: grid;
+  grid-template-columns: 422px minmax(0, 1fr);
+  gap: 29px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
 #music-player .music-track {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 18px;
-  align-items: center;
-  padding: 16px;
-  background: radial-gradient(ellipse at 10% 50%, #7473ca32, transparent 64%), #1a2335;
+  text-align: center;
+  padding: 26px;
+  min-width: 0;
+  background:
+    radial-gradient(
+      circle at 50% 15%,
+      color-mix(in srgb, var(--mint) 15%, transparent),
+      transparent 46%
+    ),
+    linear-gradient(130deg, #ffffff03, #ffffff09);
   border: 1px solid var(--hair);
-  border-radius: 15px;
+  border-radius: 22px;
 }
 #music-player .music-art {
-  display: grid;
-  place-items: center;
+  margin: 0 auto 22px;
   background:
-    radial-gradient(circle, #12172b 4%, transparent 5%),
-    radial-gradient(circle at center, #e8b1ca 8%, #b5a6f3 25%, transparent 26%),
+    radial-gradient(circle, #12172b 3%, transparent 4%),
+    radial-gradient(circle at center, #e2fff7 8%, var(--mint) 22%, transparent 23%),
     conic-gradient(
       from 178deg,
       transparent 10%,
@@ -29,89 +41,245 @@
       transparent 82%
     ),
     repeating-radial-gradient(circle, #191f2d 0 1.5px, #0e1320 2px 3px);
-  border: 1px solid #757b9736;
-  box-shadow: 0 5px 13px #070b1266;
+  border: 1px solid #b9e9ff44;
+  box-shadow:
+    0 10px 27px #070b1288,
+    0 0 0 6px #06141f3a,
+    0 0 0 7px #c8f9ff14;
   border-radius: 50%;
-  height: 72px;
-  color: white;
-  font-size: 0;
+  height: 165px;
+  width: 165px;
 }
 #music-player .music-title,
-#music-player .music-list button {
+#music-player .music-list b {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 #music-player .music-title {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
+  color: #eff7ff;
 }
-#music-player .music-status {
-  color: #bdcfe6;
-  margin-top: 4px;
-  font-size: 15px;
+#music-player .music-status,
+#music-player .music-hint {
+  color: var(--muted);
+  margin-top: 6px;
+  font-size: 15.5px;
 }
 #music-player .music-line {
-  margin: 18px 0;
+  text-align: left;
+  margin: 22px 0;
   display: grid;
   align-items: center;
-  grid-template-columns: 56px 1fr 56px;
+  grid-template-columns: 55px 1fr 55px;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 16px;
+}
+#music-player .music-line:last-child {
+  margin-bottom: 0;
 }
 #music-player .music-line span:last-child {
   text-align: right;
 }
-#music-player input {
-  accent-color: var(--blue);
+#music-player input[type='range'] {
+  accent-color: var(--mint);
 }
-#music-player input:enabled {
+#music-player input[type='range']:enabled {
   cursor: pointer;
 }
-#music-player .music-controls,
-#music-player .music-toolbar {
+#music-player :is(.music-controls, .music-toolbar, .music-tools, .music-tools label, .music-sort) {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
 }
 #music-player .music-play {
-  min-width: 105px;
+  min-width: 104px;
 }
-#music-player button:disabled {
-  opacity: 0.5;
+#music-player :is(.music-prev, .music-next) {
+  background: #d9f4ff0d;
+  color: #dfecf9;
 }
-#music-player .music-toolbar {
-  border-top: 1px solid var(--hair);
-  padding: 16px 0 8px;
+#music-player :is(.music-prev, .music-next):enabled:hover {
+  background: #c8edff1f;
+}
+#music-player .music-modes {
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: #030b1644;
+  border: 1px solid var(--hair);
+  border-radius: 22px;
+  padding: 4px;
+}
+#music-player .music-modes button {
+  padding-block: 7px;
+  border-radius: 20px;
+  font-size: 15.5px;
+  color: var(--muted);
+}
+#music-player .music-modes button:hover {
+  color: white;
+}
+#music-player .music-modes [aria-pressed='true'] {
+  color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 13%, transparent);
+}
+#music-player :is(button, input):disabled {
+  opacity: 0.45;
+}
+#music-player .music-queue {
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 14px;
 }
 #music-player .music-count {
   margin-right: auto;
+  font-size: 19px;
 }
-#music-player .music-clear {
-  font-size: 15px;
+#music-player .music-add {
+  gap: 6px;
+  padding: 9px 13px;
+  background: color-mix(in srgb, var(--mint) 12%, transparent);
+  color: var(--mint);
+}
+#music-player .music-add:hover {
+  background: color-mix(in srgb, var(--mint) 20%, transparent);
+}
+#music-player :is(.music-clear, .music-sort) {
+  font-size: 16px;
+  color: var(--muted);
+  padding: 6px;
+  gap: 6px;
+}
+#music-player .music-clear:enabled:hover,
+#music-player .music-remove:enabled:hover {
+  color: #ffa7aa;
+}
+#music-player .music-sort:enabled:hover {
+  color: var(--mint);
+}
+#music-player .music-tools label {
+  flex: 1;
+  padding-inline: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  color: var(--muted);
+  gap: 9px;
+}
+#music-player .music-tools label:focus-within {
+  border-color: var(--mint);
+}
+#music-player .music-search {
+  padding: 0;
+  height: 40px;
+  margin: 0;
+  border: none;
+  outline: none;
+  min-width: 0;
+  font-size: 16px;
+}
+#music-player .music-search::placeholder {
   color: var(--muted);
 }
 #music-player .music-list {
-  max-height: 170px;
-  overflow-y: auto;
+  min-height: 0;
+  contain: size;
+  overflow: auto;
+  scrollbar-width: thin;
   scrollbar-color: #466482 transparent;
-}
-#music-player .music-list button {
-  display: block;
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  text-align: left;
+  color: var(--muted);
+  text-align: center;
   font-size: 16px;
+  line-height: 1.4;
+  overscroll-behavior: contain;
 }
-#music-player .music-list button:hover {
-  background: #ffffff0b;
+#music-player .music-empty {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  color: var(--muted);
+  border: 1px dashed var(--hair);
+  border-radius: 16px;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--mint) 4%, transparent),
+    transparent 70%
+  );
+  outline-offset: -3px;
 }
-#music-player .music-list [aria-current] {
-  color: var(--blue);
-  background: #243249;
+#music-player .music-empty:hover {
+  border-color: color-mix(in srgb, var(--mint) 60%, transparent);
+}
+#music-player .music-empty strong {
+  color: #e0ebf5;
+  font-size: 19px;
+}
+#music-player .music-empty svg {
+  color: var(--mint);
+  margin-bottom: 14px;
+}
+#music-player [data-track] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 34px);
+  gap: 2px;
+  align-items: center;
+  padding-right: 9px;
+  border-radius: 11px;
+  height: 51px;
+  line-height: 1.4;
+}
+#music-player [data-track] button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  width: 100%;
+  border-radius: 10px;
+}
+#music-player [data-track] .music-pick {
+  justify-content: flex-start;
+  height: 100%;
+  gap: 13px;
+  color: #d7e6f6;
+  padding: 0 10px;
+  text-align: left;
+}
+#music-player .music-pick b {
+  font-weight: 500;
+  font-size: 17px;
+}
+#music-player .music-pick span {
+  font-size: 15px;
+  opacity: 0.76;
+  min-width: 22px;
+  text-align: center;
+}
+#music-player [data-track]:hover {
+  background: #ffffff09;
+}
+#music-player [data-track] button:not(.music-pick):enabled:hover {
+  background: #ffffff12;
+}
+#music-player [data-track]:has([aria-current]) {
+  background: color-mix(in srgb, var(--mint) 10%, transparent);
+}
+#music-player [data-track] .music-pick[aria-current] {
+  color: var(--mint);
+}
+#music-player [data-track].music-target {
+  box-shadow: inset 0 0 0 1px var(--mint);
 }
 #music-player .music-list button:focus-visible {
   outline-offset: -3px;
+}
+#music-player .music-hint {
+  border-top: 1px solid var(--hair);
+  padding-top: 13px;
+  margin: 0;
 }

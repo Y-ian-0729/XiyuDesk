@@ -29,8 +29,12 @@ import {
   disconnectSessions,
 } from './mirror.js'
 import { createBackdrop } from './ambient.js'
-import { createDesktop, background } from './desktop.js'
-import { openMusic, mountPlayer } from './music.js'
+import { createDesktop, background, workspaceStorage } from './desktop.js'
+import { openMusic, mountPlayer, configureMusic } from './music.js'
+import { workspace, slots } from './workspace.js'
+import { customize, applyAppearance } from './personalize.js'
+import { openCommands } from './commands.js'
+import { createFocus } from './focus.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
 const $ = (s) => document.querySelector(s),
   root = $('#desktop'),
@@ -48,6 +52,10 @@ function resize() {
 addEventListener('resize', resize)
 resize()
 const icons = {
+  star: 'M12 2l3 6 6.7 1-4.8 4.8 1.1 6.8-6-3.1-6 3.1 1.1-6.8L2.3 9 9 8Z',
+  sliders:
+    'M3 6h4m6 0h8M3 18h9m6 0h3M7 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M12 18a3 3 0 1 1 6 0 3 3 0 1 1-6 0',
+  bolt: 'M14 2L4 14h7l-1 8L20 10h-7l1-8Z',
   sidebar: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16',
   orbit: 'M2 17H22M5 21H19M4 14A8 8 0 0 1 20 14M12 3V1',
   skip: 'M6 5l10 7-10 7zM18 5v14',
@@ -197,21 +205,55 @@ const steps = (d, m, c) =>
       '">' +
       Array.from({ length: m }, (_, i) => '<i class="' + (i < d ? 'ok' : '') + '"></i>').join('') +
       '</div>'
+let prefs,
+  focusTimer,
+  starredOnly = false
+const ephemeralStars = new WeakSet()
+function bookmark(p, i) {
+  return projects === sample.projects ? 'sample-' + i : p.synced ? p.bookmark : null
+}
+function starred(p, i) {
+  const key = bookmark(p, i)
+  return key ? prefs.state.bookmarks.includes(key) : ephemeralStars.has(p)
+}
+function toggleStar(i) {
+  const p = projects[i]
+  if (!p) return
+  const key = bookmark(p, i)
+  if (key) {
+    const list = prefs.state.bookmarks.filter((x) => x !== key)
+    if (!starred(p, i)) {
+      if (list.length >= 64) return notify('星标已达到 64 个，可在个性化设置中清理。')
+      list.unshift(key)
+    }
+    prefs.update({ bookmarks: list })
+  } else if (ephemeralStars.has(p)) ephemeralStars.delete(p)
+  else {
+    ephemeralStars.add(p)
+    notify('本次打开期间保持星标')
+  }
+  renderList()
+  const btn = side.querySelector('[data-star="' + i + '"]')
+  if (btn) btn.focus()
+  else $('#star-filter')?.focus()
+}
 const mast = $('#mast')
 mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工作台</span>
     <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
+  <button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button>
   <div id="lookup"></div>
   <div class="row mast-end">
     <span id="desk-date"></span><span id="desk-clock" class="time number"></span>
-    <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button></div>`
+    <button id="mo-open" data-act="backdrop" title="壁纸与海境设置">${icon('orbit', 21)}壁纸</button>
+    <button class="row" id="settings-open" data-act="settings" aria-keyshortcuts="Control+," title="个性化">${icon('sliders', 19)}个性化</button></div>`
 
-function rail(compact) {
+function rail(compact, redraw = true) {
   root.classList.toggle('compact', compact)
   const toggle = $('#rail-toggle')
   toggle.title = compact ? '展开项目栏' : '收起项目栏'
   toggle.setAttribute('aria-label', toggle.title)
   toggle.setAttribute('aria-expanded', String(!compact))
-  if (current < 0) dashboard()
+  if (redraw && current < 0 && prefs) dashboard()
 }
 
 function renderSide() {
@@ -224,15 +266,21 @@ function renderSide() {
     ${current === -1 ? 'aria-current="page"' : ''} title="项目总览" aria-label="项目总览">
     ${icon('home', 22)}<span>项目总览</span></button>
     <div class="row group">${isMirror() ? '我的会话' : '我的项目'}<span class="number">${projects.length}</span><i class="grow"></i>
+    <button class="iconBtn" id="star-filter" title="仅看星标项目" aria-label="仅看星标项目" aria-pressed="${starredOnly}" data-act="starFilter">${icon('star', 17)}</button>
     ${isLive() ? '<button data-act="newLive" class="chip import" title="新建实时项目">' + icon('plus', 15) + '新建</button>' : ''}
     <button data-act="import" class="chip import" title="导入 DSH 导出包">${icon('importLog', 17)}导入</button></div>
-    <div id="plist"></div><div id="sideFooter"></div>`
+    <div id="plist"></div><div id="focus-widget"></div><div id="sideFooter"></div>`
+  focusTimer.mount()
   renderList()
 }
 function renderList() {
   let rows = ''
-  projects.forEach((p, i) => {
+  const indices = projects.map((p, i) => ({ p, i, star: starred(p, i) }))
+  indices.sort((a, b) => Number(b.star) - Number(a.star))
+  $('#star-filter').setAttribute('aria-pressed', String(starredOnly))
+  indices.forEach(({ p, i, star }) => {
     if (
+      (starredOnly && !star) ||
       (filter !== -1 && filter !== p.state) ||
       !(p.name + p.title).toLowerCase().includes(query.toLowerCase())
     )
@@ -243,7 +291,7 @@ function renderList() {
     const label = esc(
       p.name + ' · ' + status + ' · ' + p.done + ' / ' + p.max + (p.draft ? ' · 有草稿' : ''),
     )
-    rows += `<button data-proj="${i}" style="--p:${p.c}" class="proj ${i === current ? 'chosen' : ''}"
+    rows += `<div class="railRow"><button data-proj="${i}" style="--p:${p.c}" class="proj ${i === current ? 'chosen' : ''}"
       title="${label}" aria-label="${label}" ${current === i ? 'aria-current="page"' : ''}>
       <span class="projIcon">${icon(p.ico, 20)}
         <svg viewBox="0 0 50 50" aria-hidden="true" fill="none" stroke-width="2.3">
@@ -254,7 +302,8 @@ function renderList() {
       </span><div><div class="projTop sb"><span class="name">${esc(p.name)}</span></div>
         <div class="status" style="color:${colorState[badge.state]}">${dot(colorState[badge.state])}${esc(status)}
         ${p.draft ? '<span class="muted">· 草稿</span>' : ''}
-        <span class="frac number">${p.done} / ${p.max}</span></div></div></button>`
+        <span class="frac number">${p.done} / ${p.max}</span></div></div></button>
+       <button class="pinStar iconBtn" data-star="${i}" title="${star ? '取消星标' : '标为星标'}" aria-label="${star ? '取消星标' : '标为星标'} · ${esc(p.name)}" aria-pressed="${star}">${icon('star', 17)}</button></div>`
   })
   $('#plist').innerHTML =
     rows ||
@@ -310,7 +359,7 @@ function dashboard() {
     main.innerHTML = archiveDashboard(projects, esc, fmt, icon)
     return
   }
-  sampleOverview(main, { projects, week, filter, states, colorState, esc, fmt, icon })
+  sampleOverview(main, { projects, week, filter, states, colorState, esc, fmt, icon, prefs })
 }
 
 function nodeGraph(p, i) {
@@ -1006,6 +1055,12 @@ function eventActions(d, button) {
 }
 
 function navigate(i) {
+  if (i >= 0 && !projects[i]) return
+  if (i >= 0 && i !== current && prefs.current().opening !== 'last')
+    projects[i].view = prefs.current().opening
+  if (i >= 0 && !starred(projects[i], i)) starredOnly = false
+  if (i < 0) starredOnly = false
+  if (searchOn && prefs.current().compact) rail(true, false)
   syncSelectionChanged()
   current = i
   filter = -1
@@ -1341,17 +1396,42 @@ function act(key) {
     case 'close':
       dismiss()
       break
+    case 'settings':
+      return customize({
+        prefs,
+        modal,
+        dismiss,
+        icon,
+        apply: applyPreferences,
+        focus: focusTimer,
+        notify,
+        clearStars: () => {
+          starredOnly = false
+          renderList()
+        },
+      })
+    case 'commands':
+      return commandMenu()
+    case 'starFilter':
+      starredOnly = !starredOnly
+      renderList()
+      break
     case 'rail':
-      return rail(!root.classList.contains('compact'))
+      prefs.edit({ compact: !root.classList.contains('compact') })
+      return rail(prefs.current().compact)
     case 'search':
       if (!searchOn && root.classList.contains('compact')) rail(false)
       searchOn = !searchOn
       query = ''
       renderSide()
       if (searchOn) $('#find').focus()
-      else $('#lookup button').focus()
+      else {
+        if (prefs.current().compact) rail(true)
+        $('#lookup button').focus()
+      }
       break
     case 'clear':
+      starredOnly = false
       query = ''
       filter = -1
       searchOn = false
@@ -1407,6 +1487,7 @@ function act(key) {
   }
 }
 root.addEventListener('click', (e) => {
+  if (!prefs) return
   if (e.target === pop) {
     dismiss()
     return
@@ -1416,10 +1497,12 @@ root.addEventListener('click', (e) => {
   const d = el.dataset
   if (eventActions(d, el)) return
   if (d.act) return act(d.act)
+  if (d.star !== undefined) return toggleStar(+d.star)
   if (d.proj !== undefined) return navigate(+d.proj)
   if (d.app !== undefined) return desktopTools.launch(d.app)
   if (d.time !== undefined) {
     week = !!+d.time
+    prefs.edit({ period: week ? 'week' : 'day' })
     dashboard()
     main.querySelector('[data-time="' + d.time + '"]')?.focus({ preventScroll: true })
     return
@@ -1471,7 +1554,18 @@ root.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing) return
+  if (e.isComposing || !prefs) return
+  if (!pop.children.length && (e.ctrlKey || e.metaKey) && !root.classList.contains('reading')) {
+    const key = e.key.toLowerCase()
+    if (key === 'j' || key === ',') {
+      e.preventDefault()
+      return act(key === 'j' ? 'commands' : 'settings')
+    }
+    if (e.altKey && ['1', '2', '3'].includes(key)) {
+      e.preventDefault()
+      return switchPreset(+key - 1)
+    }
+  }
   if (
     (e.ctrlKey || e.metaKey) &&
     e.key.toLowerCase() === 'k' &&
@@ -1517,15 +1611,157 @@ document.addEventListener('keydown', (e) => {
         ...pop.querySelectorAll(
           'button:not(:disabled),input:not([hidden]):not(:disabled):not([type=file]),textarea:not(:disabled),select:not(:disabled)',
         ),
-      ],
+      ].filter((el) => el.getClientRects().length),
       idx = btns.indexOf(document.activeElement)
+    if (!btns.length) return
     e.preventDefault()
     btns[(idx + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus()
   }
 })
 addEventListener('resize', () => {
-  if (current < 0) dashboard()
+  if (current < 0 && prefs) dashboard()
 })
-navigate(-1)
-dock()
-void desktopTools.start()
+
+function applyPreferences() {
+  const settings = prefs.current()
+  applyAppearance(prefs)
+  week = settings.period === 'week'
+  // Class changes leave the mounted conversation and unsent text intact.
+  rail(settings.compact)
+  focusTimer.configure(prefs.state.minutes, prefs.state.rest)
+  backdrop.footer()
+}
+function switchPreset(active) {
+  prefs.update({ active })
+  applyPreferences()
+  notify('已切换到「' + slots[active] + '」')
+}
+function commandMenu() {
+  const project = projects[current]
+  const protect = (fn) => () => {
+    if (!project || project !== projects[current]) return notify('当前项目已变化，请重新选择。')
+    fn()
+  }
+  const items = []
+  const add = (title, icon, subtitle, run, keywords = '') =>
+    items.push({ title, icon, subtitle, run, keywords })
+  add('项目总览', 'home', '查看用量与进度', () => navigate(-1))
+  if (project) {
+    add(
+      '任务流程',
+      'flow',
+      project.name,
+      protect(() => switchView('flow')),
+    )
+    add(
+      '会话详情',
+      'chat',
+      project.name,
+      protect(() => switchView('detail')),
+    )
+    add(
+      starred(project, current) ? '取消项目星标' : '标为星标',
+      'star',
+      project.name,
+      protect(() => toggleStar(current)),
+    )
+  }
+  add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
+  add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
+  add('整理桌面', 'model', '查看分类与整理预览', () => desktopTools.launch('7'))
+  add('本地音乐', 'music', '播放队列和音量', () => openMusic(modal), '播放器')
+  add(
+    focusTimer.label(),
+    'clock',
+    '专注计时与休息',
+    () => {
+      if (!prefs.current().timer) {
+        prefs.edit({ timer: true })
+        applyPreferences()
+      }
+      focusTimer.toggle()
+    },
+    '番茄钟 计时器',
+  )
+  add('导入会话', 'importLog', '从本地导出包打开', () => act('import'))
+  add('查看壁纸', 'orbit', '原画与海境设置', () => act('backdrop'))
+  if (isLive()) add('新建实时项目', 'plus', '设置模型与项目名称', () => act('newLive'))
+  if (mirror) add('同步 DSH', 'chat', '查看同步入口', () => act('goSync'))
+  if (live && !isLive()) add('实时项目', 'chat', '切换到实时工作区', () => act('goLive'))
+  if (inLibrary()) add('示例项目', 'spark', '切换到示例工作区', () => act('goSample'))
+  if (archive.projects.length && projects !== archive.projects)
+    add('已导入', 'doc', '切换到本地快照', () => act('goArchive'))
+  slots.forEach((name, i) =>
+    add(
+      '切换到「' + name + '」',
+      'sliders',
+      'Ctrl + Alt + ' + (i + 1),
+      () => switchPreset(i),
+      '方案',
+    ),
+  )
+  for (const node of document.querySelectorAll('#dock [data-app]')) {
+    const id = node.dataset.app
+    if (id.length === 64)
+      add(node.getAttribute('aria-label'), 'arrow2', '启动 Dock 应用', () =>
+        desktopTools.launch(id),
+      )
+  }
+  // Re-resolve by object identity: a sync poll may reorder or remove a row while the menu is open.
+  const links = projects.map((p, i) => ({
+    title: p.name,
+    subtitle: (starred(p, i) ? '星标 · ' : '') + p.title,
+    icon: p.ico,
+    kind: 'project',
+    run() {
+      const n = projects.indexOf(p)
+      if (n < 0) return notify('该项目已不在当前列表中。')
+      navigate(n)
+    },
+  }))
+  items.splice(1, 0, ...links)
+  function insert(text) {
+    const target = $('#draft')
+    if (!target || target.disabled || projects[current] !== project)
+      return notify('当前项目已变化，请重新选择指令。')
+    const next = target.value + (target.value && !target.value.endsWith('\n') ? '\n' : '') + text
+    if (next.length > target.maxLength) return notify('加入指令会超出草稿长度，已保留原内容。')
+    target.value = next
+    target.dispatchEvent(new Event('input', { bubbles: true }))
+    target.focus()
+    target.setSelectionRange(next.length, next.length)
+    target.scrollTop = target.scrollHeight
+  }
+  openCommands({
+    modal,
+    dismiss,
+    icon,
+    esc,
+    notify,
+    items,
+    snippets: prefs.state.snippets,
+    saveSnippets: (snippets) => prefs.update({ snippets }),
+    insert: project && !$('#draft')?.disabled ? insert : null,
+  })
+}
+
+async function startWorkspace() {
+  root.inert = true
+  prefs = await workspace(workspaceStorage, notify)
+  focusTimer = createFocus({
+    icon,
+    notify,
+    initial: prefs.state.clock,
+    save: (clock) => prefs.update({ clock }),
+  })
+  focusTimer.configure(prefs.state.minutes, prefs.state.rest)
+  configureMusic(prefs.state, prefs.update)
+  applyAppearance(prefs)
+  week = prefs.current().period === 'week'
+  navigate(-1)
+  if (prefs.current().compact) rail(true)
+  dock()
+  root.inert = false
+  void desktopTools.start()
+}
+void startWorkspace()

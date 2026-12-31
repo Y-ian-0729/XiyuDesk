@@ -1,0 +1,232 @@
+#desktop .modal:has(#commands) {
+  width: 850px;
+  padding: 27px 30px 23px;
+}
+
+.modalBody:has(#commands) {
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+#commands {
+  --tint: color-mix(in srgb, var(--mint) 10%, transparent);
+  --edge: color-mix(in srgb, var(--mint) 30%, transparent);
+  color: #e6f0fa;
+}
+#commands :focus-visible {
+  outline-offset: 0;
+}
+.cmd-search {
+  height: 60px;
+  padding: 0 19px;
+  border-radius: 16px;
+  border: 1px solid var(--hair);
+  background: #06121da8;
+  color: var(--mint);
+  gap: 15px;
+}
+.cmd-search:focus-within {
+  border-color: var(--edge);
+  box-shadow: 0 0 0 4px var(--tint);
+}
+#commands .cmd-search input {
+  border: none;
+  font-size: 20px;
+  padding: 0;
+  margin: 0;
+  outline: 0;
+  color: white;
+}
+#commands ::placeholder {
+  color: var(--dim);
+}
+.cmd-tabs {
+  height: 76px;
+  gap: 4px;
+}
+.cmd-tabs button {
+  padding: 8px 17px;
+  font-size: 16.5px;
+  font-weight: 530;
+  border-radius: 25px;
+  color: var(--muted);
+}
+.cmd-tabs button:not(:disabled):hover {
+  background: #daedff0b;
+  color: white;
+}
+.cmd-tabs [aria-pressed='true'] {
+  color: var(--mint);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.cmd-tabs [data-new-snippet] {
+  margin-left: auto;
+  color: var(--mint);
+  padding-right: 12px;
+  gap: 6px;
+}
+#commands button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+#cmd-list {
+  height: 405px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #3a5368 transparent;
+  padding-right: 5px;
+}
+.cmd-row {
+  height: 76px;
+  margin-bottom: 5px;
+  gap: 0;
+  border-radius: 14px;
+  border: 1px solid transparent;
+}
+.cmd-row:hover {
+  background: #bde4ff0a;
+}
+.cmd-row.chosen {
+  background: linear-gradient(110deg, var(--tint), #83d3ff09);
+  border-color: var(--edge);
+}
+.cmd-action {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 16px;
+  padding: 0 16px;
+  text-align: left;
+  border-radius: inherit;
+}
+.cmd-symbol {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  flex: none;
+  color: var(--blue);
+  background: #a7c8ff0e;
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.cmd-action:hover .cmd-symbol,
+.cmd-row.chosen .cmd-symbol {
+  background: var(--tint);
+  color: var(--mint);
+}
+.cmd-name {
+  min-width: 0;
+}
+.cmd-name > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cmd-name b {
+  font-size: 18px;
+  font-weight: 560;
+}
+.cmd-name > span {
+  font-size: 15.5px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.cmd-route {
+  margin-left: auto;
+  font-size: 15.5px;
+  color: var(--muted);
+  flex: none;
+}
+.cmd-route span + span,
+.cmd-row:is(.chosen, :hover) .cmd-route span:first-child {
+  display: none;
+}
+.cmd-row:is(.chosen, :hover) .cmd-route span + span {
+  display: inline;
+}
+.cmd-row:is(.chosen, :hover) .cmd-route {
+  color: var(--mint);
+}
+.cmd-row .iconBtn {
+  flex: none;
+  margin-right: 13px;
+}
+.cmd-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  height: 100%;
+  color: var(--muted);
+}
+.cmd-foot {
+  margin-top: 19px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hair);
+  color: var(--muted);
+  font-size: 15.5px;
+  gap: 19px;
+}
+.cmd-foot .row {
+  gap: 6px;
+  flex: none;
+}
+.cmd-foot kbd {
+  min-width: 26px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font:
+    14px 'Segoe UI',
+    sans-serif;
+  color: #d5e3f0;
+  background: #d8e9fd08;
+  border: 1px solid #a7d6ff25;
+}
+#cmd-position {
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-editor > .row:first-child {
+  border-top: 1px solid var(--hair);
+  padding: 16px 0 0;
+}
+.cmd-editor > label {
+  display: block;
+  margin: 24px 0 0;
+  font-size: 17px;
+  font-weight: 500;
+}
+.cmd-editor :is(input, textarea) {
+  display: block;
+  width: 100%;
+  margin: 9px 0;
+  padding: 14px 17px;
+  line-height: 1.65;
+  font-size: 18px;
+  font-weight: 400;
+  color: #effaff;
+  border-radius: 14px;
+  background: #0c1320;
+  border: 1px solid #354462;
+}
+#cmd-text {
+  height: 203px;
+  resize: none;
+}
+.cmd-ops {
+  border-top: 1px solid var(--hair);
+  margin-top: 26px;
+  padding-top: 20px;
+}
+.cmd-ops :is([data-remove], [data-confirm-remove]) {
+  color: #ffad9d;
+}

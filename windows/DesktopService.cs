@@ -48,6 +48,8 @@ internal sealed class DesktopService : IDisposable
         "apps.icon" => "图标暂不可用。",
         "background.save" => "背景偏好保存失败，请检查本机写入权限。",
         "background.load" => "无法读取背景偏好，请使用自动模式。",
+        "workspace.save" => "工作台偏好保存失败，请检查本机写入权限。",
+        "workspace.load" => "无法读取工作台偏好，已使用默认设置。",
         "dock.save" => "Dock 设置保存失败，请检查本机写入权限。",
         "dock.load" => "无法读取 Dock 设置，已使用默认布局。",
         _ => "未能完成桌面操作，请检查文件状态并刷新预览。"
@@ -79,6 +81,8 @@ internal sealed class DesktopService : IDisposable
                     "apps.launch" => catalog.Launch(p.GetProperty("id").GetString()!),
                     "background.load" => window.LoadBackground(),
                     "background.save" => window.SaveBackground(p),
+                    "workspace.load" when local.Length > 0 => window.LoadWorkspace(),
+                    "workspace.save" when local.Length > 0 => window.SaveWorkspace(p),
                     "dock.load" when local.Length > 0 => settings.Load(),
                     "dock.save" when local.Length > 0 => settings.Save(p.Deserialize<DockLayout>(DesktopRequest.Json)!),
                     "organize.preview" when local.Length > 0 => Organizer().Preview(),

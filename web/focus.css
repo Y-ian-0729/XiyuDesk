@@ -1,0 +1,114 @@
+#focus-widget {
+  flex: none;
+  margin: 7px 2px 7px 0;
+}
+.focus-panel {
+  --timer-color: var(--mint);
+  position: relative;
+  height: 106px;
+  display: grid;
+  grid-template-columns: 1fr 34px 38px;
+  grid-template-rows: 29px 40px;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 11px 15px 16px;
+  border-radius: 17px;
+  border: 1px solid var(--hair);
+  background:
+    radial-gradient(
+      ellipse at 90% 85%,
+      color-mix(in srgb, var(--timer-color) 9%, transparent),
+      transparent 70%
+    ),
+    #b0dfff08;
+}
+.focus-panel[data-mode='rest'] {
+  --timer-color: var(--lilac);
+}
+.focus-panel::after {
+  content: '';
+  position: absolute;
+  inset: auto 16px 7px;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--timer-color);
+  transform: scaleX(var(--elapsed, 0));
+  transform-origin: left;
+  pointer-events: none;
+}
+.focus-modes {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.focus-modes button {
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-weight: 500;
+}
+.focus-modes button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--timer-color) 11%, transparent);
+  color: var(--timer-color);
+}
+.focus-count {
+  margin-left: auto;
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+.focus-time {
+  font-size: 33px;
+  line-height: 1;
+  color: #f3f9ff;
+  font-weight: 550;
+  letter-spacing: -0.025em;
+  padding-left: 2px;
+}
+.focus-panel [data-focus] {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  width: 100%;
+  color: var(--muted);
+}
+.focus-panel [data-focus='reset']:disabled {
+  opacity: 0.48;
+}
+.focus-modes button:enabled:hover,
+.focus-panel [data-focus='reset']:enabled:hover {
+  background: #c7eaff1a;
+  color: #f1fcff;
+}
+.focus-panel [data-focus='toggle'] {
+  color: #051622;
+  background: var(--timer-color);
+  box-shadow: inset 0 1px #ffffff50;
+}
+.focus-panel [data-focus='toggle']:hover {
+  background: color-mix(in srgb, white 23%, var(--timer-color));
+}
+.focus-panel [data-focus='toggle'] svg {
+  fill: currentColor;
+}
+#desktop.compact .focus-panel {
+  height: 92px;
+  padding: 9px 0 14px;
+  gap: 8px;
+  grid-template-columns: 1fr;
+  grid-template-rows: 20px 38px;
+  justify-items: center;
+}
+#desktop.compact .focus-modes,
+#desktop.compact [data-focus='reset'] {
+  display: none;
+}
+#desktop.compact .focus-time {
+  font-size: 17px;
+  padding-left: 0;
+}
+#desktop.compact [data-focus='toggle'] {
+  width: 36px;
+}

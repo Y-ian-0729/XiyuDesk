@@ -31,6 +31,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             bool valid = method switch
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
+                "workspace.load" => Fields(args),
+                "workspace.save" => WindowSettings.WorkspaceBytes(args) != null,
                 "background.save" => WindowSettings.BackgroundMode(args) != null,
                 "apps.icon" or "apps.launch" => Fields(args, "id") &&
                     DockLayout.IsApp(args.GetProperty("id").GetString()),

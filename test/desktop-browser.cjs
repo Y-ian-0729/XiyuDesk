@@ -51,12 +51,18 @@ async function run() {
     page.on('request', (r) => {
       if (!r.url().startsWith(url) || r.method() !== 'GET') errors.push(r.url())
     })
+    let workspace = null
     let stored = null,
       plan = fixture
     await page.exposeFunction('nativeFixture', ({ ticket, method, params }) => {
       assert.equal(ticket, token)
       calls.push({ method, params })
       switch (method) {
+        case 'workspace.load':
+          return workspace
+        case 'workspace.save':
+          workspace = params.value
+          return true
         case 'background.load':
           return 'auto'
         case 'dock.load':
@@ -172,10 +178,19 @@ async function run() {
       (id) => document.querySelectorAll('#dock button')[1].dataset.app === id,
       key(3),
     )
+    await $('#settings-open').click()
+    await $('[data-choice="iris"]').click()
+    await page.keyboard.press('Escape')
+    await $('#side [data-star="2"]').click()
+    await page.waitForTimeout(100)
+    assert.equal(JSON.parse(workspace).profiles[0].palette, 'iris')
+    assert.deepEqual(JSON.parse(workspace).bookmarks, ['sample-2'])
     await dock(key(3)).press('Alt+ArrowRight')
     assert.equal(await $('#dock button').nth(2).getAttribute('data-app'), key(3))
     await page.reload()
     await dock(key(3)).waitFor()
+    await $('#side [data-star="2"][aria-pressed=true]').waitFor()
+    assert.equal(await $('.proj').first().getAttribute('data-proj'), '2')
     assert.equal(await $('#dock button').nth(2).getAttribute('data-app'), key(3))
     await dock(0).click()
     await $('[data-group="内容策划"]').waitFor()

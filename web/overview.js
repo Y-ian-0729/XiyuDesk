@@ -1,6 +1,5 @@
 // This report is exclusively for the sample workspace. Synced sessions and
 // imported transcripts have their own renderers and never use demo estimates.
-let chartType = 'line'
 let cover
 const fmt = (n) => n.toLocaleString('en-US')
 const pct = (n) => Math.round(n * 1000) / 10 + '%'
@@ -37,12 +36,12 @@ function dial(done, max, icon) {
   const pct = Math.round(progress * 100)
   const ticks = Array.from({ length: 121 }, (_, i) => {
     const major = i % 10 === 0
-    return `<path d="M200 34v${major ? 12 : 5}" stroke="${i < progress * 121 ? '#7cfce4' : '#c2deff'}" opacity="${major ? 0.87 : 0.45}"
+    return `<path d="M200 34v${major ? 12 : 5}" stroke="${i < progress * 121 ? 'var(--accent)' : '#c2deff'}" opacity="${major ? 0.87 : 0.45}"
       stroke-width="${major ? 2 : 1}" transform="rotate(${-132 + 2.2 * i} 200 200)"/>`
   }).join('')
   return `<section class="orbits" aria-label="项目进度">
     <svg class="scale" viewBox="0 0 400 400" fill="none" aria-hidden="true">
-      <defs><linearGradient id="arc" x2=".35" y2=".8"><stop stop-color="#7eacff"/><stop offset=".52" stop-color="#62dce1"/><stop offset="1" stop-color="#7efbce"/></linearGradient></defs>
+      <defs><linearGradient id="arc" x2=".35" y2=".8"><stop stop-color="var(--secondary)"/><stop offset=".52" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient></defs>
       <circle cx="200" cy="200" r="185" stroke="#adc9fb" stroke-opacity=".27" stroke-dasharray="2 6"/>
       <circle cx="200" cy="200" r="176" stroke="#c7e6ff33" pathLength="360" stroke-dasharray="264 96" transform="rotate(138 200 200)"/>
       ${ticks}
@@ -67,8 +66,11 @@ function nextTask(p, i) {
   return ['确认第 12 秒的钟声', '确认归档目录结构', '测试多屏切换', '查看选题与大纲'][i]
 }
 
-let order = 'state'
-export function sampleOverview(main, { projects, week, filter, states, colorState, esc, icon }) {
+export function sampleOverview(
+  main,
+  { projects, week, filter, states, colorState, esc, icon, prefs },
+) {
+  let { chart: chartType, order } = prefs.current()
   const key = week ? 'days' : 'day',
     total = projects.reduce((sum, p) => sum + p[key], 0)
   const amount = week ? 14.76 : 2.36,
@@ -154,6 +156,7 @@ export function sampleOverview(main, { projects, week, filter, states, colorStat
   }
   sort.onclick = () => {
     order = order === 'usage' ? 'state' : 'usage'
+    prefs.edit({ order })
     reportSort()
     main.querySelector('.barrows').innerHTML = rows()
   }
@@ -174,11 +177,12 @@ export function sampleOverview(main, { projects, week, filter, states, colorStat
   function draw() {
     for (const button of controls)
       button.setAttribute('aria-pressed', String(button.dataset.chart === chartType))
-    renderPlot(plot, input, output, week)
+    renderPlot(plot, input, output, week, chartType)
   }
   for (const button of controls)
     button.onclick = () => {
       chartType = button.dataset.chart
+      prefs.edit({ chart: chartType })
       draw()
     }
   draw()
@@ -191,7 +195,7 @@ function distribute(weights, total) {
   values[values.length - 1] += total - values.reduce((a, b) => a + b, 0)
   return values
 }
-function renderPlot(chart, input, output, week) {
+function renderPlot(chart, input, output, week, chartType) {
   const a = distribute(
     week
       ? [51, 76, 60, 114, 72, 98, 96]
@@ -214,7 +218,7 @@ function renderPlot(chart, input, output, week) {
     step = (right - left) / n
   const x = (i) => left + (i + 0.5) * step,
     y = (v) => base - ((base - 12) * v) / limit
-  const color = ['#68f3d6', '#8ba7ff']
+  const color = ['var(--accent)', 'var(--secondary)']
   let grid = ''
   for (let k = 0; k <= 3; k++) {
     const value = (k * limit) / 3

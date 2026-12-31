@@ -74,6 +74,8 @@ try {
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
         'web/ambient.js', 'web/ambient.css', 'web/overview.js', 'web/project-polish.css',
         'web/orbit.css', 'web/horizon.css', 'web/project-view.js',
+        'web/workspace.js', 'web/focus.js', 'web/focus.css', 'web/personalize.js', 'web/personalize.css',
+        'web/commands.js', 'web/commands.css',
         'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',
         'web/live-dashboard.css', 'web/music.css', 'web/music.js', 'web/organize.css', 'web/organize.js',
         'web/sessions.js', 'web/style.css', 'web/mirror.js', 'web/mirror.css'

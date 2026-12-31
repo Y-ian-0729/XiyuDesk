@@ -53,6 +53,24 @@ internal static class DesktopChecks
         var duplicate = Frame("background.save", new { mode = "eco" })
             .Replace("\"mode\":\"eco\"", "\"mode\":\"auto\",\"mode\":\"eco\"");
         Check(DesktopRequest.Read(duplicate, root, site, ticket) == null, "duplicate background mode");
+        Check(Accept("workspace.load", new { }), "read workspace");
+        Check(!Accept("workspace.load", new { path = "other" }), "no workspace read path");
+        Check(!Accept("workspace.save", new { }), "missing workspace JSON");
+        Check(!Accept("workspace.save", new { value = "{}", path = "other" }), "no workspace write path");
+        foreach (object? invalid in new object?[] { null, 1, true, new { }, "", "[]", "{", "null", "false",
+            "{\"a\":1,\"a\":2}", "{\"a\":1}[]", "{\"a\":1,}", new string(' ', 16384) + "{}" })
+            Check(!Accept("workspace.save", new { value = invalid }), "invalid workspace preferences");
+        var sample = Frame("workspace.save", new { value = "{}" });
+        Check(DesktopRequest.Read(sample, root + "#untrusted", site, ticket) == null, "workspace trusted source");
+        Check(DesktopRequest.Read(sample, root, site, app) == null, "workspace ticket required");
+        Check(DesktopRequest.Read(sample.Replace("\"value\":", "\"value\":\"{}\",\"value\":"),
+            root, site, ticket) == null, "duplicate workspace args");
+        Check(DesktopRequest.Read(sample.Replace("{}", "\\ud800"), root, site, ticket) == null,
+            "malformed workspace string");
+        // Eight ASCII bytes around 5,458 three-byte characters and two spaces.
+        var maxWorkspace = "{\"a\":\"" + new string('汐', 5458) + "\"}  ";
+        Check(Accept("workspace.save", new { value = maxWorkspace }), "16 KiB workspace");
+        Check(!Accept("workspace.save", new { value = maxWorkspace + " " }), "UTF-8 byte limit");
         var groups = new Dictionary<string, string> { [app] = "创作" };
         Check(Accept("dock.save", new { order = new[] { app, "0" }, groups }), "save");
         foreach (var invalid in new[] { new[] { "1" }, ["0", "0"], ["0", "2", "xyz"], ["0", "9"] })
@@ -105,6 +123,33 @@ internal static class DesktopChecks
             }
             Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "Dock unchanged");
             Check(Directory.GetFiles(directory).Length == 2, "separate settings, no cache files");
+            var workspace = Path.Combine(directory, "workspace-v1.json");
+            Check(Request("workspace.load", new { }).ValueKind == JsonValueKind.Null && !File.Exists(workspace),
+                "workspace reads do not create files");
+            Check(Request("workspace.save", new { value = maxWorkspace }).GetBoolean(), "save full workspace");
+            Check(new FileInfo(workspace).Length == 16384, "workspace stored as UTF-8 without BOM");
+            Check(Request("workspace.load", new { }).GetString() == maxWorkspace, "full workspace restored unchanged");
+            const string prefs = """{"theme":"星海","widgets":["dock","日程"],"view":{"compact":true}}""";
+            Check(Request("workspace.save", new { value = prefs }).GetBoolean(), "replace workspace");
+            Check(new WindowSettings(directory).LoadWorkspace() == prefs, "workspace persists after restart");
+            using (File.OpenRead(workspace))
+            {
+                var write = DesktopRequest.Read(sample, root, site, ticket)!;
+                var failure = service.Handle(write).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                var error = JsonSerializer.Deserialize<JsonElement>(failure).GetProperty("error").GetString();
+                Check(error != null && error.Contains("偏好") && !error.Contains(folder.Name), "write failure redacted");
+            }
+            Check(Request("workspace.load", new { }).GetString() == prefs, "failed replacement retained preferences");
+            Check(Directory.GetFiles(directory).Length == 3, "no leftover workspace temp file");
+            foreach (var bad in new[] { "null", "[]", "{", maxWorkspace + " ", "{\"a\":1,\"a\":2}" })
+            {
+                File.WriteAllText(workspace, bad);
+                Check(Request("workspace.load", new { }).ValueKind == JsonValueKind.Null, "corrupt workspace fallback");
+            }
+            File.WriteAllBytes(workspace, [123, 34, 97, 34, 58, 34, 255, 34, 125]);
+            Check(Request("workspace.load", new { }).ValueKind == JsonValueKind.Null, "malformed UTF-8 fallback");
+            Check(Request("workspace.save", new { value = prefs }).GetBoolean(), "replace damaged preferences");
+            Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "independent Dock");
             var plan = Request("organize.preview", new { });
             Check(plan.GetProperty("files").GetArrayLength() == 1, "synthetic preview");
             var outcome = Request("organize.apply", new

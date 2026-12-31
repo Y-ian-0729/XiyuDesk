@@ -5,7 +5,16 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { join, dirname, basename } from 'node:path'
 import { tmpdir } from 'node:os'
-import { appendFile, lstat, mkdtemp, mkdir, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  lstat,
+  mkdtemp,
+  mkdir,
+  realpath,
+  rm,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { createWorkbench } from '../server/http.js'
 import { fixture } from './fixtures.js'
 
@@ -120,6 +129,9 @@ test('catalog and selected detail use temporary IDs, filter private fields and r
   )
   const first = index.items.find((p) => p.name === '晨会')
   assert.equal(first.model, 'deepseek-flash')
+  assert.match(first.bookmark, /^[a-f0-9]{64}$/)
+  assert.notEqual(first.bookmark, first.id)
+  assert.equal((await call({ selected: first.bookmark, version: null })).status, 400)
   assert.deepEqual(first.usage, { input: 1600, output: 125 })
   const selected = first.id
   const detail = await read({ selected, version: null })
@@ -134,7 +146,10 @@ test('catalog and selected detail use temporary IDs, filter private fields and r
   const same = await read({ selected, version: first.version })
   assert.equal(same.detail, null)
   assert.deepEqual(same.items, index.items)
-  await appendFile(file, JSON.stringify({ type: 'session/title', data: { title: '已改名' } }) + '\n')
+  await appendFile(
+    file,
+    JSON.stringify({ type: 'session/title', data: { title: '已改名' } }) + '\n',
+  )
   const next = await read({ selected, version: first.version })
   assert.equal(next.detail.id, selected)
   assert.notEqual(next.detail.version, first.version)
@@ -229,7 +244,9 @@ test('dual actions require native token, current selection and explicit consent.
     assert.equal((await post({ ...body, command: c })).status, 409)
   assert.equal(performed.length, 0)
   assert.deepEqual(await (await post(body)).json(), { accepted: true })
-  assert.deepEqual(performed, [[data.items[0].name === '第一项' ? 'entry-one' : 'entry-two', command]])
+  assert.deepEqual(performed, [
+    [data.items[0].name === '第一项' ? 'entry-one' : 'entry-two', command],
+  ])
   await read({ ...focus, selected: another })
   assert.equal((await post(body)).status, 409)
   for (const action of ['readonly', 'end', 'archive']) {

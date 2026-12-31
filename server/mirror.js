@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { localBridge } from '../bridge/channel.js'
 import { controlSession, validAction } from './control.js'
 import { fields, safeCode, uuid } from '../bridge/protocol.js'
@@ -202,6 +202,8 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
           const rev = changed ? randomUUID() : record.version
           record = {
             source: log.header.id,
+            // This stable local bookmark never serves as a selection or control token.
+            bookmark: createHash('sha256').update('xiyu.star.v1\0' + log.header.id).digest('hex'),
             id,
             stamp: file.stamp,
             instance: file.instance,
@@ -237,6 +239,7 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
       items.push({
         ...record.meta,
         id: record.id,
+        bookmark: record.bookmark,
         version: record.version,
         modified: file.modified,
         pinned: !!file.pinned,

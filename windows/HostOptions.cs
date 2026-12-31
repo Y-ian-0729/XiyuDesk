@@ -1,4 +1,5 @@
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32;
@@ -78,6 +79,9 @@ internal sealed class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
     private readonly string background = Path.Combine(directory, "background-v1.json");
+    private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
+    private const int WorkspaceLimit = 16 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
 
     private void Validate(string file)
     {
@@ -100,7 +104,7 @@ internal sealed class WindowSettings(string directory)
     public void Save(WindowPreference value)
     {
         if (!value.Valid()) throw new InvalidDataException();
-        SaveFile(path, value);
+        SaveFile(path, JsonSerializer.SerializeToUtf8Bytes(value));
     }
 
     public static string? BackgroundMode(JsonElement args)
@@ -131,11 +135,54 @@ internal sealed class WindowSettings(string directory)
     public bool SaveBackground(JsonElement args)
     {
         var mode = BackgroundMode(args) ?? throw new InvalidDataException();
-        SaveFile(background, new { mode });
+        SaveFile(background, JsonSerializer.SerializeToUtf8Bytes(new { mode }));
         return true;
     }
 
-    private void SaveFile<T>(string destination, T value)
+    // The page owns this document's schema. The host only transports a bounded
+    // JSON object, without interpreting any field as a command or file path.
+    private static bool IsWorkspace(byte[] bytes)
+    {
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        return doc.RootElement.ValueKind == JsonValueKind.Object;
+    }
+
+    public static byte[]? WorkspaceBytes(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != 1 ||
+            !args.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.String ||
+            value.GetString() is not { Length: > 0 and <= WorkspaceLimit } text ||
+            Utf8.GetByteCount(text) > WorkspaceLimit) return null;
+        var bytes = Utf8.GetBytes(text);
+        return IsWorkspace(bytes) ? bytes : null;
+    }
+
+    public string? LoadWorkspace()
+    {
+        try
+        {
+            Validate(workspace);
+            if (!File.Exists(workspace)) return null;
+            using var file = File.OpenRead(workspace);
+            if (file.Length is 0 or > WorkspaceLimit) return null;
+            var bytes = new byte[(int)file.Length];
+            file.ReadExactly(bytes);
+            return IsWorkspace(bytes) ? Utf8.GetString(bytes) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException or
+            DecoderFallbackException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public bool SaveWorkspace(JsonElement args)
+    {
+        SaveFile(workspace, WorkspaceBytes(args) ?? throw new InvalidDataException());
+        return true;
+    }
+
+    private void SaveFile(string destination, ReadOnlySpan<byte> bytes)
     {
         Validate(destination);
         Directory.CreateDirectory(directory);
@@ -145,7 +192,7 @@ internal sealed class WindowSettings(string directory)
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(file, value);
+                file.Write(bytes);
                 file.Flush(true);
             }
             File.Move(temp, destination, true);
