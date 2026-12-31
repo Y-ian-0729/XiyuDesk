@@ -49,7 +49,10 @@ $output = [System.IO.Path]::GetDirectoryName($destination)
 $temporary = Join-Path $output ('.xiyu-build-' + [guid]::NewGuid().ToString('N'))
 $stage = (New-Item -ItemType Directory -Path $temporary).FullName
 try {
-    dotnet publish $project --no-restore -c Release --self-contained false -p:PlatformTarget=x64 -p:UseAppHost=true -p:DebugType=None -o $stage
+    # Keep packaging independent from incremental builds with debug metadata.
+    $intermediate = Join-Path $stage 'obj'
+    $binary = Join-Path $stage 'bin'
+    dotnet publish $project --no-restore -c Release --self-contained false -p:PlatformTarget=x64 -p:UseAppHost=true -p:DebugType=None "-p:IntermediateOutputPath=$intermediate/" "-p:OutputPath=$binary/" -o $stage
     if ($LASTEXITCODE -ne 0) { throw 'Publishing the Windows host failed.' }
     Assert-XiyuX64Binary (Join-Path $stage 'XiyuDesk.exe')
     Assert-XiyuX64Binary (Join-Path $stage 'runtimes\win-x64\native\WebView2Loader.dll')
