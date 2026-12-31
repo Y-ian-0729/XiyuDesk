@@ -1,0 +1,83 @@
+.xiyu-cards {
+  color-scheme: light dark;
+  margin: auto;
+  padding: 22px;
+  width: min(510px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+  border-radius: 20px;
+  box-shadow: 0 22px 90px #0a183437;
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.xiyu-cards::backdrop {
+  background: #10152060;
+}
+.xiyu-cards header,
+.xiyu-cards .xiyu-controls {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 10px 0;
+}
+.xiyu-cards header {
+  justify-content: space-between;
+  margin-top: 0;
+}
+.xiyu-cards h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.xiyu-cards p {
+  white-space: pre-wrap;
+  margin: 10px 0;
+}
+.xiyu-cards button,
+.xiyu-cards input,
+.xiyu-cards textarea,
+.xiyu-cards select {
+  background: color-mix(in srgb, CanvasText 6%, Canvas);
+  color: inherit;
+  border-radius: 9px;
+  padding: 6px 11px;
+  cursor: pointer;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.xiyu-cards button:hover {
+  border-color: #648ced;
+}
+.xiyu-cards textarea,
+.xiyu-cards input {
+  display: block;
+  width: 100%;
+  margin: 7px 0;
+  cursor: text;
+}
+.xiyu-cards textarea {
+  min-height: 105px;
+}
+.xiyu-cards .xiyu-main {
+  color: white;
+  background: #2857c9;
+}
+.xiyu-cards article {
+  border-top: 1px solid color-mix(in srgb, CanvasText 10%, Canvas);
+  padding-top: 14px;
+}
+.xiyu-cards small,
+.xiyu-cards .xiyu-note {
+  font-size: 12px;
+  opacity: 0.73;
+  display: block;
+}
+.xiyu-cards .xiyu-state {
+  font-weight: 500;
+  font-size: 13px;
+}

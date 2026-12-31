@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { tutorConfig } from './tutor.js'
 import { createWorkbench } from './http.js'
 
 const live = process.argv.includes('--live')
@@ -28,6 +29,8 @@ const privateFolder = (name) =>
 const app = createWorkbench({
   desktopToken,
   market: native,
+  links: privateFolder('links-v1'),
+  tutor: tutorConfig(process.env) ?? (native ? { setupToken: syncToken } : null),
   personal: native,
   marketUrl: process.env.XIYU_MARKET_URL,
   media: privateFolder('media-v1'),
@@ -39,6 +42,7 @@ const app = createWorkbench({
 })
 // The Windows host and build tools should never inherit the provider key.
 delete process.env.DEEPSEEK_API_KEY
+delete process.env.XIYU_TUTOR_API_KEY
 let child
 function stop() {
   child?.kill()

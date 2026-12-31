@@ -1,3 +1,4 @@
+import { openTutor } from './tutor.js'
 import {
   dayKey,
   duplicate,
@@ -200,7 +201,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     remove.onclick = async () => {
       if (remove.textContent === '删除') {
         remove.textContent = '确认删除'
-        return report('只删除汐屿中的这张卡片及复习进度。')
+        return report('将删除这张卡片及复习进度。已连接的卡盒也会同步删除。')
       }
       if (await apply(cards.filter((c) => c !== card))) close()
     }
@@ -357,7 +358,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     ${expanded ? '<div class="km-lookup"><button data-lookup>查本机卡片</button><small>匹配问题和答案 · 仅供对照</small></div><div class="km-matches" hidden></div><label>提问预览 · 写入后请核对并手动发送<textarea readonly rows="4"></textarea></label>' : ''}
     <div class="km-actions">
       <button data-copy aria-label="复制提问" title="复制提问">${icon('copy', 16)}${expanded ? '复制提问' : ''}</button>
-      <button data-card>存为卡片</button><button data-draft class="km-main">写入草稿</button>
+      <button data-card>存为卡片</button><button data-tutor>独立讲解</button><button data-draft class="km-main">写入草稿</button>
     </div>`
   function setupAsk(root, excerpt) {
     const quote = $(root, '.km-quote')
@@ -406,6 +407,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
         report('请手动复制提问预览。')
       }
     }
+    $(root, '[data-tutor]').onclick = () => openTutor({ text: quote.value, mode, openCard })
     $(root, '[data-card]').onclick = () => openCard({ answer: quote.value })
     $(root, '[data-draft]').onclick = () => {
       const prompt = makePrompt(mode, quote.value)
@@ -454,6 +456,10 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
   return {
     openAsk,
     openCard,
+    ready: () => !locked && !busy && !reading && !dialog.open,
+    syncRows(list) {
+      return this.ready() && apply(list)
+    },
     setActive(enabled) {
       const on = enabled('kmpReview')
       if (on === active) return

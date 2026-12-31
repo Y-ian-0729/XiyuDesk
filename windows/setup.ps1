@@ -52,6 +52,11 @@ function Read-XiyuManifest([string]$Root) {
     $rootNames = @('README.md','LICENSE','package.json','cordis.patch.yml','start.cmd','start-live.cmd',
         'install-bridge.cmd','install.cmd','uninstall.cmd','XiyuDesk.exe')
     $subdirs = @('web','windows','server','bridge','licenses','docs','runtime')
+    # Older installed releases have no KMP connector. Validate them as before during upgrades.
+    if ($lines -cmatch '^[a-f0-9]{64}  install-kmp\.cmd$') {
+        $rootNames += 'install-kmp.cmd'
+        $subdirs += 'adapters'
+    }
     $entries = @{}
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($i -eq $lines.Count - 1 -and !$lines[$i]) { break }
@@ -308,7 +313,7 @@ try {
     }
     else {
         Write-Host '卸载仅移除桌面应用、快捷方式和匹配的登录启动项。'
-        Write-Host '若还需移除独立的 DSH 插件，请先退出 DSH 并运行 install-bridge.cmd --remove。'
+        Write-Host '如需移除 DSH 插件，退出 DSH 后运行 install-bridge.cmd --remove 或 install-kmp.cmd --remove。'
     }
     if ((Read-Host "确认$label 请输入 Y，其他输入取消") -ne 'Y') { Write-Host '已取消。'; exit 0 }
 

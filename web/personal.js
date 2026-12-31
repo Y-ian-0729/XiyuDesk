@@ -15,6 +15,7 @@ export function personalTools({ nodes, icon, notify, insertDraft }) {
     const group = groups[kind]
     group.loading ??= openPersonalStore(personalStorage, kind, notify)
       .then((store) => {
+        group.store = store
         group.view = group.init({
           nodes,
           icon,
@@ -51,6 +52,10 @@ export function personalTools({ nodes, icon, notify, insertDraft }) {
   selectionTools(actions, icon)
   return {
     ...actions,
+    async access(kind) {
+      if (!(await load(kind))) throw new Error('组件读取失败')
+      return groups[kind]
+    },
     sync(on, edit) {
       editing = edit
       enabled = (id) => !edit && on(id)

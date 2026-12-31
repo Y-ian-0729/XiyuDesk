@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("汐屿桌面")]
 [assembly: AssemblyProduct("XiyuDesk")]
-[assembly: AssemblyVersion("0.14.0.0")]
+[assembly: AssemblyVersion("0.15.0.0")]
 
 internal static class Launcher
 {
@@ -24,6 +24,7 @@ internal static class Launcher
         foreach (var key in new[] { "NODE_OPTIONS", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
             "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE", "DEEPSEEK_API_KEY",
             "XIYU_DESKTOP_TOKEN", "XIYU_SYNC_TOKEN", "DOTNET_ROLL_FORWARD" }) env.Remove(key);
+        if (!arguments.StartsWith("server/start.js ", StringComparison.Ordinal)) env.Remove("XIYU_TUTOR_API_KEY");
         env["DOTNET_ROOT"] = env["DOTNET_ROOT_X64"] = Path.Combine(Root, @"runtime\dotnet");
         env["DOTNET_MULTILEVEL_LOOKUP"] = "0";
         env["DOTNET_DISABLE_GUI_ERRORS"] = "1";

@@ -16,8 +16,17 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
-const packageName = 'dsh-plugin-xiyudesk-bridge'
-const source = fileURLToPath(new URL('../bridge', import.meta.url))
+const sessionPlugin = 'dsh-plugin-xiyudesk-bridge'
+const cardPlugin = 'dsh-plugin-xiyu-kmp-link'
+const cardFiles = [
+  'package.json',
+  'host.js',
+  'protocol.js',
+  'dist/client.js',
+  'cordis.patch.yml',
+  'LICENSE',
+  'README.md',
+]
 const legacyFiles = [
   'package.json',
   'LICENSE',
@@ -68,9 +77,34 @@ function directory(parent, child) {
   return path
 }
 
-function readPackage(dir) {
+// Isolated pnpm profiles link node_modules/<package> into their own virtual store.
+// Only accept the exact package directory inside this profile, never a linked source.
+function installedPackage(profile, packageName) {
+  const modules = join(profile, 'node_modules')
+  const target = join(modules, packageName)
+  if (!lstatSync(modules).isDirectory()) throw new Error('DSH 插件目录无效。')
+  if (!lstatSync(target).isSymbolicLink()) return readPackage(target, packageName)
+  const store = join(modules, '.pnpm')
+  const dir = realpathSync(target)
+  const segments = relative(realpathSync(modules), dir).split(/[\\/]/)
+  if (
+    !lstatSync(store).isDirectory() ||
+    segments.length !== 4 ||
+    segments[0] !== '.pnpm' ||
+    !segments[1].startsWith(packageName + '@') ||
+    segments[2] !== 'node_modules' ||
+    segments[3] !== packageName
+  )
+    throw new Error('DSH 插件链接指向未知位置。')
+  return readPackage(dir, packageName)
+}
+
+function readPackage(dir, packageName) {
+  const kmp = packageName === cardPlugin
+  const required = kmp ? cardFiles : legacyFiles
   try {
     if (!lstatSync(dir).isDirectory()) throw new Error()
+    if (kmp && !lstatSync(join(dir, 'dist')).isDirectory()) throw new Error()
     const read = (name) => {
       const path = join(dir, name)
       if (!lstatSync(path).isFile()) throw new Error()
@@ -82,19 +116,19 @@ function readPackage(dir) {
       pkg.name !== packageName ||
       typeof pkg.version !== 'string' ||
       !/^\d+\.\d+\.\d+$/.test(pkg.version) ||
-      pkg.main !== './index.js' ||
+      pkg.main !== (kmp ? './host.js' : './index.js') ||
       pkg.dsh?.bundle?.patch !== './cordis.patch.yml' ||
       (!Array.isArray(pkg.files) && pkg.version !== '0.5.0')
     )
       throw new Error()
 
-    const names = [...new Set([...legacyFiles, ...(pkg.files ?? [])])].sort()
+    const names = [...new Set([...required, ...(pkg.files ?? [])])].sort()
     const files = new Map()
     const hash = createHash('sha256')
     for (const name of names) {
       if (
         typeof name !== 'string' ||
-        (!legacyFiles.includes(name) && !/^[a-z][a-z0-9-]*\.js$/.test(name))
+        (!required.includes(name) && (kmp || !/^[a-z][a-z0-9-]*\.js$/.test(name)))
       ) {
         throw new Error()
       }
@@ -102,29 +136,33 @@ function readPackage(dir) {
       files.set(name, data)
       hash.update(name + ':' + data.length + ':').update(data)
     }
-    return { version: pkg.version, hash: hash.digest('hex'), files }
+    return { packageName, version: pkg.version, hash: hash.digest('hex'), files }
   } catch {
-    throw new Error('汐屿会话插件不完整或格式错误，请检查插件文件并完整解压。')
+    throw new Error(
+      (kmp ? '汐屿卡片' : '汐屿会话') + '插件不完整或格式错误，请检查插件文件并完整解压。',
+    )
   }
 }
 
 // Never overwrite a published package. A rebuilt release with the same version
 // gets its own directory so earlier backups can still be used for rollback.
 function publish(root, pkg) {
+  const { packageName } = pkg
   for (const id of [pkg.version, pkg.version + '-' + pkg.hash.slice(0, 16)]) {
     const parent = directory(root, id)
     const path = join(parent, packageName)
     if (!existsSync(path)) {
       const temp = mkdtempSync(join(parent, '.stage-'))
+      if (packageName === cardPlugin) directory(temp, 'dist')
       for (const [file, data] of pkg.files) writeNew(join(temp, file), data)
       renameSync(temp, path)
     }
-    if (readPackage(path).hash === pkg.hash) return { id, hash: pkg.hash }
+    if (readPackage(path, packageName).hash === pkg.hash) return { id, hash: pkg.hash }
   }
   throw new Error('已保存的插件与本次内容不一致，为保护旧版本已停止安装。')
 }
 
-function snapshot(profile) {
+function snapshot(profile, packageName) {
   try {
     const files = {}
     for (const name of profileFiles) {
@@ -143,7 +181,9 @@ function snapshot(profile) {
     delete others.dependencies[packageName]
     return { files, others, dependency, active }
   } catch {
-    throw new Error('无法读取 DSH 桌面配置。请先打开一次 DeepSeek Harness 桌面版，再从托盘完全退出。')
+    throw new Error(
+      '无法读取 DSH 桌面配置。请先打开一次 DeepSeek Harness 桌面版，再从托盘完全退出。',
+    )
   }
 }
 
@@ -165,7 +205,9 @@ function historyDirectory(root, profile) {
 
 function latest(history) {
   return readdirSync(history)
-    .filter((id) => /^\d{13}-[a-z0-9]{6}$/i.test(id) && existsSync(join(history, id, 'restore.json')))
+    .filter(
+      (id) => /^\d{13}-[a-z0-9]{6}$/i.test(id) && existsSync(join(history, id, 'restore.json')),
+    )
     .sort()
     .at(-1)
 }
@@ -180,7 +222,7 @@ function saveBackup(history, before, previous, next) {
   return backup
 }
 
-function rollbackTarget(root, history, current, profile, state) {
+function rollbackTarget(root, history, current, profile, state, packageName) {
   const id = latest(history)
   if (!id) throw new Error('当前 DSH 配置没有可回滚的汐屿插件备份。')
   const backup = join(history, id)
@@ -205,7 +247,7 @@ function rollbackTarget(root, history, current, profile, state) {
     if (
       /^\d+\.\d+\.\d+(-[a-f0-9]{16})?$/.test(previous.id) &&
       lstatSync(join(root, previous.id)).isDirectory() &&
-      readPackage(join(root, previous.id, packageName)).hash === previous.hash
+      readPackage(join(root, previous.id, packageName), packageName).hash === previous.hash
     )
       return previous
   } catch {}
@@ -213,8 +255,11 @@ function rollbackTarget(root, history, current, profile, state) {
 }
 
 // Desktop's own CLI owns the profile lock, pnpm and the Cordis bundle list.
-function runCli(dir, env, home, path) {
-  const cli = join(dir, 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js')
+function runCli(dir, env, home, packageName, path) {
+  const cli = join(
+    dir,
+    'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js',
+  )
   const action = path
     ? [
         'add',
@@ -256,34 +301,42 @@ export function installBridge({
   remove = false,
   rollback = false,
   env = process.env,
-  bridge = source,
+  kmp = false,
+  bridge = fileURLToPath(new URL(kmp ? '../adapters/kmp' : '../bridge', import.meta.url)),
 } = {}) {
+  const packageName = kmp ? cardPlugin : sessionPlugin
   const dir = env.XIYU_DSH_DIR || join(env.LOCALAPPDATA || '', 'Programs', 'DeepSeek Harness')
   if (
     !isAbsolute(dir) ||
     !existsSync(join(dir, executable)) ||
     !existsSync(join(dir, 'resources', 'app.asar'))
   ) {
-    throw new Error('未找到 DeepSeek Harness 桌面版。自定义安装位置请用 XIYU_DSH_DIR 指向安装目录。')
+    throw new Error(
+      '未找到 DeepSeek Harness 桌面版。自定义安装位置请用 XIYU_DSH_DIR 指向安装目录。',
+    )
   }
   const home = desktopHome(env)
   const profile = join(home, 'profiles', 'desktop')
-  const before = snapshot(profile)
+  const before = snapshot(profile, packageName)
   if (remove && !before.dependency && !before.active) return {}
-  if (!isAbsolute(env.LOCALAPPDATA || '')) throw new Error('无法定位本机应用数据目录 LOCALAPPDATA。')
+  if (!isAbsolute(env.LOCALAPPDATA || ''))
+    throw new Error('无法定位本机应用数据目录 LOCALAPPDATA。')
   if (before.active !== (before.dependency ? 1 : 0) && !(rollback && before.active === 0)) {
     throw new Error('汐屿插件已禁用或注册异常。请先在 DSH 检查插件设置。')
   }
-  const root = directory(directory(env.LOCALAPPDATA, 'XiyuDesk'), 'plugins')
+  const plugins = directory(directory(env.LOCALAPPDATA, 'XiyuDesk'), 'plugins')
+  const root = kmp ? directory(plugins, 'kmp-link') : plugins
   const history = historyDirectory(root, profile)
   const target = join(profile, 'node_modules', packageName)
   const previous =
-    before.dependency && !(rollback && !existsSync(target)) ? publish(root, readPackage(target)) : null
+    before.dependency && !(rollback && !existsSync(target))
+      ? publish(root, installedPackage(profile, packageName))
+      : null
   const next = rollback
-    ? rollbackTarget(root, history, previous, profile, before)
+    ? rollbackTarget(root, history, previous, profile, before, packageName)
     : remove
       ? null
-      : publish(root, readPackage(bridge))
+      : publish(root, readPackage(bridge, packageName))
   const path = next && join(root, next.id, packageName)
   if (!next && !before.dependency) return {}
   if (next && previous?.hash === next.hash && before.active && pointsTo(profile, before, path))
@@ -291,27 +344,27 @@ export function installBridge({
 
   const backup = saveBackup(history, before, previous, next)
   try {
-    if (!isDeepStrictEqual(before.files, snapshot(profile).files)) {
+    if (!isDeepStrictEqual(before.files, snapshot(profile, packageName).files)) {
       throw new Error('DSH 配置正在被其他程序修改，已停止操作。')
     }
     // pnpm 11 can report success for add over an existing file: dependency
     // while keeping the previous version in the lockfile and node_modules.
     if (before.dependency) {
-      runCli(dir, env, home)
-      const after = snapshot(profile)
+      runCli(dir, env, home, packageName)
+      const after = snapshot(profile, packageName)
       checkOthers(before, after)
       if (after.dependency || after.active || existsSync(target)) {
         throw new Error('DSH 仍保留旧版汐屿插件，已停止操作。')
       }
     }
     if (next) {
-      runCli(dir, env, home, path)
-      const after = snapshot(profile)
+      runCli(dir, env, home, packageName, path)
+      const after = snapshot(profile, packageName)
       checkOthers(before, after)
       if (
         after.active !== 1 ||
         !pointsTo(profile, after, path) ||
-        readPackage(target).hash !== next.hash
+        installedPackage(profile, packageName).hash !== next.hash
       ) {
         throw new Error('DSH 未正确启用插件，或已安装版本与源文件不符。')
       }
@@ -323,14 +376,22 @@ export function installBridge({
       error.message +
         '\n配置备份目录 ' +
         backup +
-        '\n请先检查备份。可运行 install-bridge.cmd --rollback 恢复上一次的插件状态。',
+        '\n请先检查备份。可运行 ' +
+        (kmp ? 'install-kmp.cmd' : 'install-bridge.cmd') +
+        ' --rollback 恢复上一次的插件状态。',
     )
   }
 }
 
 function main(args) {
+  const kmp = args[0] === '--kmp'
+  if (kmp) args = args.slice(1)
   if (args.length > 1 || (args.length === 1 && !['--remove', '--rollback'].includes(args[0]))) {
-    throw new Error('运行 install-bridge.cmd 安装或更新。加 --remove 卸载，加 --rollback 回滚。')
+    throw new Error(
+      '运行 ' +
+        (kmp ? 'install-kmp.cmd' : 'install-bridge.cmd') +
+        ' 安装或更新。加 --remove 卸载，加 --rollback 回滚。',
+    )
   }
   const remove = args[0] === '--remove'
   const rollback = args[0] === '--rollback'
@@ -345,10 +406,16 @@ function main(args) {
     throw new Error('请先从系统托盘完全退出 DeepSeek Harness，再重新运行。')
   }
   const action = rollback ? '回滚' : remove ? '卸载' : '安装或更新'
-  console.log('正在' + action + '汐屿会话插件…')
-  const { backup } = installBridge({ remove, rollback })
+  console.log('正在' + action + (kmp ? '汐屿卡片插件…' : '汐屿会话插件…'))
+  const { backup } = installBridge({ remove, rollback, kmp })
   if (backup) console.log('配置备份目录 ' + backup)
   if (rollback) console.log('已恢复先前的插件状态，请重新打开 DSH 桌面版。')
+  else if (kmp)
+    console.log(
+      remove
+        ? '汐屿卡片插件已卸载。'
+        : '安装完成。重新打开 DSH，在侧栏点「汐屿卡片库」，选择工作区并连接。',
+    )
   else
     console.log(
       remove

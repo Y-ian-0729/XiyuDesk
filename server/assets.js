@@ -29,6 +29,11 @@ const names = [
   'kmp.js',
   'kmp-data.js',
   'kmp.css',
+  'tutor.js',
+  'tutor-text.js',
+  'tutor.css',
+  'links.js',
+  'links.css',
   'planner.js',
   'planner.css',
   'weather.js',
@@ -83,12 +88,14 @@ export function routes(
   market = false,
   community = false,
   personal = false,
+  links = false,
+  tutorKey = null,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
   const weather = !!(enableWeather && desktopToken)
   const csp =
-    nonce || syncEnabled || media || weather || community
+    nonce || syncEnabled || media || weather || community || links || tutorKey
       ? policy.replace("connect-src 'none'", "connect-src 'self'")
       : policy
   const entries = new Map()
@@ -96,6 +103,8 @@ export function routes(
     let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
     if (name === 'index.html') {
       const tags =
+        (links && desktopToken ? '<meta name="xiyu-links" content="1">' : '') +
+        (tutorKey ? '<meta name="xiyu-tutor" content="' + tutorKey + '">' : '') +
         (personal && desktopToken ? '<meta name="xiyu-personal" content="1">' : '') +
         (market && desktopToken ? '<meta name="xiyu-market" content="1">' : '') +
         (community ? '<meta name="xiyu-community" content="' + community + '">' : '') +

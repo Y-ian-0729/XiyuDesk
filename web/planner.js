@@ -25,7 +25,8 @@ function restore(raw) {
     .filter(
       (task) => validDay(task?.date) && cleanText(task.title) && typeof task.done === 'boolean',
     )
-    .map(({ date, title, done, priority }) => ({
+    .map(({ id, date, title, done, priority }) => ({
+      ...(typeof id === 'string' ? { id } : {}),
       date,
       title: title.trim(),
       done,
@@ -423,7 +424,12 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
       notify('已达 60 项，请先移除不再需要的待办。')
       return
     }
-    const next = { ...edit, title, date: date.value, done: edit?.done ?? false }
+    const next = {
+      ...(edit ?? (crypto.randomUUID ? { id: crypto.randomUUID(), priority: 'medium' } : {})),
+      title,
+      date: date.value,
+      done: edit?.done ?? false,
+    }
     const updated = edit ? items.map((t) => (t === edit ? next : t)) : [next, ...items]
     if (!commit(updated, 'form')) return
     if (next.date !== selected) {
@@ -463,6 +469,12 @@ export function createPlanner({ calendar, tasks, icon, notify, store, writeDiary
     attributeFilter: ['class'],
   })
   return {
+    ready: () => !edit && !document.querySelector('.task-import[open]'),
+    replace(list) {
+      items = list
+      undo.length = 0
+      render()
+    },
     setActive(showCalendarCard, showTaskCard) {
       if (calendarOn === showCalendarCard && tasksOn === showTaskCard) return
       calendarOn = showCalendarCard

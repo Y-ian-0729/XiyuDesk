@@ -725,6 +725,28 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
   draw()
   return {
     openDiary,
+    ready: () => !locked && !busy && !dialog.open,
+    async syncRows(list) {
+      if (!this.ready()) return false
+      busy = true
+      try {
+        if (!(await store.save({ version: 1, entries: list }))) return false
+        for (const [id, draft] of drafts) {
+          const old = entries.find((e) => e.id === id)
+          if (old && JSON.stringify(old) !== JSON.stringify(list.find((e) => e.id === id))) {
+            const copy = { ...draft, id: crypto.randomUUID() }
+            drafts.delete(id)
+            drafts.set(copy.id, copy)
+            notify('原日记已变化，未提交的草稿已留作新日记。')
+          }
+        }
+        entries = list
+        draw()
+        return true
+      } finally {
+        busy = false
+      }
+    },
     setActive(enabled) {
       const on = ['moyiWrite', 'moyiMood', 'moyiReview'].some(enabled)
       if (on === active) return

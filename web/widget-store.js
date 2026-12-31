@@ -5,8 +5,11 @@ const valid = (obj) => obj && typeof obj === 'object' && !Array.isArray(obj)
 
 export async function openWidgetStore(storage, notify) {
   let data = { version: 1 },
+    previous,
     pending,
+    taskRevision = 0,
     writing = false,
+    drain,
     locked = false,
     failed = false
   const listeners = new Set()
@@ -15,6 +18,7 @@ export async function openWidgetStore(storage, notify) {
   }
   try {
     const text = await storage.read()
+    previous = text
     if (text !== null) {
       const next = fits(text) && JSON.parse(text)
       if (
@@ -37,6 +41,7 @@ export async function openWidgetStore(storage, notify) {
       pending = null
       try {
         if ((await storage.write(value)) !== true) throw new Error()
+        previous = value
         failed = false
         if (!pending) status('已保存')
       } catch {
@@ -48,6 +53,14 @@ export async function openWidgetStore(storage, notify) {
     writing = false
   }
   return {
+    ready: () => !writing && !locked && !failed,
+    revision: () => taskRevision,
+    valid: async () => !locked && !writing && (await storage.read()) === previous,
+    async saveTasks(items) {
+      if (!this.ready() || !this.set('tasks', { version: 1, items })) return false
+      await drain
+      return this.ready()
+    },
     get(key) {
       return keys.includes(key) ? structuredClone(data[key] ?? null) : null
     },
@@ -70,9 +83,10 @@ export async function openWidgetStore(storage, notify) {
         return false
       }
       data = next
+      if (key === 'tasks') taskRevision++
       pending = text
       status('保存中')
-      void flush()
+      if (!writing) drain = flush()
       return true
     },
   }

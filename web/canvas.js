@@ -825,6 +825,7 @@ export function createCanvas({ root, prefs, resize, icon, notify, footer, insert
   return {
     open,
     personal: utilities.personal,
+    links: utilities.links,
     refresh,
     get editing() {
       return !!editor

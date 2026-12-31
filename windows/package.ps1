@@ -62,9 +62,13 @@ try {
 
     # Explicit allowlist. Never bundle development dependencies, logs, personal
     # settings, user-created files or binaries left in the regular build folders.
+    & node (Join-Path $root 'adapters/kmp/build.js')
+    if ($LASTEXITCODE) { throw 'KMP connector build failed.' }
     $files = @{}
     foreach ($path in @(
-        'docs/moyi.md', 'docs/kmp.md',
+        'install-kmp.cmd', 'adapters/kmp/package.json', 'adapters/kmp/host.js', 'adapters/kmp/protocol.js',
+        'adapters/kmp/cordis.patch.yml', 'adapters/kmp/dist/client.js', 'adapters/kmp/LICENSE', 'adapters/kmp/README.md',
+        'docs/moyi.md', 'docs/kmp.md', 'docs/links.md', 'docs/tutor.md',
         'docs/extensions.md','docs/community.md','docs/examples/studio-clocks.widget.json',
         'docs/examples/studio-sprint.widget.json','docs/examples/studio-checklist.widget.json',
         'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'docs/dsh-desktop-mode.LICENSE',
@@ -72,7 +76,7 @@ try {
         'bridge/package.json', 'bridge/cordis.patch.yml', 'bridge/LICENSE', 'bridge/index.js',
         'bridge/catalog.js', 'bridge/compatibility.js', 'bridge/public-events.js', 'bridge/channel.js', 'bridge/protocol.js', 'bridge/controller.js',
         'server/control.js', 'server/install-bridge.js',
-        'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
+        'server/tutor.js', 'server/links.js', 'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
         'web/ambient.js', 'web/ambient.css', 'web/overview.js', 'web/project-polish.css',
@@ -84,6 +88,7 @@ try {
         'web/theme-cards.js', 'web/personal.js', 'web/personal-store.js', 'web/personal.css',
         'web/moyi.js', 'web/moyi-data.js', 'web/moyi.css', 'web/task-import.js',
         'web/kmp.js', 'web/kmp-data.js', 'web/kmp.css',
+        'web/links.js', 'web/links.css', 'web/tutor.js', 'web/tutor-text.js', 'web/tutor.css',
         'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
         'web/planner.js', 'web/planner.css', 'web/weather.js', 'web/weather.css', 'web/resources.js', 'web/resources.css',
         'web/commands.js', 'web/commands.css',

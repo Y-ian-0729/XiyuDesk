@@ -5,6 +5,8 @@ import { liveApi } from './live.js'
 import { routes } from './assets.js'
 import { communityProxy } from './community.js'
 import { weatherService } from './weather.js'
+import { tutorApi } from './tutor.js'
+import { linkService } from './links.js'
 import { mediaService } from './media.js'
 
 export function createWorkbench(options = {}) {
@@ -13,6 +15,9 @@ export function createWorkbench(options = {}) {
   const mirror = options.desktopToken && options.sync ? sessionMirror(options.sync) : null
   const media = options.desktopToken && options.media ? mediaService(options.media) : null
   const weather = options.desktopToken && options.weather ? weatherService(options.weather) : null
+  const links = options.desktopToken && options.links ? linkService(options.links) : null
+  const tutorKey = options.tutor ? randomBytes(32).toString('hex') : null
+  const tutor = tutorKey ? tutorApi(tutorKey, options.tutor) : null
   const marketKey = options.marketUrl ? randomBytes(32).toString('hex') : null
   let community = null
   if (marketKey) {
@@ -32,11 +37,21 @@ export function createWorkbench(options = {}) {
     options.market,
     community ? marketKey : null,
     options.personal,
+    !!links,
+    tutorKey,
   )
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)
       res.end()
+      return
+    }
+    if (links && req.url === '/api/links') {
+      links(req, res).catch(() => res.destroy())
+      return
+    }
+    if (tutor && req.url === '/api/tutor') {
+      tutor.handle(req, res).catch(() => res.destroy())
       return
     }
     if (community && req.url === '/api/community') {
@@ -74,6 +89,7 @@ export function createWorkbench(options = {}) {
   server.shutdown = async () => {
     server.close()
     mirror?.clear()
+    tutor?.close()
     await api?.close()
     server.closeAllConnections()
   }

@@ -47,7 +47,8 @@ function makePackage(path, release = version) {
 
 // Everything including the previous release and the fake CLI lives below a
 // temporary directory. The mock CLI is the only writer to the fake profile.
-function fixture(t, legacy = false) {
+function fixture(t, legacy = false, plugin = name) {
+  const name = plugin
   const root = mkdtempSync(join(tmpdir(), 'xiyu-install-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const home = join(root, 'user', 'DSH')
@@ -104,10 +105,45 @@ function fixture(t, legacy = false) {
   return { env, home, dir, plugins, target, bridge, manifest, profile, cli, drive }
 }
 
+test('KMP is an independent plugin with a separate rollback and nested UI bundle', (t) => {
+  const plugin = 'dsh-plugin-xiyu-kmp-link'
+  const f = fixture(t, false, plugin)
+  const { bridge } = f
+  const pkg = json(join(bridge, 'package.json'))
+  pkg.name = plugin
+  pkg.main = './host.js'
+  pkg.files = [
+    'host.js',
+    'protocol.js',
+    'dist/client.js',
+    'README.md',
+    'LICENSE',
+    'cordis.patch.yml',
+  ]
+  mkdirSync(join(bridge, 'dist'))
+  for (const file of pkg.files) writeFileSync(join(bridge, file), 'fixture')
+  save(join(bridge, 'package.json'), pkg)
+  const before = json(f.manifest)
+  const opts = { ...f, kmp: true }
+  assert.ok(installBridge(opts).backup.includes('kmp-link'))
+  assert.ok(existsSync(join(f.target, 'dist', 'client.js')))
+  assert.ok(!existsSync(join(f.target, 'controller.js')))
+  assert.deepEqual(json(f.manifest).dsh.profile.bundles, [...before.dsh.profile.bundles, plugin])
+  assert.ok(!installBridge(opts).backup)
+  installBridge({ ...opts, rollback: true })
+  assert.deepEqual(json(f.manifest), before)
+  pkg.files.push('../outside')
+  save(join(bridge, 'package.json'), pkg)
+  assert.throws(() => installBridge(opts), /不完整/)
+})
+
 test('offline CLI uses a stable copy and backs up the profile before changing it', (t) => {
   const f = fixture(t)
   const staged = join(f.plugins, version, name)
-  const originals = readdirSync(f.profile).map((file) => [file, readFileSync(join(f.profile, file))])
+  const originals = readdirSync(f.profile).map((file) => [
+    file,
+    readFileSync(join(f.profile, file)),
+  ])
   writeFileSync(join(f.bridge, '.env'), 'not part of plugin')
   const { backup } = installBridge(f)
   assert.ok(backup.startsWith(join(f.plugins, 'backups')))

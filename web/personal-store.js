@@ -9,6 +9,7 @@ const valid = (value) => value?.version === 1 && !Array.isArray(value)
 export async function openPersonalStore(storage, kind, notify) {
   if (!['moyi', 'kmp'].includes(kind)) throw new TypeError('Unknown library')
   let previous,
+    revision = 0,
     value = null,
     locked = false,
     saving = false
@@ -27,6 +28,9 @@ export async function openPersonalStore(storage, kind, notify) {
   }
   return {
     get: () => structuredClone(value),
+    revision: () => revision,
+    ready: () => !locked && !saving,
+    valid: async () => !locked && !saving && (await storage.read(kind)) === previous,
     async save(next) {
       if (locked) {
         notify(name + '暂不可写，请检查原文件。')
@@ -48,6 +52,7 @@ export async function openPersonalStore(storage, kind, notify) {
         if ((await storage.write(kind, text)) !== true) throw new Error()
         previous = text
         value = JSON.parse(text)
+        revision++
         return true
       } catch {
         notify(name + '未保存，请检查本机权限和剩余空间。')

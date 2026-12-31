@@ -1,3 +1,4 @@
+import { connectLibraries } from './links.js'
 import { personalTools } from './personal.js'
 import { importTasks } from './task-import.js'
 import { market } from './market-store.js'
@@ -289,8 +290,17 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
     planner?.setActive(enabled('calendar'), enabled('tasks'))
     countdown?.setActive(enabled('countdown'))
   }
+  function loadWidgets() {
+    return (loading ??= openWidgetStore(widgetStorage, notify).then((data) => {
+      store = data
+      update()
+      return data
+    }))
+  }
+  const links = connectLibraries({ personal, loadWidgets, planner: () => planner, icon, notify })
   return {
     personal,
+    links,
     get items() {
       return reconcile()
     },
@@ -306,10 +316,7 @@ export function createUtilities({ root, icon, notify, insertDraft }) {
           ['calendar', 'tasks', 'notes', 'weather', 'countdown'].includes(id),
         )
       ) {
-        loading = openWidgetStore(widgetStorage, notify).then((data) => {
-          store = data
-          update()
-        })
+        loadWidgets()
       }
       update()
     },

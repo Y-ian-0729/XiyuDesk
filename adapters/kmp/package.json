@@ -1,0 +1,42 @@
+{
+  "name": "dsh-plugin-xiyu-kmp-link",
+  "version": "0.15.0",
+  "description": "汐屿卡片 · 为 DSH「哪里不会点哪里」连接本机汐屿桌面",
+  "license": "MIT",
+  "type": "module",
+  "main": "./host.js",
+  "exports": {
+    ".": "./host.js",
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "host.js",
+    "protocol.js",
+    "dist/client.js",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.4.0-rc.1 <0.5.0 || >=0.4.1-alpha.1 <0.5.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node build.js",
+    "prepack": "node build.js",
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,3 +1,4 @@
+import { paintTranslation, stopTranslation } from './tutor.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { openMarket } from './market.js'
 import { market } from './market-store.js'
@@ -91,6 +92,7 @@ const icons = {
   next: 'M9 5l7 7-7 7',
   down: 'M6 9l6 6 6-6',
   check: 'M4 12l5 5L20 6',
+  exchange: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6 M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
   history: 'M3 11a9 9 0 1 1 2 7M3 4v7h6 M12 7v6l4 2',
   trend: 'M3 18l6-7 4 3 8-10M14 4h7v7',
   cost: 'M4 5h15a2 2 0 0 1 2 2v12H5q-2 0-2-2V6q0-3 3-3h10 M21 10h-5a2 2 0 1 0 0 4h5',
@@ -250,7 +252,7 @@ function toggleStar(i) {
   else $('#star-filter')?.focus()
 }
 const mast = $('#mast')
-mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><span>DSH 工作台</span>
+mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><button type="button" id="links-open" data-act="links" title="墨忆与 KMP 双向同步">${icon('exchange', 17)}数据同步</button>
     <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
   <div class="quick-actions row"><button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷操作</button><button class="row" id="market-open" data-act="market" title="主题市场与组件扩展">${icon('spark', 18)}主题市场</button></div>
   <div id="lookup"></div>
@@ -363,6 +365,7 @@ function renderList() {
 }
 
 function dashboard() {
+  stopTranslation()
   paintDashboard()
   canvas?.refresh()
 }
@@ -795,6 +798,7 @@ function paintThread(reset = false) {
           (p.closed ? '会话已结束' : '开始一段新对话') +
           '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
         : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
+  paintTranslation(p, log, sessions[i], notify)
   if ($('#hits8')) $('#hits8').textContent = a.length + ' 条匹配'
   const exp = $('[data-act="expandAll8"]')
   const items = a.filter((k) => progressNames[sessions[i][k][1]])
@@ -926,6 +930,7 @@ function project() {
   const i = current,
     p = projects[i],
     thread = p.view === 'detail'
+  if (!thread) stopTranslation()
   main.innerHTML =
     navHeader(p) +
     (thread
@@ -1311,6 +1316,8 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'links':
+      return canvas.links.open()
     case 'market':
       return openMarket({
         prefs,
@@ -1681,10 +1688,12 @@ function switchPreset(active) {
 }
 function commandMenu() {
   const project = projects[current]
-  const protect = (fn) => (...args) => {
-    if (!project || project !== projects[current]) return notify('当前项目已变化，请重新选择。')
-    return fn(...args)
-  }
+  const protect =
+    (fn) =>
+    (...args) => {
+      if (!project || project !== projects[current]) return notify('当前项目已变化，请重新选择。')
+      return fn(...args)
+    }
   const items = []
   const add = (title, icon, subtitle, run, keywords = '') =>
     items.push({ title, icon, subtitle, run, keywords })
@@ -1729,6 +1738,13 @@ function commandMenu() {
     '浏览、一键套用、分享桌面与安装扩展',
     () => act('market'),
     '市场 分享 组件 导入 扩展',
+  )
+  add(
+    '数据同步',
+    'exchange',
+    '墨忆日记与 KMP 卡盒',
+    () => act('links'),
+    '双向同步 待办 哪里不会点哪里',
   )
   add('墨忆速记', 'pen', '新建本地日记', () => canvas.personal.writeDiary(), '墨忆日记 心情')
   add(
