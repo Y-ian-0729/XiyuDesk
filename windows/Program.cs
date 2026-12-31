@@ -142,6 +142,7 @@ internal sealed partial class Workbench : Form
 
     private async void InitializeBrowser(object? sender, EventArgs e)
     {
+        lastMotion = null;
         var target = browser;
         bool Current() => !IsDisposed && !Disposing && !target.IsDisposed && target == browser && !failed;
         reload.Enabled = false;
@@ -179,7 +180,11 @@ internal sealed partial class Workbench : Form
             web.NavigationStarting += (_, args) =>
             {
                 args.Cancel = !Current() || args.Uri != site.Root.AbsoluteUri;
-                if (!args.Cancel) navigation = args.NavigationId;
+                if (!args.Cancel)
+                {
+                    navigation = args.NavigationId;
+                    lastMotion = null;
+                }
             };
             web.FrameNavigationStarting += (_, args) => args.Cancel = true;
             web.NewWindowRequested += (_, args) => args.Handled = true;
@@ -202,6 +207,7 @@ internal sealed partial class Workbench : Form
                     return;
                 }
                 loading.Stop();
+                SendMotionHint(initial: true);
                 reload.Enabled = true;
                 attach.Enabled = layer is null;
                 Text = "汐屿桌面";
@@ -259,6 +265,13 @@ internal sealed partial class Workbench : Form
             return;
         }
         base.WndProc(ref m);
+        const int SizeChangedMessage = 0x0005, ShowWindowMessage = 0x0018, PowerBroadcast = 0x0218, SessionChange = 0x02B1;
+        if (ticket != null && m.Msg is SizeChangedMessage or ShowWindowMessage or PowerBroadcast or SessionChange)
+        {
+            if (m.Msg == SessionChange) motion.SessionChanged((int)m.WParam);
+            if (m.Msg == PowerBroadcast) UpdatePower((int)m.WParam);
+            SendMotionHint();
+        }
         const int DisplayChanged = 0x007E, DpiChanged = 0x02E0, SettingChanged = 0x001A;
         if (m.Msg is DisplayChanged or DpiChanged or SettingChanged && layer != null && !layoutQueued &&
             IsHandleCreated && !Disposing)
@@ -293,6 +306,7 @@ internal sealed partial class Workbench : Form
         {
             layer.Refresh();
             layer.SetPaused(!layer.Paused);
+            SendMotionHint();
             pause.Text = layer.Paused ? "显示固定工作台" : "暂时显示桌面图标";
             if (!layer.Paused) RefreshLayer();
         }
@@ -352,6 +366,7 @@ internal sealed partial class Workbench : Form
         {
             layer.Restore();
             layer = null;
+            SendMotionHint();
             layoutTimer.Stop();
             attach.Enabled = !failed && activeWeb != null;
             detach.Enabled = false;

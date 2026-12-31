@@ -3,6 +3,11 @@ import { openOrganizer } from './organize.js'
 const ticket = document.querySelector('meta[name="xiyu-desktop"]')?.content
 const host = ticket && window.chrome?.webview
 export const canSync = !!host
+export const background = {
+  native: !!host,
+  load: () => request('background.load'),
+  save: (mode) => request('background.save', { mode }),
+}
 export const sessionKey = () => request('sessions.connect')
 const pending = new Map()
 if (host)

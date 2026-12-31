@@ -9,6 +9,7 @@ import {
   controlling,
   controlAction,
   controlBadge,
+  pendingReviewProjects,
   canSubmitSync,
   syncDialog,
   connectionDialog,
@@ -17,7 +18,8 @@ import {
   connectSessions,
   disconnectSessions,
 } from './mirror.js'
-import { createDesktop } from './desktop.js'
+import { createBackdrop } from './ambient.js'
+import { createDesktop, background } from './desktop.js'
 import { openMusic } from './music.js'
 import { emptyLibrary, addFiles, archiveDashboard, localComposer } from './library.js'
 const $ = (s) => document.querySelector(s),
@@ -110,29 +112,6 @@ const fmt = (n) => n.toLocaleString('en-US'),
       .replaceAll('"', '&quot;'),
   dot = (c) => '<i class="dot" style="color:' + c + '"></i>',
   hue = ['#6be3ff', '#ffbe77', '#b09bff', '#60e3bd']
-let waves = ''
-for (let i = 0; i < 83; i++) {
-  let t = i / 82
-  waves +=
-    '<path d="M-40 ' +
-    (560 + 322 * t) +
-    'C315 ' +
-    (505 + 535 * t) +
-    ' 476 ' +
-    (965 - 205 * t) +
-    ' 923 ' +
-    (838 + 96 * t) +
-    'S1350 ' +
-    (445 + 251 * t) +
-    ' 1650 ' +
-    (188 + 502 * t) +
-    '" fill="none" stroke="' +
-    (i < 39 ? '#42def2' : '#9a83ff') +
-    '" stroke-width=".72" opacity="' +
-    (0.035 + 0.12 * Math.pow(Math.cos(t * 6.28), 4)) +
-    '"/>'
-}
-$('#ambient').innerHTML = waves
 const states = ['待处理', '执行中', '已完成'],
   colorState = ['#ffbe77', '#6be3ff', '#60e3bd']
 let current = -1,
@@ -211,7 +190,7 @@ function renderSide() {
   side.innerHTML =
     '<div class="brand row">' +
     mark(41) +
-    '<b>DSH</b><span>桌面工作台</span></div><button class="nav ' +
+    '<b>汐屿</b><span>DSH 桌面工作台</span></div><button class="nav ' +
     (current === -1 ? 'chosen' : '') +
     '" data-act="home" ' +
     (current === -1 ? 'aria-current="page"' : '') +
@@ -1391,6 +1370,7 @@ root.addEventListener('compositionend', () => {
 })
 function refreshSynced(previous, detailChanged) {
   if (!isMirror()) return
+  backdrop.waiting(pendingReviews().length)
   const scroll = $('#plist')?.scrollTop ?? 0
   const gridScroll = $('.live-cards')?.scrollTop ?? 0
   current = previous ? projects.indexOf(previous) : -1
@@ -1519,6 +1499,20 @@ const desktopTools = createDesktop({
   redraw: dock,
   onTool: openApp,
 })
+function pendingReviews() {
+  return isMirror() ? pendingReviewProjects() : []
+}
+const backdrop = createBackdrop({
+  ...background,
+  jump() {
+    const waiting = pendingReviews()
+    if (!waiting.length) return notify('待审批列表已更新')
+    const next = waiting[(waiting.indexOf(projects[current]) + 1) % waiting.length]
+    if (next !== projects[current]) navigate(projects.indexOf(next))
+    $('#plist [aria-current]')?.scrollIntoView({ block: 'nearest' })
+    syncNow()
+  },
+})
 function updateTime() {
   const now = new Date()
   $('#desk-date').textContent = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
@@ -1535,11 +1529,14 @@ function dock() {
         ? '实时模式　·　仅对话'
         : inLibrary()
           ? '本地快照　·　仅本页可见'
-          : '示例项目　·　未连接 DSH') +
+          : '示例项目　·　模拟交互') +
+    (!isMirror() && following() ? ' · DSH 同步中' : '') +
     '</span><div id="dock" class="row">' +
     desktopTools.dockHTML() +
-    '</div><div class="row" style="gap:18px"><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
+    '</div><div class="row" style="gap:14px"><button id="mo-open" data-act="backdrop" title="壁纸与海境设置"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2 17H22M5 21H19M4 14A8 8 0 0 1 20 14"/></svg>壁纸</button><span class="muted" id="desk-date"></span><span class="time" id="desk-clock"></span></div>'
   updateTime()
+  backdrop.footer()
+  backdrop.waiting(pendingReviews().length)
 }
 function openApp(i) {
   dismiss()
@@ -1559,6 +1556,8 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'backdrop':
+      return backdrop.open()
     case 'home':
       navigate(-1)
       break

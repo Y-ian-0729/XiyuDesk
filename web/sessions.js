@@ -1,4 +1,46 @@
 // DSH session.v4.jsonl. Keep a whitelist of visible events, never forward the raw log.
+// Offline exports bypass the host. Keep these checks aligned with bridge/public-events.js.
+const hidden = (item) =>
+  item?.private === true ||
+  item?.hidden === true ||
+  ['private', 'reasoning', 'system', 'developer'].includes(item?.role) ||
+  (item?.visibility !== undefined && item.visibility !== 'public')
+const record = (item) => item !== null && typeof item === 'object' && !Array.isArray(item)
+const sensitive =
+  /password|passwd|passphrase|token|apikey|authorization|authkey|credential|privatekey|cookie|secret|accesskey|^auth$|^pwd$/i
+
+function importedArguments(value) {
+  const redacted = '[已隐藏]'
+  const shorten = (text, limit) => (text.length > limit ? text.slice(0, limit) + '…[已截断]' : text)
+  let remaining = 256
+  function walk(item, depth) {
+    if (--remaining < 0 || depth > 8) throw new RangeError()
+    if (typeof item === 'string') {
+      if (/^\s*[\[{]/.test(item)) return JSON.stringify(walk(JSON.parse(item), depth + 1))
+      return shorten(item, 2048)
+    }
+    if (item === null || typeof item === 'boolean' || Number.isFinite(item)) return item
+    if (Array.isArray(item)) return item.map((child) => walk(child, depth + 1))
+    if (!record(item)) throw new TypeError()
+    const safe = Object.create(null)
+    for (const key of Object.keys(item)) {
+      if (--remaining < 0) throw new RangeError()
+      safe[shorten(key, 128)] = sensitive.test(key.replace(/[^a-z0-9]/gi, ''))
+        ? redacted
+        : walk(item[key], depth + 1)
+    }
+    return safe
+  }
+  try {
+    const args = typeof value === 'string' ? JSON.parse(value) : value
+    if (!record(args)) return redacted
+    const result = JSON.stringify(walk(args, 0))
+    return new TextEncoder().encode(result).length <= 16000 ? result : '…[已截断]'
+  } catch {
+    return redacted
+  }
+}
+
 const messageText = (blocks) =>
   Array.isArray(blocks)
     ? blocks
@@ -42,9 +84,18 @@ export function parseSession(text) {
   }
   const header = read(lines.shift(), 1)
   if (header?.type !== 'session') throw new Error('缺少 DSH 会话头。请选择 /export 导出的原始记录。')
+  if (hidden(header)) throw new Error('该会话标记为非公开，无法导入。')
   function* records() {
     for (const [index, line] of lines.entries()) {
-      if (line.trim()) yield read(line, index + 2)
+      if (!line.trim()) continue
+      const event = read(line, index + 2)
+      const data = event?.data
+      if (!record(data) || event.surfaceOp === 'stream') continue
+      if ([event, data, data.message, data.source].some(hidden)) continue
+      if ([data.content, data.message?.content].some((b) => Array.isArray(b) && b.some(hidden)))
+        continue
+      if (event.type === 'tool/call') data.arguments = importedArguments(data.arguments ?? {})
+      yield event
     }
   }
   return projectEvents(records())

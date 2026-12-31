@@ -44,6 +44,15 @@ internal static class DesktopChecks
         Check(!Accept("organize.undo", new { token, target = "desktop" }), "no undo target override");
         Check(Accept("organize.undo", new { token }), "undo");
         Check(Accept("dock.load", new { }), "load");
+        Check(Accept("background.load", new { }), "background read");
+        Check(!Accept("background.load", new { mode = "still" }), "no read arguments");
+        Check(!Accept("background.save", new { }), "missing background mode");
+        Check(!Accept("background.save", new { mode = "eco", path = "other" }), "no background paths");
+        foreach (object? invalid in new object?[] { null, "AUTO", "eco ", "video", 1, true, new { }, new[] { "still" } })
+            Check(!Accept("background.save", new { mode = invalid }), "invalid background mode");
+        var duplicate = Frame("background.save", new { mode = "eco" })
+            .Replace("\"mode\":\"eco\"", "\"mode\":\"auto\",\"mode\":\"eco\"");
+        Check(DesktopRequest.Read(duplicate, root, site, ticket) == null, "duplicate background mode");
         var groups = new Dictionary<string, string> { [app] = "创作" };
         Check(Accept("dock.save", new { order = new[] { app, "0" }, groups }), "save");
         foreach (var invalid in new[] { new[] { "1" }, ["0", "0"], ["0", "2", "xyz"], ["0", "9"] })
@@ -78,6 +87,24 @@ internal static class DesktopChecks
             Check(!Request("apps.launch", new { id = app }).GetBoolean() && opened == 1, "unknown application");
             Check(Request("dock.save", new { order = new[] { "0", key }, groups }).GetBoolean(), "save layout");
             Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "restore layout");
+            var directory = Path.Combine(folder.FullName, "XiyuDesk");
+            var background = Path.Combine(directory, "background-v1.json");
+            Check(Request("background.load", new { }).ValueKind == JsonValueKind.Null && !File.Exists(background),
+                "default background does not write");
+            foreach (var mode in new[] { "auto", "eco", "still" })
+            {
+                Check(Request("background.save", new { mode }).GetBoolean(), "save background");
+                Check(Request("background.load", new { }).GetString() == mode, "restore background");
+                Check(new WindowSettings(directory).LoadBackground() == mode, "persist background across restart");
+            }
+            foreach (var bad in new[] { "null", "{", "{\"mode\":\"external\"}",
+                "{\"mode\":\"\\ud800\"}", new string('x', 130) })
+            {
+                File.WriteAllText(background, bad);
+                Check(Request("background.load", new { }).GetString() == "auto", "corrupt preference fallback");
+            }
+            Check(Request("dock.load", new { }).GetProperty("order")[1].GetString() == key, "Dock unchanged");
+            Check(Directory.GetFiles(directory).Length == 2, "separate settings, no cache files");
             var plan = Request("organize.preview", new { });
             Check(plan.GetProperty("files").GetArrayLength() == 1, "synthetic preview");
             var outcome = Request("organize.apply", new

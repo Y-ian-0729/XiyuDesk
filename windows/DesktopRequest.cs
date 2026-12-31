@@ -30,7 +30,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             if (id == null || !Guid.TryParseExact(id, "D", out _) || method == null) return null;
             bool valid = method switch
             {
-                "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" => Fields(args),
+                "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
+                "background.save" => WindowSettings.BackgroundMode(args) != null,
                 "apps.icon" or "apps.launch" => Fields(args, "id") &&
                     DockLayout.IsApp(args.GetProperty("id").GetString()),
                 "dock.save" => Fields(args, "order", "groups") &&

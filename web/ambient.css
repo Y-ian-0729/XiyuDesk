@@ -1,0 +1,266 @@
+/* The ocean extends past the UI on wide monitors. Only the eclipse and particles move. Keep menus, conversation text and input in separate layers. */
+body #desktop {
+  background: transparent;
+}
+#ambient {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #030b13;
+}
+#mo-ocean,
+#mo-shade,
+#mo-drift {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#mo-shade {
+  background: linear-gradient(180deg, #07121ec2, #06172977 22%, #05132693 68%, #03112236 100%);
+}
+#mo-drift i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  aspect-ratio: 1;
+  border-radius: 100%;
+  background: #b2e4ed;
+  box-shadow: 0 0 5px #7dc2e883;
+}
+body:not(.watching) #mo-drift i:nth-child(n + 5),
+#ambient:not([data-rate='60']):not([data-rate='30']) #mo-drift i:nth-child(n + 5) {
+  display: none;
+}
+#mo-pilot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+#mo-pilot > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+#mo-arc {
+  transform-origin: 450px 192px;
+}
+#mo-wake {
+  transform-origin: 450px 350px;
+}
+#ambient:not([data-rate='0']) #mo-pilot {
+  will-change: transform;
+}
+#mo-art {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% 42%;
+  pointer-events: none;
+  opacity: 0.36;
+}
+.watching #mo-art {
+  opacity: 1;
+  object-fit: contain;
+  object-position: center;
+}
+#mo-view.art-view {
+  left: max(1.8vw, 12px);
+  transform: none;
+  text-align: left;
+}
+#mo-view.art-view #mo-status {
+  display: none;
+}
+.art-view #mo-controls {
+  background: #061323de;
+}
+@media (max-width: 620px) {
+  #mo-view.art-view {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+#desktop .brand b {
+  font-size: 27px;
+}
+#mo-open {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: 30px;
+  color: #bad2e0;
+  border: 1px solid #9bb7c935;
+  background: #0e21349c;
+  font-size: 16px;
+  white-space: nowrap;
+}
+#mo-open:hover {
+  background: #256987;
+}
+#mo-alert {
+  position: fixed;
+  z-index: 3;
+  transform: translate(-50%, -50%) scale(var(--mo-scale, 1));
+  color: #f2d3a8;
+  background: #121b24ea;
+  border: 1px solid #deb88970;
+  padding: 6px 13px;
+  border-radius: 25px;
+  font-weight: 500;
+  font-size: 15px;
+  box-shadow: 0 4px 16px #030b2099;
+  white-space: nowrap;
+}
+#mo-alert::before {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f4cd92;
+  box-shadow: 0 0 9px #efb17899;
+}
+#mo-alert:hover {
+  background: #3b3025;
+}
+.watching #mo-alert.mo-float {
+  top: 24px !important;
+  right: 24px;
+  left: auto !important;
+  transform: none;
+  padding: 10px 17px;
+}
+
+.watching #desktop {
+  visibility: hidden;
+  pointer-events: none;
+}
+.watching #mo-shade {
+  background: radial-gradient(ellipse at 50% 42%, transparent 53%, #01060b80);
+}
+.watching #ambient {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#mo-view {
+  position: fixed;
+  bottom: max(3vh, 18px);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  color: #efffff;
+  white-space: nowrap;
+  z-index: 2;
+}
+#mo-controls {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #bad2e036;
+  background: #08132099;
+  border-radius: 40px;
+  box-shadow: 0 9px 35px #03182f66;
+  align-items: center;
+}
+#mo-controls button {
+  padding: 9px clamp(10px, 1.2vw, 19px);
+  font-size: clamp(13px, 1.1vw, 17px);
+  border-radius: 30px;
+  color: #c2d5e8;
+}
+#mo-controls button:hover {
+  background: #163d62;
+}
+#mo-controls #mo-back {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: white;
+}
+#mo-controls span {
+  height: 20px;
+  width: 1px;
+  background: #95d4ec47;
+  margin: 0 5px;
+}
+#mo-controls [aria-pressed='true'] {
+  background: #dcebf320;
+  color: #e5f2f9;
+  box-shadow: inset 0 0 0 1px #aecddd33;
+  font-weight: 500;
+}
+#mo-controls button:focus-visible,
+#mo-alert:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+#mo-status {
+  margin-bottom: 11px;
+  font-size: clamp(12px, 1vw, 15px);
+  letter-spacing: 0.06em;
+  color: #a6bfcb99;
+}
+@media (max-width: 410px) {
+  #mo-controls button {
+    padding-inline: 7px;
+  }
+  #mo-controls #mo-back svg {
+    display: none;
+  }
+}
+
+#ambient > b {
+  position: absolute;
+  width: 128px;
+  height: 128px;
+  pointer-events: none;
+  border: 1px solid #dfffff88;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 20px #79eaff26,
+    0 0 16px #b1fcff22;
+  opacity: 0;
+}
+#ambient > b::after {
+  content: '';
+  position: absolute;
+  inset: 14%;
+  border: 1px solid #e0ffff77;
+  border-radius: 50%;
+}
+#mo-mini {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1.5px solid #ead4a5;
+  box-shadow:
+    0 0 0 4px #0b1b2b,
+    0 0 0 5px #c9a97f62,
+    0 0 22px #6fa9ee47;
+  background: #0a1730;
+  z-index: 2;
+}
+#mo-mini img {
+  position: absolute;
+  width: 306%;
+  height: auto;
+  left: -142%;
+  top: -7%;
+  pointer-events: none;
+}
+#mo-mini:focus-visible,
+#mo-mini:hover {
+  outline: 2px solid #ffefd1;
+  outline-offset: 3px;
+}

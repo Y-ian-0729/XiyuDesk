@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Text.Json;
 
@@ -119,8 +120,68 @@ internal sealed partial class Workbench
         closing = !e.Cancel;
     }
 
+    private readonly MotionPolicy motion = new();
+    private (bool paused, bool saver)? lastMotion;
+    private nint sessionWindow;
+    private nint[] powerNotices = [];
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerStatus
+    {
+        public byte Ac, Flags, Remaining, BatterySaver;
+        public uint LifeTime, FullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out PowerStatus status);
+    [DllImport("user32.dll")] private static extern nint RegisterPowerSettingNotification(nint hwnd, in Guid setting, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnregisterPowerSettingNotification(nint notification);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(nint hwnd, uint flags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(nint hwnd);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (ticket == null || !Environment.UserInteractive) return;
+        if (WTSRegisterSessionNotification(Handle, 0)) sessionWindow = Handle;
+        // Direct notifications still reach the workbench when it is a child of Explorer.
+        powerNotices = [
+            RegisterPowerSettingNotification(Handle, new Guid("E00958C0-C213-4ACE-AC77-FECCED2EEEA5"), 0), // saver
+            RegisterPowerSettingNotification(Handle, new Guid("5D3E9A59-E9D5-4B00-A6BD-FF34FF516548"), 0), // AC/DC
+            RegisterPowerSettingNotification(Handle, new Guid("A7AD8041-B45A-4CAE-87A3-EECBB468A9E1"), 0), // capacity
+        ];
+        UpdatePower(0);
+    }
+
+    private void UpdatePower(int reason)
+    {
+        // Query the OS rather than dereferencing a window message payload.
+        if (GetSystemPowerStatus(out var power))
+            motion.PowerChanged(reason, power.Ac, power.Flags, power.Remaining, power.BatterySaver);
+        else motion.PowerChanged(reason, 255, 255, 255, 0);
+    }
+
+    private void SendMotionHint(bool initial = false)
+    {
+        if (ticket == null || activeWeb == null || closing || Disposing || IsDisposed ||
+            (!initial && lastMotion == null)) return;
+        var hint = motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true);
+        if (!initial && hint == lastMotion) return;
+        try
+        {
+            if (activeWeb.Source != site.Root.AbsoluteUri) return;
+            activeWeb.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "xiyu.motion", hint.paused, hint.saver }));
+            lastMotion = hint;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException) { }
+    }
+
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        if (sessionWindow != 0) WTSUnRegisterSessionNotification(sessionWindow);
+        sessionWindow = 0;
+        foreach (var notice in powerNotices)
+            if (notice != 0) UnregisterPowerSettingNotification(notice);
+        powerNotices = [];
         if (layer != null && !RecreatingHandle && !closing && !Environment.HasShutdownStarted)
             DesktopWindowLost = true;
         base.OnHandleDestroyed(e);

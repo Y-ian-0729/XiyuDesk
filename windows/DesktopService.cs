@@ -46,6 +46,8 @@ internal sealed class DesktopService : IDisposable
         "apps.launch" => "启动失败，请刷新应用库后重试。",
         "apps.list" => "无法获取应用列表，请刷新后重试。",
         "apps.icon" => "图标暂不可用。",
+        "background.save" => "背景偏好保存失败，请检查本机写入权限。",
+        "background.load" => "无法读取背景偏好，请使用自动模式。",
         "dock.save" => "Dock 设置保存失败，请检查本机写入权限。",
         "dock.load" => "无法读取 Dock 设置，已使用默认布局。",
         _ => "未能完成桌面操作，请检查文件状态并刷新预览。"
@@ -54,6 +56,7 @@ internal sealed class DesktopService : IDisposable
     private void Work()
     {
         var settings = new DockSettings(Path.Combine(local, "XiyuDesk"));
+        var window = new WindowSettings(Path.Combine(local, "XiyuDesk"));
         using var catalog = createCatalog();
         DesktopOrganizer? organizer = null;
         DesktopOrganizer Organizer() => organizer ??= new DesktopOrganizer(
@@ -74,6 +77,8 @@ internal sealed class DesktopService : IDisposable
                     "apps.list" => catalog.Scan(),
                     "apps.icon" => catalog.Icon(p.GetProperty("id").GetString()!),
                     "apps.launch" => catalog.Launch(p.GetProperty("id").GetString()!),
+                    "background.load" => window.LoadBackground(),
+                    "background.save" => window.SaveBackground(p),
                     "dock.load" when local.Length > 0 => settings.Load(),
                     "dock.save" when local.Length > 0 => settings.Save(p.Deserialize<DockLayout>(DesktopRequest.Json)!),
                     "organize.preview" when local.Length > 0 => Organizer().Preview(),

@@ -76,6 +76,15 @@ test('only allowlisted static GET and HEAD requests reach the loopback app', asy
   assert.match(res.headers.get('content-security-policy'), /connect-src 'none'/)
   await res.text()
   assert.equal((await fetch(base + '/app.js', { method: 'HEAD' })).status, 200)
+  for (const [file, type] of [
+    ['ambient.js', 'text/javascript'],
+    ['ambient.css', 'text/css'],
+  ]) {
+    const asset = await fetch(base + '/' + file)
+    assert.equal(asset.status, 200)
+    assert.equal(asset.headers.get('content-type'), type + '; charset=utf-8')
+    assert.ok((await asset.text()).trim().length > 0)
+  }
   assert.equal((await fetch(base + '/server/plugin.js')).status, 404)
   assert.equal((await fetch(base + '/api/live/turn', { method: 'POST' })).status, 404)
   assert.doesNotMatch(await (await fetch(base)).text(), /xiyu-live|xiyu-desktop/)
@@ -113,6 +122,7 @@ test('DSH plugin registers exact asset routes and disposes them cleanly', () => 
     },
   })
   assert.ok(paths.has('/xiyudesk/') && paths.has('/xiyudesk/app.js'))
+  assert.ok(paths.has('/xiyudesk/ambient.js') && paths.has('/xiyudesk/ambient.css'))
   stop()
   assert.equal(paths.size, 0)
 })

@@ -11,10 +11,34 @@
     <link rel="stylesheet" href="./organize.css" />
     <link rel="stylesheet" href="./live.css" />
     <link rel="stylesheet" href="./live-dashboard.css" />
+    <link rel="stylesheet" href="./ambient.css" />
   </head>
   <body>
+    <div id="ambient" aria-hidden="true"></div>
+    <div id="mo-view" hidden>
+      <div id="mo-status" role="status"></div>
+      <div id="mo-controls" role="group" aria-label="动态壁纸">
+        <button id="mo-back" title="返回工作台 (Esc)">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M21 12H4l7-7m-7 7 7 7" /></svg
+          >返回工作台
+        </button>
+        <span></span>
+        <button data-motion="auto">自动</button>
+        <button data-motion="eco">省电</button>
+        <button data-motion="still">静态</button>
+      </div>
+    </div>
+    <button id="mo-alert" hidden></button>
     <div id="desktop">
-      <svg id="ambient" viewBox="0 0 1600 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
       <div id="work">
         <aside class="surface" id="side"></aside>
         <main id="right"></main>

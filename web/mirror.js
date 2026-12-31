@@ -118,6 +118,10 @@ export function controlBadge(p) {
   if (channel.running) return { state: 1, status: '执行中' }
   if (channel.canContinue) return { state: 0, status: '可继续' }
 }
+export function pendingReviewProjects() {
+  if (!controlling() || state.issue || !channel?.online) return []
+  return mirror.projects.filter((p) => (controlBadge(p) ?? p).status === '待审批')
+}
 export function canSubmitSync(p) {
   return !controlling() || (!!ready(p) && supports('prompt'))
 }

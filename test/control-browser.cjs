@@ -131,8 +131,13 @@ async function run() {
         '将在工作区写入会议准备清单。\n' +
         JSON.stringify({ path: '会议准备清单.md', content: '周一整理资料，周二确认议题。' }, null, 2),
     })
+    await $('#mo-open').click()
     state.approvals = [card()]
-    await action('syncNow')
+    await $('#mo-alert').waitFor()
+    assert.equal(await $('#mo-alert').innerText(), '1 待审批')
+    await $('#mo-alert').click()
+    assert.equal(await $('#mo-view').isVisible(), false)
+    assert.equal(calls.length, 2)
     await action('reviewApproval')
     await $('.sync-request').waitFor()
     assert.equal(await $('.sync-request').innerText(), state.approvals[0].detail)
@@ -217,12 +222,39 @@ async function run() {
     await action('stopSync')
     await action('confirmDisconnect')
     await $('#plot').waitFor()
+    // Interleave an ordinary session. Choosing the first project other than
+    // the current one would bounce between two pending requests forever.
+    const catalog = ['任务甲', '已归档', '任务乙', '任务丙']
+    const pending = new Map([catalog[0], catalog[2], catalog[3]].map((name) => [name, card()]))
+    host.list = () => catalog.map((id, i) => ({ id, stamp: '1', modified: 1700000000000 - i * 1000 }))
+    host.history = (id) => {
+      const [header, ...events] = fixture(id).split('\n').map(JSON.parse)
+      return { header: { ...header, id }, events, partial: false }
+    }
+    host.waiting = () => [...pending.keys()]
+    host.inspect = (id) => ({
+      running: pending.has(id),
+      runId: pending.get(id)?.id ?? null,
+      canContinue: false,
+      queued: 0,
+      approvals: pending.has(id) ? [pending.get(id)] : [],
+    })
+    await action('goSync')
+    await action('connectControl')
+    await $('#mo-open').click()
+    await $('#mo-alert').filter({ hasText: '3 待审批' }).waitFor()
+    for (const name of [...pending.keys(), catalog[0]]) {
+      await $('#mo-alert').click()
+      await $('[data-act="reviewApproval"]').waitFor()
+      assert.equal(await $('#right h1').innerText(), name)
+    }
+    assert.equal(calls.length, 7)
     assert.equal(await readFile(file, 'utf8'), original)
     assert.deepEqual(errors, [])
     assert.ok(syncRequests.some((s) => s.control === true))
     assert.equal(posts.filter((n) => n === 'api/sessions/act').length, 7)
     console.log(
-      'Control browser passed: offline recovery, follow-up, queue, stale dialogs, approval, rejection, stop, continuation, diagnostics, guarded queue resume, read-only fallback.',
+      'Control browser passed: offline recovery, follow-up, queue, stale dialogs, approval, rejection, stop, continuation, diagnostics, guarded queue resume, read-only fallback, approval shortcut cycling.',
     )
   } finally {
     await channel?.close()

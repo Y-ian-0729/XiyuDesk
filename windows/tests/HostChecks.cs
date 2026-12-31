@@ -19,6 +19,36 @@ internal static class HostChecks
             catch (Exception e) when (e is InvalidDataException or JsonException) { count++; }
         }
 
+        // Synthetic flags only. Never lock, suspend or alter the test machine's power state.
+        var motion = new MotionPolicy();
+        (bool paused, bool saver) Current() => motion.Hint(true, false, false);
+        Check(Current() == (false, false), "visible initial motion");
+        Check(motion.Hint(true, true, false).paused, "minimized");
+        Check(motion.Hint(false, false, false).paused, "hidden");
+        Check(motion.Hint(true, false, true).paused, "pinned while revealing icons");
+        motion.SessionChanged(7);
+        motion.PowerChanged(4, 0, 0, 15, 0);
+        Check(Current() == (true, true), "lock, sleep and low battery");
+        motion.PowerChanged(18, 1, 8, 15, 0);
+        Check(Current() == (true, false), "resume under lock while charging");
+        motion.SessionChanged(4);
+        motion.SessionChanged(8);
+        Check(Current().paused, "unlock while disconnected");
+        motion.SessionChanged(3);
+        Check(!Current().paused, "remote reconnect");
+        motion.PowerChanged(4, 1, 128, 255, 1);
+        Check(Current() == (true, true), "suspend and system saver");
+        motion.PowerChanged(7, 1, 128, 255, 1);
+        Check(Current() == (false, true), "resume with system saver");
+        motion.PowerChanged(0, 0, 4, 255, 0);
+        Check(Current().saver, "critical battery without estimate");
+        motion.PowerChanged(0, 0, 0, 70, 0);
+        Check(!Current().saver, "normal battery");
+        motion.PowerChanged(0, 0, 255, 255, 0);
+        Check(!Current().saver, "unknown battery status");
+        motion.PowerChanged(0, 1, 2, 8, 0);
+        Check(!Current().saver, "low battery on AC");
+
         string id = Guid.NewGuid().ToString("N"), name = "Test-" + id;
         using (var primary = new SessionInstance("desktop", false, name))
         {

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("汐屿桌面")]
 [assembly: AssemblyProduct("XiyuDesk")]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.7.0.0")]
 
 internal static class Launcher
 {

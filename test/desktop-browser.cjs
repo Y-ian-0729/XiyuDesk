@@ -57,6 +57,8 @@ async function run() {
       assert.equal(ticket, token)
       calls.push({ method, params })
       switch (method) {
+        case 'background.load':
+          return 'auto'
         case 'dock.load':
           return stored
         case 'dock.save':

@@ -2,7 +2,8 @@
 # Run from any directory with Windows PowerShell 5.1+ or PowerShell 7+.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$StillImage
 )
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts' }
 
@@ -71,10 +72,43 @@ try {
         'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
+        'web/ambient.js', 'web/ambient.css',
         'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',
         'web/live-dashboard.css', 'web/music.css', 'web/music.js', 'web/organize.css', 'web/organize.js',
         'web/sessions.js', 'web/style.css', 'web/mirror.js', 'web/mirror.css'
     )) { $files[$path] = Join-Path $root $path }
+    # Private builds can include one explicitly supplied still. The public build
+    # never searches user files or expands the loopback server's route list.
+    if ($StillImage) {
+        $picture = Get-Item -LiteralPath $StillImage
+        if ($picture.PSIsContainer -or $picture.Length -gt 6MB -or $picture.Length -lt 45) {
+            throw 'Expected a PNG file up to 6 MiB.'
+        }
+        $bytes = [IO.File]::ReadAllBytes($picture.FullName)
+        if ([BitConverter]::ToString($bytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw 'Expected PNG.' }
+        $pos = 8
+        $complete = $false
+        while ($pos + 12 -le $bytes.Length) {
+            $length = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes, $pos))
+            $kind = [Text.Encoding]::ASCII.GetString($bytes, ($pos + 4), 4)
+            if ($length -lt 0 -or $length -gt $bytes.Length - $pos - 12 -or
+                $kind -in @('acTL','fcTL','fdAT')) { throw 'Expected a valid static PNG.' }
+            if ($pos -eq 8) {
+                if ($kind -cne 'IHDR' -or $length -ne 13) { throw 'Expected PNG header.' }
+                $width = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes, 16))
+                $height = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes, 20))
+                if ($width -lt 1 -or $height -lt 1 -or $width -gt 4096 -or $height -gt 4096 -or
+                    $width * $height -gt 9000000) { throw 'Image too large or invalid.' }
+            }
+            $pos += 12 + $length
+            if ($kind -ceq 'IEND') { $complete = ($pos -eq $bytes.Length -and $length -eq 0); break }
+        }
+        if (!$complete) { throw 'Incomplete PNG.' }
+        $page = [IO.File]::ReadAllText($files['web/index.html'])
+        $art = '<img id="mo-art" alt="" hidden src="data:image/png;base64,' + [Convert]::ToBase64String($bytes) + '">'
+        $files['web/index.html'] = Join-Path $stage 'index.html'
+        [IO.File]::WriteAllText($files['web/index.html'], $page.Replace('<body>', '<body>' + $art), [Text.UTF8Encoding]::new($false))
+    }
     $readme = Get-Content -LiteralPath $files['README.md'] -Raw -Encoding UTF8
     foreach ($image in [regex]::Matches($readme, 'docs/[\w-]+\.png')) {
         $files[$image.Value] = Join-Path $root $image.Value
