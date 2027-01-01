@@ -5,7 +5,11 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
   const diary = installed('moyi')
   const cards = installed('kmp')
   const ask = installed('explain')
-  if (!diary && !cards && !ask) return
+  if (!diary && !cards && !ask) return () => {}
+  const lifetime = new AbortController()
+  const listen = (target, type, handler, capture = false) =>
+    target.addEventListener(type, handler, { capture, signal: lifetime.signal })
+  let frame = 0
   const bar = document.createElement('div')
   bar.className = 'clip-tools'
   bar.setAttribute('role', 'group')
@@ -47,6 +51,7 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
     return range
   }
   function show() {
+    if (lifetime.signal.aborted) return
     const range = selection()
     if (!range) return hide()
     const rect = range.getBoundingClientRect()
@@ -76,21 +81,25 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
     if (action === 'card') makeCard({ question: '', answer: text, source: '项目选文' })
     if (action === 'diary') writeDiary(text)
   }
-  document.addEventListener('pointerup', (e) => {
-    if (e.button === 0 && e.target.closest('#log8, #right .result')) requestAnimationFrame(show)
+  listen(document, 'pointerup', (e) => {
+    if (e.button === 0 && e.target.closest('#log8, #right .result')) {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(show)
+    }
   })
-  document.addEventListener('keyup', (e) => {
+  listen(document, 'keyup', (e) => {
     if (e.shiftKey && e.key.startsWith('Arrow')) show()
   })
-  document.addEventListener('selectionchange', () => {
+  listen(document, 'selectionchange', () => {
     if (!bar.hidden && !selection()) hide()
   })
-  document.addEventListener('pointerdown', (e) => {
+  listen(document, 'pointerdown', (e) => {
     if (!bar.contains(e.target)) hide()
   })
-  document.addEventListener('scroll', hide, true)
-  window.addEventListener('resize', hide)
-  document.addEventListener(
+  listen(document, 'scroll', hide, true)
+  listen(window, 'resize', hide)
+  listen(
+    document,
     'keydown',
     (e) => {
       if (e.key === 'Escape' && !bar.hidden) {
@@ -100,4 +109,10 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
     },
     true,
   )
+  return () => {
+    lifetime.abort()
+    cancelAnimationFrame(frame)
+    bar.onclick = bar.onpointerdown = null
+    bar.remove()
+  }
 }

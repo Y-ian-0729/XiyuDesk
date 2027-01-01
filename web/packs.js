@@ -68,6 +68,9 @@ const owners = new Map(
 export const ownerOf = (id) => owners.get(id)
 let active = new Set(ids)
 export const installed = (name) => active.has(name)
+export function activateComponents(selection) {
+  active = new Set(selection.filter((id) => ids.includes(id) || id === 'crossScreen'))
+}
 export const allowedCard = (id) => !owners.has(id) || installed(owners.get(id))
 export function requirePack(name) {
   if (installed(name)) return true
@@ -132,7 +135,7 @@ export function localPacks(storage, compat = false) {
     },
   }
 }
-const conflict = '其他窗口已更改安装清单。请重新打开组件中心核对。'
+const conflict = '其他窗口已更改安装清单。请重新打开组件市场核对。'
 export async function registry(storage, notify, initialize = true) {
   let previous = null,
     chosen = [],
@@ -191,7 +194,7 @@ export async function registry(storage, notify, initialize = true) {
   storage.watch?.(async () => {
     if (busy) return
     await refresh()
-    if (different()) notify('另一窗口已更改组件，请保存当前工作后重新加载。')
+    if (different()) notify('另一窗口已更改组件，请在组件市场检查更新。')
   })
   return {
     get locked() {

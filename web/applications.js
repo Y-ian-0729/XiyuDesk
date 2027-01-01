@@ -20,7 +20,7 @@ function appGlyph(key) {
 // The centers of the untransformed buttons form a stable ruler. Integrating
 // the extra width on both sides of the pointer keeps its target under it.
 // No clocks or animation loops run when the pointer rests.
-function dockLens(foot, strength) {
+function dockLens(foot, strength, listen) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const frame = document.getElementById('desktop')
   let next = null,
@@ -115,22 +115,22 @@ function dockLens(foot, strength) {
     next = { dock: tray, target, clientX }
     if (!raf) raf = requestAnimationFrame(draw)
   }
-  foot.addEventListener('pointermove', (e) => {
+  listen(foot, 'pointermove', (e) => {
     const tray = e.target.closest('#dock')
     if (tray && !e.buttons && e.pointerType !== 'touch') schedule(tray, null, e.clientX)
   })
-  foot.addEventListener('pointerout', (e) => {
+  listen(foot, 'pointerout', (e) => {
     const tray = e.target.closest('#dock')
     if (tray && !tray.contains(e.relatedTarget)) stop()
   })
-  foot.addEventListener('focusin', (e) => {
+  listen(foot, 'focusin', (e) => {
     const button = e.target.closest('#dock .appIcon')
     if (button?.matches(':focus-visible')) schedule(button.parentElement, button)
   })
-  foot.addEventListener('focusout', (e) => {
+  listen(foot, 'focusout', (e) => {
     if (e.target.closest('#dock')) stop()
   })
-  foot.addEventListener('click', (e) => {
+  listen(foot, 'click', (e) => {
     const button = e.target.closest('#dock .appIcon')
     if (!button) return
     stop()
@@ -140,13 +140,13 @@ function dockLens(foot, strength) {
         { duration: 330, easing: 'ease-out' },
       )
   })
-  foot.addEventListener('dragstart', stop)
-  foot.addEventListener('pointercancel', stop)
-  reduced.addEventListener('change', () => {
+  listen(foot, 'dragstart', stop)
+  listen(foot, 'pointercancel', stop)
+  listen(reduced, 'change', () => {
     if (next) schedule(next.dock, next.target, next.clientX)
   })
-  window.addEventListener('resize', stop)
-  window.addEventListener('blur', stop)
+  listen(window, 'resize', stop)
+  listen(window, 'blur', stop)
   return stop
 }
 
@@ -184,7 +184,7 @@ const limit = 13
 
 export function createDesktop({
   modal,
-  notify,
+  notify: report,
   dismiss,
   icon,
   mark,
@@ -193,6 +193,12 @@ export function createDesktop({
   onTool,
   organize,
 }) {
+  const lifetime = new AbortController()
+  const { signal } = lifetime
+  const listen = (target, type, handler) => target.addEventListener(type, handler, { signal })
+  const notify = (...args) => {
+    if (!signal.aborted) report(...args)
+  }
   const dock = installed('dock'),
     library = installed('apps')
   const heading = library ? '应用库' : '管理 Dock'
@@ -207,7 +213,7 @@ export function createDesktop({
     view = null,
     loading = false
   const foot = document.getElementById('foot')
-  const stopLens = dock ? dockLens(foot, () => magnify) : null
+  const stopLens = dock ? dockLens(foot, () => magnify, listen) : null
   const builtin = defaults
     .slice(1)
     .filter(available)
@@ -221,6 +227,7 @@ export function createDesktop({
     waiting = new Set()
   let jobs = 0
   const observer = new IntersectionObserver((entries) => {
+    if (signal.aborted) return
     for (const { target, isIntersecting } of entries) {
       if (isIntersecting) waiting.add(target)
       else waiting.delete(target)
@@ -251,6 +258,7 @@ export function createDesktop({
   }
   // Limit shell calls in flight, so starting an app never queues behind an entire grid.
   function pump() {
+    if (signal.aborted) return
     while (jobs < 3 && waiting.size) {
       const el = waiting.values().next().value
       waiting.delete(el)
@@ -258,7 +266,7 @@ export function createDesktop({
       const id = el.dataset.image
       if (!el.isConnected || !catalog.has(id)) continue
       picture(id).then((src) => {
-        if (!el.isConnected || !src) return
+        if (signal.aborted || !el.isConnected || !src) return
         const img = new Image()
         img.alt = ''
         img.draggable = false
@@ -269,6 +277,7 @@ export function createDesktop({
     }
   }
   function observe() {
+    if (signal.aborted) return
     observer.disconnect()
     waiting.clear()
     for (const el of document.querySelectorAll('[data-image]:not(.has-icon)')) observer.observe(el)
@@ -283,6 +292,7 @@ export function createDesktop({
     return `<span class="app-art" style="--h:${hue}" data-image="${id}">${catalog.has(id) ? esc(Array.from(title(id))[0]) : icon('home', 22)}</span>`
   }
   function dockHTML() {
+    if (signal.aborted) return ''
     stopLens()
     queueMicrotask(observe)
     return order
@@ -294,14 +304,17 @@ export function createDesktop({
       .join('')
   }
   function update() {
+    if (signal.aborted) return
     redraw()
     if (view?.panel.isConnected) view.render()
   }
   async function refresh() {
+    if (signal.aborted) return
     if (scan) return scan
     loading = true
     scan = request('apps.list')
       .then((items) => {
+        if (signal.aborted) return
         catalog = new Map(items.filter((a) => isWindowsId(a.id)).map((a) => [a.id, a]))
         icons.clear()
         scanned = true
@@ -310,6 +323,7 @@ export function createDesktop({
       .finally(() => {
         scan = null
         loading = false
+        if (signal.aborted) return
         if (dock && order.some(isWindowsId)) redraw()
         if (view?.panel.isConnected) view.render()
       })
@@ -317,8 +331,10 @@ export function createDesktop({
     return scan
   }
   async function start() {
+    if (signal.aborted) return
     try {
       const data = host ? await request('dock.load') : JSON.parse(localStorage.getItem(storage))
+      if (signal.aborted) return
       if (
         data &&
         Array.isArray(data.order) &&
@@ -337,11 +353,13 @@ export function createDesktop({
     } catch {
       notify('未能读取 Dock 布局，将使用默认设置。')
     }
+    if (signal.aborted) return
     ready = true
     update()
     if (host && ((dock && order.some(isWindowsId)) || view?.panel.isConnected)) await refresh()
   }
   function save() {
+    if (signal.aborted) return
     const state = { order, groups, magnify }
     if (host) request('dock.save', state).catch((e) => notify(e.message))
     else {
@@ -370,11 +388,11 @@ export function createDesktop({
     save()
   }
   async function launch(id) {
-    if (!available(id)) return
+    if (signal.aborted || !available(id)) return
     if (id === '0') return openLibrary()
     if (id === '7') return organize()
     if (defaults.includes(id)) return onTool(Number(id))
-    if (await openApp(id)) dismiss()
+    if ((await openApp(id)) && !signal.aborted) dismiss()
   }
 
   async function ensureCatalog(force) {
@@ -382,7 +400,7 @@ export function createDesktop({
     else if (force || !scanned) await refresh()
   }
   async function apps(force = false) {
-    if (!host) return []
+    if (!host || signal.aborted) return []
     await ensureCatalog(force)
     return Array.from(catalog.values(), (item) => ({
       id: item.id,
@@ -391,13 +409,14 @@ export function createDesktop({
     }))
   }
   async function appIcon(id) {
-    if (!host || !isWindowsId(id)) return null
+    if (signal.aborted || !host || !isWindowsId(id)) return null
     await ensureCatalog()
     return catalog.has(id) ? picture(id) : null
   }
   async function openApp(id) {
-    if (!host || !isWindowsId(id)) return false
+    if (signal.aborted || !host || !isWindowsId(id)) return false
     await ensureCatalog()
+    if (signal.aborted) return false
     if (!catalog.has(id)) {
       notify('未找到该应用，请刷新应用库或取消固定。')
       return false
@@ -416,7 +435,8 @@ export function createDesktop({
       dragging = null
       container.querySelectorAll('.drop,.drag').forEach((el) => el.classList.remove('drag', 'drop'))
     }
-    container.addEventListener('dragstart', (e) => {
+    signal.addEventListener('abort', clear, { once: true })
+    listen(container, 'dragstart', (e) => {
       const el = e.target.closest('[data-dock-key],[data-launch]')
       if (!el || !ready) return
       dragging = el.dataset.dockKey ?? el.dataset.launch
@@ -425,14 +445,14 @@ export function createDesktop({
       el.classList.add('drag')
     })
     const target = (e) => e.target.closest('[data-dock-key],.shelf-pins,#dock')
-    container.addEventListener('dragover', (e) => {
+    listen(container, 'dragover', (e) => {
       const el = target(e)
       if (!dragging || !el) return
       e.preventDefault()
       container.querySelectorAll('.drop').forEach((node) => node.classList.remove('drop'))
       el.classList.add('drop')
     })
-    container.addEventListener('drop', (e) => {
+    listen(container, 'drop', (e) => {
       const el = target(e)
       if (!dragging || !el) return
       e.preventDefault()
@@ -441,8 +461,8 @@ export function createDesktop({
       clear()
       if (index >= 0) move(id, index)
     })
-    container.addEventListener('dragend', clear)
-    container.addEventListener('keydown', (e) => {
+    listen(container, 'dragend', clear)
+    listen(container, 'keydown', (e) => {
       const key = e.target.closest('[data-dock-key]')?.dataset.dockKey
       if (!key || e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return
       if (
@@ -656,5 +676,17 @@ export function createDesktop({
     if (host && ready && !scanned) void refresh()
     search.focus()
   }
-  return { start, dockHTML: dock ? dockHTML : undefined, launch, apps, appIcon, openApp }
+  function dispose() {
+    if (signal.aborted) return
+    lifetime.abort()
+    stopLens?.()
+    observer.disconnect()
+    waiting.clear()
+    icons.clear()
+    catalog.clear()
+    if (view?.panel.isConnected) dismiss()
+    view = null
+    ready = false
+  }
+  return { start, dockHTML: dock ? dockHTML : undefined, launch, apps, appIcon, openApp, dispose }
 }

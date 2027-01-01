@@ -5,6 +5,7 @@ const valid = (obj) => obj && typeof obj === 'object' && !Array.isArray(obj)
 
 // Only one store is opened per workbench. An optional extension may attach
 // before or after the first card appears without loading any card itself.
+const detached = () => {}
 let port, extension
 export function observeWidgetStore(connect) {
   extension = connect
@@ -26,7 +27,9 @@ export function widgetDocument(text) {
   return next
 }
 
-export async function openWidgetStore(storage, notify) {
+export async function openWidgetStore(storage, notify, signal) {
+  signal?.throwIfAborted()
+  let disposed = false
   let data = { version: 1 },
     previous,
     pending,
@@ -48,9 +51,11 @@ export async function openWidgetStore(storage, notify) {
     previous = text
     data = widgetDocument(text)
   } catch {
+    signal?.throwIfAborted()
     locked = true
     notify('无法读取组件数据。原文件已保留，本次更改无法保存。')
   }
+  signal?.throwIfAborted()
   function safe(next) {
     return [...views].every(
       ([key, view]) =>
@@ -108,24 +113,36 @@ export async function openWidgetStore(storage, notify) {
     }
     writing = false
   }
-  port = {
+  const ownPort = {
     locked,
     connect(fn) {
-      exchange = fn
+      if (!disposed) exchange = fn
     },
     pull() {
-      if (!exchange || locked) return
+      if (disposed || !exchange || locked) return
       refresh = true
       if (!writing) drain = flush()
       return drain
     },
   }
+  port = ownPort
   extension?.(port)
   return {
+    dispose() {
+      disposed = true
+      if (port === ownPort) port = null
+      // The cross-screen component may stay open without any mounted cards.
+      // A retained port must not keep this canvas or document in memory.
+      ownPort.connect = ownPort.pull = detached
+      listeners.clear()
+      views.clear()
+      exchange = null
+      refresh = false
+    },
     registerView(key, view) {
       views.set(key, view)
     },
-    ready: () => !writing && !locked && !failed && !paused,
+    ready: () => !disposed && !writing && !locked && !failed && !paused,
     async settled() {
       await drain
       return !writing && !locked && !failed && !paused
@@ -145,7 +162,7 @@ export async function openWidgetStore(storage, notify) {
       fn(locked || failed ? '未保存' : writing ? '保存中' : '本地保存')
     },
     set(key, value) {
-      if (!keys.includes(key) || !(value === null || valid(value))) return false
+      if (disposed || !keys.includes(key) || !(value === null || valid(value))) return false
       if (paused && !exchange) {
         notify('有待处理的跨屏更改，请在「跨屏工作台」中解决冲突。')
         return false

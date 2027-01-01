@@ -38,18 +38,30 @@ async function run() {
     const click = (s) => p.click(s)
     const show = async () => {
       await click('#packs-open')
-      await p.waitForSelector('#pack-center[open]')
+      await p.waitForSelector('#pack-center[open] [data-close]:enabled')
     }
-    const change = (id) => click('[data-toggle=' + id + ']')
+    const close = async () => {
+      await click('#pack-center [data-close]:enabled')
+      await p.locator('#pack-center').waitFor({ state: 'detached' })
+    }
+    const change = async (id, remove = false) => {
+      const toggle = '#pack-center [data-toggle=' + id + ']'
+      await click(toggle + ':enabled')
+      if (remove) await click(toggle + '.danger:enabled')
+      await p.waitForSelector('#pack-center [data-close]:enabled')
+      const failure = p.locator('#pack-center [role=status].failed')
+      if (await failure.count()) assert.fail(id + ' · ' + (await failure.textContent()))
+      assert.equal(
+        await p.locator('[data-pack=' + id + ']').getAttribute('data-selected'),
+        String(!remove),
+        id,
+      )
+      assert.equal((await selected()).includes(id), !remove, id)
+    }
     const shot = async (name) => {
       if (!process.env.XIYU_CAPTURE) return
       await p.mouse.move(1, 1)
-      await p.screenshot({ path: 'artifacts/ui23/' + name + '.png' })
-    }
-    const apply = async () => {
-      files.clear()
-      await Promise.all([p.waitForEvent('domcontentloaded'), click('#pack-center [data-apply]')])
-      await p.waitForSelector('#plot')
+      await p.screenshot({ path: 'artifacts/ui24/' + name + '.png' })
     }
     await p.goto(origin(web))
     await p.waitForSelector('#plot')
@@ -107,16 +119,20 @@ async function run() {
     ]) {
       assert.equal(await p.locator('[data-pack=' + id + ']').count(), 1)
     }
+    const startup = await p.evaluate(() => (window.initialWorkbench = crypto.randomUUID()))
     await change('music')
     await change('notes')
     await change('focus')
     await change('weather')
     await change('dock')
     await shot('selection')
-    await click('#pack-center [data-reset]')
+    await click('#pack-center [data-toggle=weather]')
+    assert.ok((await selected()).includes('weather'))
+    await click('#pack-center [data-cancel=weather]')
     assert.equal(await p.locator('[data-change=true]').count(), 0)
-    for (const id of ['music', 'notes', 'dock', 'focus']) await change(id)
-    await apply()
+    await change('weather', true)
+    await close()
+    assert.equal(await p.evaluate(() => window.initialWorkbench), startup)
     await p.waitForSelector('#miniMusic .nowToggle')
     assert(files.has('applications.js') && files.has('music.js') && files.has('focus.js'))
     assert(!files.has('planner.js'))
@@ -128,9 +144,15 @@ async function run() {
     )
     await p.keyboard.press('Escape')
     await show()
-    await click('[data-preset=empty]')
-    await apply()
+    for (const id of ['music', 'dock', 'focus', 'notes', 'sessions']) await change(id, true)
+    await close()
     assert.deepEqual(await selected(), [])
+    assert.equal(await p.evaluate(() => window.initialWorkbench), startup)
+    assert.equal(await p.locator('#miniMusic,#dock,.focus-panel').count(), 0)
+    // Cold boot checks remain independent of hot changes.
+    files.clear()
+    await p.reload()
+    await p.waitForSelector('#plot')
     for (const module of unloaded) assert(!files.has(module + '.js'), module)
     assert(
       !(await p
@@ -143,13 +165,9 @@ async function run() {
     await p.fill('#draft', '这是一段未发送的输入')
     await show()
     await change('notes')
-    assert(await p.locator('#pack-center [data-apply]').isDisabled())
-    await click('#pack-center [data-later]')
-    await p.locator('#pack-center').waitFor({ state: 'detached' })
+    await close()
     assert.deepEqual(await selected(), ['notes'])
     assert.equal(await p.inputValue('#draft'), '这是一段未发送的输入')
-    await p.reload()
-    await p.waitForSelector('#plot')
     await show()
     await click('[data-open=notes]')
     await p.waitForFunction(
@@ -157,14 +175,16 @@ async function run() {
     )
     await p.keyboard.press('Escape')
     await show()
-    await change('crossScreen')
+    await click('#pack-center [data-toggle=crossScreen]:enabled')
     await p.waitForSelector('#components-center[open]')
     await click('[data-enable=crossScreen]')
     await p.waitForSelector('html[data-shared-cards]', { state: 'attached' })
     await p.keyboard.press('Escape')
     await show()
-    await click('[data-preset=initial]')
-    await apply()
+    await change('notes', true)
+    await change('sessions')
+    await close()
+    assert.equal(await p.inputValue('#draft'), '这是一段未发送的输入')
     assert.deepEqual(await selected(), ['sessions'])
     await p.waitForSelector('html[data-shared-cards]', { state: 'attached' })
     await p.evaluate((k) => localStorage.removeItem(k), key)
@@ -277,21 +297,28 @@ async function run() {
     assert.deepEqual(JSON.parse(value).installed, ['sessions'])
     assert.equal(calls[0], 'packs.load')
     await a.keyboard.press('Control+Alt+p')
-    await a.click('#pack-center [data-toggle=dock]')
     fail = true
-    await a.click('#pack-center [data-apply]')
-    await a.waitForFunction(() =>
-      document.querySelector('#pack-center [role=status]')?.textContent.includes('保存失败'),
-    )
+    const toggleDock = '#pack-center [data-toggle=dock]:enabled'
+    await a.click(toggleDock)
+    await a.waitForSelector('#pack-center [role=status].failed')
+    assert.equal(await a.locator('#dock').count(), 0)
     assert.deepEqual(JSON.parse(value).installed, ['sessions'])
     fail = false
-    await Promise.all([a.waitForEvent('domcontentloaded'), a.click('#pack-center [data-apply]')])
+    await a.click(toggleDock)
+    await a.waitForSelector('#pack-center [data-open=dock]:enabled')
     await a.waitForSelector('#dock')
     assert.deepEqual(JSON.parse(value).installed, ['sessions', 'dock'])
+    // Simulate another window committing a different list between refresh and save.
+    const competing = JSON.stringify({ version: 2, installed: ['sessions', 'dock', 'music'] })
+    value = competing
+    await a.click('#pack-center [data-toggle=notes]:enabled')
+    await a.waitForSelector('#pack-center [role=status].failed')
+    assert.equal(value, competing)
+    assert.equal(await a.locator('#pack-center [data-open=notes]').count(), 0)
     assert(!calls.includes('sessions.connect'))
     assert.deepEqual(errors, [])
     console.log(
-      'Component center passed: cold start, batch selection, immediate and deferred changes, draft protection, independent cross-screen state, retained notes, legacy migration and native save failure.',
+      'Component center passed: cold start, hot install and removal, cancellation, draft protection, independent cross-screen state, retained notes, legacy migration, single installs, write failure and concurrent changes.',
     )
   } finally {
     await b.close()

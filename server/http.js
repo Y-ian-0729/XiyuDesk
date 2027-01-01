@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { routes } from './assets.js'
+import { componentApi } from './component-api.js'
 import { createRequire } from 'node:module'
 
 // Factories are synchronous and local. A Windows host advertises available
@@ -59,6 +60,7 @@ export function createWorkbench(options = {}) {
       console.warn('主题社区地址无效，已停用社区连接。')
     }
   }
+  const components = options.componentStore ? componentApi(options.componentStore) : null
   const app = routes(
     '/',
     nonce,
@@ -76,11 +78,16 @@ export function createWorkbench(options = {}) {
     options.crossScreen,
     options.resumeLinks,
     options.packs ?? 'compat',
+    components,
   )
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)
       res.end()
+      return
+    }
+    if (components && req.url === '/api/components') {
+      components.handle(req, res).catch(() => res.destroy())
       return
     }
     if (links && req.url === '/api/links') {

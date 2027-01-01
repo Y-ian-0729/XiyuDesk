@@ -98,6 +98,50 @@ internal sealed record ScreenPreference(int Version, bool Enabled, string? Ancho
     };
 }
 
+// Only the Node host verifies packages and serves code. The tray uses the
+// launch verdict for automatic restore and a file marker for hot installs.
+internal sealed class ScreenComponent
+{
+    private readonly record struct Stamp(long Size, DateTime Written, DateTime Created);
+    private readonly string? directory;
+    private readonly bool managed, verified;
+    private readonly Stamp? rejected;
+
+    internal ScreenComponent(string? verdict, string? root)
+    {
+        if (verdict == null || root == null) return; // bundled or preview host
+        managed = true;
+        if (verdict is not ("0" or "1") || !Path.IsPathFullyQualified(root) ||
+            root.StartsWith(@"\\", StringComparison.Ordinal) || root.StartsWith("//", StringComparison.Ordinal)) return;
+        directory = root;
+        verified = verdict == "1";
+        // Never treat an unchanged package rejected by Node as a hot install.
+        if (!verified) rejected = Current();
+    }
+
+    private Stamp? Current()
+    {
+        if (directory == null) return null;
+        try
+        {
+            var parent = new DirectoryInfo(directory);
+            if (!parent.Exists || parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            var file = new FileInfo(Path.Combine(directory, "crossScreen.xiyu"));
+            return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Length > 0
+                ? new Stamp(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or System.Security.SecurityException) { return null; }
+    }
+
+    internal bool Available => !managed || (Current() is { } now && now != rejected);
+
+    // Suppress auto-open in memory only. Preserve anchors, pins and the
+    // original preference on disk if the market package is unavailable.
+    internal ScreenPreference Restore(ScreenPreference saved) =>
+        !managed || (verified && Available) ? saved : saved with { Enabled = false };
+}
+
 // Both the tray and the top-level WebView ask the leader to change the same
 // machine-local setting. A repeated command is idempotent, even while a
 // confirmation dialog pumps messages from other workbenches.

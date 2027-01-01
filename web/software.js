@@ -19,18 +19,22 @@ const captions = { play: '播放', pause: '暂停', next: '下一首', previous:
 
 // A binding is a capability, not a command string. Only visibility enables sampling.
 export function createSoftware({ store, desktop, icon, esc, settings }) {
+  let disposed = false
   const views = new Map()
   const catalog = () =>
-    Object.entries(store.state.bindings).map(([id, b]) => [
-      id,
-      b.name,
-      types[b.kind],
-      glyph[b.kind],
-      colors[id] || '#b2a7ff',
-      328,
-      236,
-    ])
+    disposed
+      ? []
+      : Object.entries(store.state.bindings).map(([id, b]) => [
+          id,
+          b.name,
+          types[b.kind],
+          glyph[b.kind],
+          colors[id] || '#b2a7ff',
+          328,
+          236,
+        ])
   const sync = (cards, enabled, editing) => {
+    if (disposed) return
     for (const [id, view] of views)
       if (
         !cards.has(id) ||
@@ -357,12 +361,20 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
         }
       },
       destroy() {
+        if (dead) return
         dead = true
+        enabled = false
         restart()
         observer.disconnect()
         document.removeEventListener('visibilitychange', restart)
+        node.replaceChildren()
       },
     }
   }
-  return { catalog, sync }
+  function dispose() {
+    disposed = true
+    for (const view of views.values()) view.destroy()
+    views.clear()
+  }
+  return { catalog, sync, dispose }
 }

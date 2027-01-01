@@ -304,12 +304,24 @@ try {
     if (!$local -or !$shortcuts) { throw '无法获取当前用户的本地安装目录或开始菜单。' }
     $programs = [IO.Path]::Combine($local, 'Programs')
     $source = [IO.Path]::GetDirectoryName($PSScriptRoot)
+    $market = $null
+    if ($Action -eq 'Install') {
+        foreach ($folder in @($source, [IO.Path]::GetDirectoryName($source))) {
+            if (!$folder) { continue }
+            $candidate = [IO.Path]::Combine($folder, 'XiyuDesk-Market')
+            if ([IO.File]::Exists([IO.Path]::Combine($candidate, 'catalog.json'))) {
+                $market = $candidate
+                break
+            }
+        }
+    }
     $label = if ($Action -eq 'Install') { '安装或更新' } else { '卸载' }
     Write-Host "汐屿桌面 · $label"
     Write-Host "仅操作当前用户的 $programs\XiyuDesk 及其快捷方式。请先从托盘退出汐屿。"
     Write-Host "建议备份 $local\XiyuDesk 中的设置与整理记录。此目录和 DSH 会话会保留。"
     if ($Action -eq 'Install') {
         Write-Host '安装后从开始菜单启动。不会自动启用登录启动或安装 DSH 插件。'
+        if ($market) { Write-Host "将记住离线组件市场的位置。请保留此目录 $market" }
     }
     else {
         Write-Host '卸载仅移除桌面应用、快捷方式和匹配的登录启动项。'
@@ -331,6 +343,19 @@ try {
         }
         catch [Threading.WaitHandleCannotBeOpenedException] {}
         Invoke-XiyuSetup $Action $source $programs $shortcuts ${function:New-XiyuShortcut} ${function:Remove-XiyuLogin}
+        if ($market) {
+            try {
+                Assert-XiyuPath $market
+                $data = [IO.Path]::Combine($local, 'XiyuDesk')
+                $pointer = [IO.Path]::Combine($data, 'component-folder.txt')
+                Assert-XiyuPath $pointer
+                [void][IO.Directory]::CreateDirectory($data)
+                $draft = [IO.Path]::Combine($data, ([guid]::NewGuid().ToString('N') + '.tmp'))
+                [IO.File]::WriteAllText($draft, $market, [Text.UTF8Encoding]::new($false))
+                if ([IO.File]::Exists($pointer)) { [IO.File]::Replace($draft, $pointer, $null) }
+                else { [IO.File]::Move($draft, $pointer) }
+            } catch { Write-Warning '已安装工作台。离线市场位置未保存，可将 XiyuDesk-Market 放在程序目录旁。' }
+        }
     }
     finally {
         if ($created) { $lock.ReleaseMutex() }

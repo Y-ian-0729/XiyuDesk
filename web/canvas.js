@@ -177,7 +177,48 @@ export function createCanvas({
   market,
   visibility,
 }) {
+  let disposed = false
   const designer = installed('designer') && !!tools
+  // Layout only owns these attributes and variables. Leave application content,
+  // active input values and inline styles changed by the session UI intact.
+  const prior = new WeakMap()
+  const attributes = [
+    'data-widget',
+    'data-widget-off',
+    'data-condition-off',
+    'data-material',
+    'data-face',
+    'data-rotated',
+    'data-fit',
+    'data-format',
+    'data-shape',
+  ]
+  const variables = [
+    '--fx',
+    '--fy',
+    '--fw',
+    '--fh',
+    '--fz',
+    '--frame-angle',
+    '--component-opacity',
+    '--component-level',
+  ]
+  function remember(node) {
+    if (prior.has(node)) return
+    const attrs = attributes.map((key) => node.getAttribute(key))
+    const vars = variables.map((key) => [
+      node.style.getPropertyValue(key),
+      node.style.getPropertyPriority(key),
+    ])
+    prior.set(node, () => {
+      attributes.forEach((key, i) =>
+        attrs[i] === null ? node.removeAttribute(key) : node.setAttribute(key, attrs[i]),
+      )
+      variables.forEach((key, i) =>
+        vars[i][0] ? node.style.setProperty(key, ...vars[i]) : node.style.removeProperty(key),
+      )
+    })
+  }
   const utilities = createUtilities({
     software,
     market,
@@ -221,6 +262,7 @@ export function createCanvas({
       if (!allowedCard(id)) continue
       const node = root.querySelector(selector)
       if (!node) continue
+      remember(node)
       let { left, top, right, bottom } = rect(node)
       // These three wrappers are display:contents in the responsive presets.
       if (id === 'side') {
@@ -267,6 +309,12 @@ export function createCanvas({
       }
       if (id === 'footer') {
         const note = node.querySelector('span')
+        if (!prior.has(note)) {
+          const title = note.getAttribute('title')
+          prior.set(note, () =>
+            title === null ? note.removeAttribute('title') : note.setAttribute('title', title),
+          )
+        }
         note.title = note.textContent.trim()
         if (note.textContent.includes('同步中'))
           item.minW = Math.max(item.minW, Math.ceil(d[2] * 0.88))
@@ -386,6 +434,7 @@ export function createCanvas({
     visibility?.(forms(), boxes)
   }
   function refresh() {
+    if (disposed) return
     const page = pageKey()
     if (editor && editor.page !== page) {
       finish(false)
@@ -451,6 +500,7 @@ export function createCanvas({
   }
   function open(showLibrary = false) {
     if (
+      disposed ||
       editor ||
       root.classList.contains('reading') ||
       document.body.classList.contains('watching') ||
@@ -1384,7 +1434,8 @@ export function createCanvas({
       else delete nextForms[page]
       if (!prefs.edit({ frames, forms: nextForms })) return
     }
-    window.dispatchEvent(new CustomEvent('xiyu:editor', { detail: save ? 'save' : 'cancel' }))
+    if (!disposed)
+      window.dispatchEvent(new CustomEvent('xiyu:editor', { detail: save ? 'save' : 'cancel' }))
     if (designer) {
       editor.layers.panel.remove()
       editor.inspector.panel.remove()
@@ -1402,8 +1453,9 @@ export function createCanvas({
       'inspecting-frame',
       'layers-open',
     )
+    for (const el of [$('#work'), $('#mast'), $('#foot')]) if (el) el.inert = false
+    if (disposed) return
     prefs.checkDisplay?.()
-    for (const el of [$('#work'), $('#mast'), $('#foot')]) el.inert = false
     resize()
     refresh()
     footer()
@@ -1771,6 +1823,24 @@ export function createCanvas({
     }
   }
   return {
+    blockChange() {
+      if (disposed) return ''
+      return editor ? '请先完成布局编辑。' : utilities.blockChange()
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      if (editor) finish(false)
+      utilities.dispose()
+      cleanSurfaces()
+      rescue.remove()
+      root.classList.remove('freeboard')
+      visibility?.({}, {})
+      for (const node of root.querySelectorAll('[data-widget],[data-widget-off],#foot .demo span'))
+        prior.get(node)?.()
+      pieces = []
+      catalog = []
+    },
     editPort,
     open,
     compose,

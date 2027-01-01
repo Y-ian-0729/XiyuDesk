@@ -1,4 +1,4 @@
-import { ids, installed, initial } from './packs.js'
+import { installed } from './packs.js'
 
 // Descriptions and entry points are always bundled. No executable manifests.
 const groups = ['全部', '已安装', '项目与学习', '日常记录', '桌面工具', '外观与扩展']
@@ -150,192 +150,213 @@ const colors = [
   '#f3c082',
   '#94d6bb',
 ]
-export async function manage({
-  packages,
-  icon,
-  target,
-  notify,
-  cross,
-  openComponents,
-  open,
-  mayReload,
-  settle,
-}) {
-  if (document.querySelector('#pack-center')) return
+
+const sizeOf = (bytes) =>
+  bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MiB' : (bytes / 1024).toFixed(1) + ' KiB'
+export async function manage({ packages, icon, target, open, openComponents, cross }) {
+  if (document.querySelector('dialog[open],#pack-center')) return
   const dialog = document.createElement('dialog')
   dialog.id = 'pack-center'
   dialog.setAttribute('aria-labelledby', 'packs-heading')
-  dialog.innerHTML = `<header><div class="pack-logo">${icon('layout', 24)}</div><div><h2 id="packs-heading">组件中心</h2><p>每个组件都能单独安装、使用和卸载</p></div>
-   <label>${icon('search', 18)}<input type="search" aria-label="搜索组件或功能" placeholder="搜索组件或功能" maxlength="60"></label>
-   <button data-close aria-label="关闭组件中心">${icon('x', 21)}</button></header>
- <div class="pack-shelf">
- <aside><nav>${groups.map((g, i) => '<button data-group="' + i + '">' + g + '<small></small></button>').join('')}</nav>
- <section><h3>安装偏好</h3><button data-preset="empty">仅基础工作台</button><button data-preset="initial">恢复默认</button></section>
- <p>卸载后保留资料、位置和样式。跨屏工作台由所有屏幕共同管理。</p></aside>
- <div class="pack-area"><div class="pack-summary"><b></b><span></span></div><div class="pack-grid"></div></div>
- </div>
- <footer><div><strong role="status"></strong><p></p></div><button data-reset>撤销选择</button><button data-later>下次启动生效</button><button data-apply>应用并重载</button></footer>`
+  const filters = [...groups, '可更新']
+  if (packages.previous?.length) filters.push('旧版已选')
+  dialog.innerHTML = `<header><div class="pack-logo">${icon('layout', 24)}</div><div><h2 id="packs-heading">组件市场</h2><p>单独安装、更新和卸载，立即生效</p></div>
+ <label>${icon('search', 18)}<input type="search" aria-label="搜索组件或功能" placeholder="搜索组件或功能" maxlength="60"></label>
+ <button data-close aria-label="关闭组件市场">${icon('x', 21)}</button></header>
+ <div class="pack-shelf"><aside><nav>${filters.map((g, i) => '<button data-group="' + i + '">' + g + '<small></small></button>').join('')}</nav>
+ <section><h3>本机存储</h3><p data-usage></p></section><p>卸载会移除组件文件。已保存的内容和布局会保留。</p></aside>
+ <div class="pack-area"><div class="pack-summary"><b></b><span></span></div><div class="pack-grid"></div></div></div>
+ <footer><div><strong role="status"></strong><p></p></div><button data-refresh>${icon('reset', 15)} 检查更新</button></footer>`
   document.body.append(dialog)
   const $ = (s) => dialog.querySelector(s)
   const search = $('input'),
     grid = $('.pack-grid')
   let filter = 0,
     busy = false,
-    original = [],
-    chosen = new Set(),
-    error = ''
-  const order = () => ids.filter((id) => chosen.has(id))
-  const has = (id) => (id === 'crossScreen' ? cross() : chosen.has(id))
-  const diff = () => ids.filter((id) => has(id) !== original.includes(id))
-  const pending = () => ids.filter((id) => has(id) !== installed(id))
-  const shown = (row, i) => !i || (i === 1 && has(row[0])) || row[3] === i
-  const status = () => {
-    const edits = diff(),
-      changes = pending(),
-      block = mayReload()
-    $('footer strong').textContent =
-      error ||
-      (packages.locked
-        ? '安装清单只读'
-        : edits.length
-          ? '已选择 ' + edits.length + ' 项更改'
-          : changes.length
-            ? '有 ' + changes.length + ' 项将在重载后生效'
-            : '当前配置已保存')
-    $('footer p').textContent = packages.locked
-      ? '请检查清单版本或读写权限。'
-      : block ||
-        (changes.length
-          ? '重载会中断本窗口的播放，请先保存编辑。其他窗口重载后生效。'
-          : '组件随应用提供，无需下载。可从组件库把卡片放到桌面。')
-    $('[data-reset]').hidden = !edits.length
-    $('[data-later]').disabled = busy || packages.locked || !edits.length
-    $('[data-apply]').disabled =
-      busy || packages.locked || !!block || (!changes.length && !edits.length)
-    $('[data-apply]').textContent = changes.length
-      ? '应用并重载'
-      : edits.length
-        ? '保存更改'
-        : '应用并重载'
-    $('[data-close]').disabled = busy
-  }
+    message = '',
+    failed = false,
+    confirming = ''
+  const get = (id) => packages.status.installed[id]
+  const next = (id) => packages.status.available[id]
+  const update = (id) =>
+    !!(
+      get(id) &&
+      next(id) &&
+      next(id).version.localeCompare(get(id).version, 'en', { numeric: true }) > 0
+    )
+  const shown = ([id, , , group], i) =>
+    i === 0 ||
+    (i === 1 && get(id)) ||
+    group === i ||
+    (i === 6 && update(id)) ||
+    (i === 7 && packages.previous?.includes(id))
   function render() {
-    const cleaned = search.value.trim().toLowerCase()
+    const query = search.value.trim().toLowerCase()
     const visible = entries.filter(
       (row) =>
         shown(row, filter) &&
-        [row[0], row[1], row[4], row[5]].join(' ').toLowerCase().includes(cleaned),
+        [row[0], row[1], row[4], row[5]].join(' ').toLowerCase().includes(query),
     )
-    for (const el of dialog.querySelectorAll('[data-group]')) {
-      const i = +el.dataset.group
-      el.setAttribute('aria-pressed', String(i === filter))
-      el.querySelector('small').textContent = entries.filter((row) => shown(row, i)).length
+    const on = Object.values(packages.status.installed)
+    const upgrades = entries.filter(([id]) => update(id)).length
+    for (const button of dialog.querySelectorAll('[data-group]')) {
+      const i = +button.dataset.group
+      button.setAttribute('aria-pressed', String(filter === i))
+      button.querySelector('small').textContent = entries.filter((row) => shown(row, i)).length
     }
-    $('.pack-summary b').textContent = cleaned ? '搜索结果' : groups[filter] + '组件'
+    $('.pack-summary b').textContent = query ? '搜索结果' : filters[filter]
     $('.pack-summary span').textContent =
-      '已选 ' + (chosen.size + Number(cross())) + ' / ' + entries.length
+      '已安装 ' + on.length + ' / ' + entries.length + '　·　' + upgrades + ' 项更新'
+    $('[data-usage]').textContent = packages.local
+      ? '本地预览模式'
+      : sizeOf(on.reduce((n, item) => n + item.size, 0)) + ' · 组件文件'
+    const button = (attr, id, label, name, cls = '') =>
+      `<button data-${attr}="${id}" class="${cls}" aria-label="${label}${name}" ${busy ? 'disabled' : ''}>${label}</button>`
     grid.innerHTML =
       visible
         .map((row) => {
-          const [id, name, glyph, , desc, tip] = row
-          const ext = id === 'crossScreen',
-            on = has(id),
-            changed = !ext && diff().includes(id)
-          const launch = !ext && on && installed(id) && !diff().length
-          const text = ext ? '管理' : changed ? '撤销' : on ? '卸载' : '安装'
-          const label = changed
-            ? on
-              ? '待安装'
-              : '待卸载'
-            : !ext && on !== installed(id)
-              ? '重载后生效'
-              : on
-                ? '已安装'
+          const [id, name, glyph, , description, tip] = row
+          const item = get(id),
+            available = next(id),
+            upgrade = update(id),
+            confirm = confirming === id
+          const version = packages.local
+            ? '本机'
+            : item
+              ? 'v' + item.version + (upgrade ? ' → ' + available.version : '')
+              : available
+                ? 'v' + available.version + ' · ' + sizeOf(available.size)
+                : '暂无版本'
+          let controls = ''
+          if (confirm)
+            controls =
+              button('cancel', id, '取消', name) + button('toggle', id, '确认卸载', name, 'danger')
+          else if (item) {
+            const canOpen = id === 'crossScreen' || installed(id)
+            if (canOpen)
+              controls += button(
+                packages.local && id === 'crossScreen' ? 'toggle' : 'open',
+                id,
+                id === 'crossScreen' ? '管理' : '打开',
+                name,
+              )
+            if (upgrade) controls += button('upgrade', id, '更新', name, 'accent')
+            if (!packages.local || id !== 'crossScreen')
+              controls += button('toggle', id, '卸载', name)
+          } else if (available)
+            controls = button('toggle', id, packages.local ? '启用' : '下载安装', name, 'accent')
+          const label = confirm
+            ? '保留个人数据'
+            : upgrade
+              ? '有更新'
+              : item
+                ? id === 'crossScreen' && cross()
+                  ? '运行中'
+                  : '已安装'
                 : ''
-          return `<article style="--pack-tint:${colors[entries.indexOf(row) % colors.length]}" data-pack="${id}" data-selected="${on}" data-change="${changed}">
- <div><i>${icon(glyph, 21)}</i><h3>${name}</h3><small>${label}</small></div>
- <p>${desc}</p><div><span>${tip}</span>${launch ? `<button data-open="${id}" aria-label="打开${name}" ${busy ? 'disabled' : ''}>打开</button>` : ''}<button data-toggle="${id}" aria-label="${text}${name}" ${busy || (!ext && packages.locked) ? 'disabled' : ''}>${text}</button></div></article>`
+          return `<article data-pack="${id}" data-selected="${!!item}" data-change="${confirm || upgrade}" style="--pack-tint:${colors[entries.indexOf(row) % colors.length]}">
+    <div><i>${icon(glyph, 21)}</i><h3>${name}</h3><small>${label}</small></div><p>${description}</p>
+    <div class="component-version">${version} · ${tip}</div><div class="component-actions">${controls}</div></article>`
         })
-        .join('') || '<p class="pack-empty">未找到匹配组件。试试其他关键词或切换到「全部」。</p>'
-    status()
+        .join('') ||
+      '<p class="pack-empty">' +
+        (filter === 6 && !query
+          ? '当前没有可用更新。'
+          : filter === 1 && !query
+            ? '尚未安装组件。可在「全部」中选择需要的工具。'
+            : '未找到匹配的组件。') +
+        '</p>'
+    $('footer strong').textContent =
+      message ||
+      (packages.pending ? '其他窗口已更改组件，结束编辑后自动同步。' : packages.error || '组件市场')
+    $('footer strong').classList.toggle('failed', failed || !!packages.error)
+    $('footer p').textContent = packages.local
+      ? '当前为静态兼容模式。'
+      : filter === 7
+        ? '按旧版清单展示，选择需要恢复的组件即可。'
+        : '安装前自动验证发布签名与文件完整性。'
+    $('[data-refresh]').disabled = busy
+    $('[data-close]').disabled = busy
   }
-  await packages.refresh()
-  original = packages.selected
-  chosen = new Set(original)
-  if (ids.includes(target)) search.value = entries.find((x) => x[0] === target)[1]
-  if (document.querySelector('dialog[open]')) {
-    dialog.remove()
-    return
-  }
-  render()
-  dialog.onclose = () => dialog.remove()
-  dialog.oncancel = (e) => {
-    if (busy) e.preventDefault()
-  }
-  dialog.onkeydown = (e) => e.stopPropagation()
-  search.oninput = () => {
+  async function run(id, action) {
+    busy = true
+    failed = false
+    confirming = ''
+    const name = entries.find((row) => row[0] === id)?.[1] || ''
+    message =
+      action === 'refresh'
+        ? '正在检查市场…'
+        : action === 'remove'
+          ? '正在卸载' + name + '…'
+          : '正在下载并校验' + name + '…'
     render()
-    $('.pack-area').scrollTop = 0
-  }
-  dialog.onclick = async (e) => {
-    const b = e.target.closest('button')
-    if (!b || b.disabled || busy) return
-    const { group, toggle, preset, open: id } = b.dataset
-    error = ''
-    if (b.hasAttribute('data-close')) return dialog.close()
-    if (id && installed(id) && !diff().length) {
-      dialog.close()
-      return open(id)
-    }
-    if (toggle === 'crossScreen') {
-      if (diff().length) {
-        error = '请先保存或撤销当前选择，再管理跨屏工作台。'
-        return status()
+    try {
+      if (action === 'refresh') {
+        await packages.refresh()
+        message = packages.error || '已检查更新'
+      } else {
+        await packages.change(action, id)
+        message =
+          name + { install: '已安装', update: '已更新', remove: '已卸载，内容和布局已保留' }[action]
       }
-      dialog.close()
-      return openComponents()
+    } catch (error) {
+      failed = true
+      message = error.message || '操作失败，请重试。'
+    } finally {
+      busy = false
+      render()
     }
+  }
+  dialog.onclick = (event) => {
+    const b = event.target.closest('button')
+    if (!b || b.disabled || busy) return
+    const { group, toggle, open: id, upgrade } = b.dataset
+    if (b.hasAttribute('data-close')) return dialog.close()
+    if (b.hasAttribute('data-refresh')) return run(null, 'refresh')
     if (group !== undefined) {
       filter = Number(group)
       search.value = ''
+      confirming = ''
+      message = ''
+      failed = false
       $('.pack-area').scrollTop = 0
-    } else if (preset) {
-      chosen = new Set(preset === 'empty' ? [] : initial)
-      filter = 0
-      search.value = ''
-    } else if (toggle) {
-      if (chosen.has(toggle)) chosen.delete(toggle)
-      else chosen.add(toggle)
-    } else if (b.hasAttribute('data-reset')) chosen = new Set(original)
-    else if (b.hasAttribute('data-apply') || b.hasAttribute('data-later')) {
-      const reload = b.hasAttribute('data-apply') && pending().length
-      busy = true
-      render()
-      try {
-        if (reload && (!(await settle()) || mayReload()))
-          throw Error('当前工作尚未保存，已取消重载。')
-        await packages.save(order(), original)
-        original = packages.selected
-        if (reload && !mayReload()) {
-          location.reload()
-          return
-        }
-        dialog.close()
-        notify(packages.pending ? '已保存，下次启动或重新加载后生效。' : '组件清单已保存。')
-        return
-      } catch (e) {
-        error = e.message.includes('其他窗口')
-          ? '清单已由其他窗口更新，请重新打开核对。'
-          : e.message.includes('重载')
-            ? e.message
-            : '保存失败，已保留原清单。请重试。'
-      } finally {
-        busy = false
-      }
-    }
+    } else if (packages.local && toggle === 'crossScreen') {
+      dialog.close()
+      return openComponents()
+    } else if (id) {
+      dialog.close()
+      return id === 'crossScreen' ? openComponents() : open(id)
+    } else if (upgrade) return run(upgrade, 'update')
+    else if (toggle) {
+      if (!get(toggle)) return run(toggle, 'install')
+      if (confirming === toggle) return run(toggle, 'remove')
+      confirming = toggle
+    } else confirming = ''
     render()
-    if (toggle) $('[data-toggle="' + toggle + '"]')?.focus({ preventScroll: true })
+  }
+  dialog.onkeydown = (e) => e.stopPropagation()
+  dialog.oncancel = (e) => {
+    if (busy) e.preventDefault()
+  }
+  const sync = () => {
+    if (!busy) {
+      confirming = ''
+      message = ''
+      render()
+    }
+  }
+  window.addEventListener('xiyu:components-changed', sync)
+  dialog.onclose = () => {
+    window.removeEventListener('xiyu:components-changed', sync)
+    dialog.remove()
+  }
+  search.value = entries.find((row) => row[0] === target)?.[1] || ''
+  search.oninput = () => {
+    confirming = ''
+    render()
+    $('.pack-area').scrollTop = 0
   }
   dialog.showModal()
   search.focus()
+  await run(null, 'refresh')
 }

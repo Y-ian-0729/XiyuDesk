@@ -30,6 +30,7 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   let state = restore(initial, Date.now())
   let lengths = { focus: 25 * minute, rest: 5 * minute }
   let timer, panel, toggleButton, resetButton, time, count, editor
+  let disposed = false
   const doc = globalThis.document
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(refresh) : null
 
@@ -90,6 +91,7 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   }
 
   function refresh() {
+    if (disposed) return
     clearTimeout(timer)
     if (doc?.hidden || doc?.body.classList.contains('watching')) return
     const now = Date.now()
@@ -110,6 +112,7 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   }
 
   function change(action) {
+    if (disposed) return
     const now = Date.now()
     if (!settle(now)) {
       if (action === 'toggle') {
@@ -151,6 +154,7 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   // Only change this round. The persisted duration and deadline are sufficient
   // to restore the adjustment without changing the user's default interval.
   function editRound() {
+    if (disposed) return
     if (editor?.open) return
     if (settle(Date.now())) return refresh()
     const running = !!state.until
@@ -270,9 +274,11 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
   }
 
   function mount() {
+    if (disposed) return
     observer?.disconnect()
     const host = doc.getElementById('focus-widget')
     if (host) {
+      host.hidden = false
       host.innerHTML = `<section class="focus-panel" aria-label="专注计时">
         <div class="focus-modes" role="group" aria-label="计时阶段">
           <button type="button" data-phase="focus">专注</button>
@@ -308,10 +314,23 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
 
   doc?.addEventListener('visibilitychange', refresh)
   // Full wallpaper mode hides the notification region alongside the timer.
-  if (doc)
-    new MutationObserver(refresh).observe(doc.body, {
-      attributes: true,
-      attributeFilter: ['class'],
-    })
-  return { mount, toggle, reset, configure, label, editRound }
+  const visibility = doc ? new MutationObserver(refresh) : null
+  visibility?.observe(doc.body, { attributes: true, attributeFilter: ['class'] })
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    clearTimeout(timer)
+    observer?.disconnect()
+    visibility?.disconnect()
+    doc?.removeEventListener('visibilitychange', refresh)
+    if (editor) {
+      editor.onclose = null
+      editor.close()
+      editor.remove()
+      editor = null
+    }
+    panel?.remove()
+    panel = time = count = toggleButton = resetButton = null
+  }
+  return { mount, toggle, reset, configure, label, editRound, dispose }
 }

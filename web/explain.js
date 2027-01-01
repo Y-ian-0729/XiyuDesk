@@ -139,5 +139,10 @@ export function createExplain({ ask, icon, notify, openCard, lookup, insertDraft
   $(ask, '[data-preview]').onclick = () =>
     openAsk($(ask, '.km-quote').value, $(ask, '[aria-pressed=true]').textContent)
 
-  return { openAsk }
+  return {
+    openAsk,
+    blockChange: () =>
+      dialog.open || $(ask, '.km-quote').value.trim() ? '请先保存或清空讲解原文。' : '',
+    dispose: close,
+  }
 }

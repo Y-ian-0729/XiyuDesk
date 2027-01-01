@@ -359,3 +359,51 @@
     width: 90px;
   }
 }
+
+#pack-center .component-version {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #a5b8cd;
+}
+#pack-center .component-actions {
+  justify-content: flex-end;
+  min-height: 32px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#pack-center .component-actions button {
+  margin-left: 0;
+}
+#pack-center article button.accent {
+  color: #062322;
+  background: var(--pt);
+  border-color: transparent;
+  font-weight: 550;
+}
+#pack-center article button.accent:hover:enabled {
+  background: #99f6e0;
+}
+#pack-center article button.danger,
+#pack-center strong.failed {
+  color: #ffb0a2;
+}
+#pack-center article button.danger {
+  border-color: #faab9466;
+}
+#pack-center [data-refresh] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #91afcd46;
+}
+#pack-center [data-usage] {
+  font-size: 14px;
+  color: var(--pt);
+  padding: 2px 12px;
+}
+#pack-center article {
+  gap: 9px;
+}
+#pack-center footer strong {
+  overflow-wrap: anywhere;
+}

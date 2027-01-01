@@ -173,14 +173,12 @@ export function createCenter(context) {
       $('.cm-body').scrollTop = 0
     }
   }
-  window.addEventListener(
-    'pagehide',
-    () => {
-      closed = true
-      release()
-      dialog.remove()
-    },
-    { once: true },
-  )
-  return { open, sync }
+  function dispose() {
+    closed = true
+    release()
+    dialog.remove()
+    window.removeEventListener('pagehide', dispose)
+  }
+  window.addEventListener('pagehide', dispose, { once: true })
+  return { open, sync, dispose }
 }

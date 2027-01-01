@@ -5,8 +5,44 @@ import { maxMusicBytes, metadata } from './media-schema.js'
 
 // A single audio element survives Dock and modal redraws. Keep just the
 // manifest in memory after a save and read a single track on demand.
-const audio = new Audio()
-audio.preload = 'metadata'
+let audio, lifetime, miniHost, restoring, activeWrite, shutdown
+function bindPlayback() {
+  const { signal } = lifetime
+  const listen = (target, event, handler) => target.addEventListener(event, handler, { signal })
+  listen(window, 'pagehide', (event) => {
+    if (!event.persisted) {
+      checkpoint(true)
+      releaseSource()
+    }
+  })
+
+  listen(audio, 'loadedmetadata', () => {
+    if (!source || audio.currentSrc !== source || !audio.readyState || !resumeAt) return
+    if (resumeAt < audio.duration) audio.currentTime = resumeAt
+    resumeAt = 0
+  })
+  listen(audio, 'timeupdate', () => checkpoint(false))
+  listen(document, 'visibilitychange', () => {
+    if (document.hidden) checkpoint(true)
+  })
+
+  listen(audio, 'error', () => {
+    if (!audio.error || !source) return
+    message = '无法读取音频，请检查文件或更换格式'
+    render()
+  })
+  listen(audio, 'ended', () => {
+    if (!audio.ended || !source) return
+    publish('music.end', { title: queue[index]?.name || '本地音乐' })
+    if (playback === 'order' && index === queue.length - 1) {
+      void persist()
+      render()
+    } else advance(1)
+  })
+  for (const event of ['play', 'pause', 'volumechange']) listen(audio, event, render)
+  for (const event of ['timeupdate', 'durationchange', 'loadedmetadata'])
+    listen(audio, event, syncTime)
+}
 const queue = []
 const modes = { order: '顺序播放', one: '单曲循环', loop: '列表循环', shuffle: '随机播放' }
 let index = -1
@@ -70,6 +106,7 @@ async function restoreQueue() {
     // Never overwrite an unreadable list with an empty snapshot.
     storage = 'unavailable'
   }
+  if (shutdown) return
   const panel = document.getElementById('music-player')
   if (panel) {
     drawQueue(panel)
@@ -84,10 +121,13 @@ function position() {
 
 // Collapse rapid edits while a large import is being written. A snapshot
 // already in flight keeps its order. New additions wait for the next save.
-async function persist() {
-  if (storage === 'reading' || storage === 'unavailable') return
+function persist() {
+  if (!booted || storage === 'reading' || storage === 'unavailable') return
   dirty = true
-  if (writing) return
+  if (!writing) activeWrite = flush()
+  return activeWrite
+}
+async function flush() {
   writing = true
   storage = 'saving'
   status()
@@ -134,12 +174,18 @@ function setPlayback(mode) {
   audio.loop = mode === 'one'
 }
 
-export const musicPending = () => writing || dirty || storage === 'failed'
+export const musicPending = () =>
+  writing || dirty || storage === 'failed' || (storage === 'unavailable' && queue.length > 0)
 export function configureMusic({ volume, playback }, change, report) {
+  if (shutdown) return
   if (report) notify = report
   if (!booted) {
     booted = true
-    void restoreQueue()
+    audio = new Audio()
+    audio.preload = 'metadata'
+    lifetime = new AbortController()
+    bindPlayback()
+    restoring = restoreQueue()
   }
   save = change
   if (Number.isInteger(volume) && volume >= 0 && volume <= 100) {
@@ -148,6 +194,56 @@ export function configureMusic({ volume, playback }, change, report) {
   }
   setPlayback(playback)
   render()
+}
+
+// Stop playback first. Keep the live queue and File handles available for a
+// retry when the final checkpoint cannot be committed.
+export async function dispose() {
+  if (shutdown) return shutdown
+  if (!booted) return
+  shutdown = stopPlayback()
+  try {
+    await shutdown
+  } finally {
+    shutdown = null
+  }
+}
+async function stopPlayback() {
+  playWhenReady = false
+  generation++
+  loading = false
+  audio.pause()
+  await restoring
+  if (storage === 'failed' || (source && queue.length && audio.readyState)) await persist()
+  else await activeWrite
+  if (musicPending()) throw Error('音乐列表尚未保存，请在播放器中重试。')
+  lifetime.abort()
+  booted = false
+  releaseSource()
+  if (miniHost) {
+    miniHost.ondrop = miniHost.ondragover = miniHost.ondragleave = null
+    miniHost.classList.remove('music-dropping', 'playing')
+    miniHost.replaceChildren()
+  }
+  document.getElementById('music-player')?.remove()
+  queue.length = history.length = 0
+  index = -1
+  dirty = writing = false
+  playback = 'order'
+  audibleVolume = 45
+  message = ''
+  storage = 'reading'
+  resumeAt = lastCheckpoint = 0
+  miniHost =
+    refreshPlayer =
+    refreshMiniTime =
+    save =
+    notify =
+    audio =
+    lifetime =
+    restoring =
+    activeWrite =
+      null
 }
 
 function releaseSource() {
@@ -160,19 +256,13 @@ function releaseSource() {
   source = ''
 }
 
-window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) {
-    checkpoint(true)
-    releaseSource()
-  }
-})
-
 function time(seconds) {
   if (!Number.isFinite(seconds)) return '--:--'
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
 function syncTime() {
+  if (!booted) return
   refreshMiniTime?.()
   const panel = document.getElementById('music-player')
   if (!panel) return
@@ -187,6 +277,7 @@ function syncTime() {
 }
 
 function toggleTrack() {
+  if (!booted || shutdown) return
   if (loading) {
     playWhenReady = !playWhenReady
     render()
@@ -199,22 +290,24 @@ function toggleTrack() {
 }
 
 async function playCurrent() {
-  const expected = source
+  const expected = source,
+    player = audio
   if (!expected) return
   message = ''
   try {
     await audio.play()
   } catch (error) {
-    if (source !== expected || error.name === 'AbortError') return
+    if (audio !== player || source !== expected || error.name === 'AbortError') return
     message =
       error.name === 'NotAllowedError'
         ? '请点击播放以允许声音'
         : '无法播放该文件，请检查格式或选择其他音频'
   }
-  render()
+  if (audio === player) render()
 }
 
 async function loadCurrent(autoplay) {
+  if (!booted || shutdown) return
   const track = queue[index]
   releaseSource()
   message = ''
@@ -245,16 +338,6 @@ function select(next, autoplay) {
   void persist()
 }
 
-audio.addEventListener('loadedmetadata', () => {
-  if (!source || audio.currentSrc !== source || !audio.readyState || !resumeAt) return
-  if (resumeAt < audio.duration) audio.currentTime = resumeAt
-  resumeAt = 0
-})
-audio.addEventListener('timeupdate', () => checkpoint(false))
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) checkpoint(true)
-})
-
 function advance(step) {
   if (!queue.length) return
   let next = (index + step + queue.length) % queue.length
@@ -271,12 +354,9 @@ function advance(step) {
   select(next, true)
 }
 
-audio.addEventListener('error', () => {
-  if (!audio.error || !source) return
-  message = '无法读取音频，请检查文件或更换格式'
-  render()
-})
 export async function localPlayback(action) {
+  if (!booted || shutdown) throw Error('本地播放器尚未就绪。')
+  const player = audio
   if (action === 'pause') {
     playWhenReady = false
     if (!audio.paused) {
@@ -290,21 +370,11 @@ export async function localPlayback(action) {
   if (loading) throw new Error('本地曲目仍在加载')
   if (!source || audio.error) await loadCurrent(true)
   else if (audio.paused) await playCurrent()
-  if (audio.paused || !source) throw new Error(message || '请检查本地播放权限')
+  if (player !== audio || player.paused || !source) throw new Error(message || '请检查本地播放权限')
 }
-audio.addEventListener('ended', () => {
-  if (!audio.ended || !source) return
-  publish('music.end', { title: queue[index]?.name || '本地音乐' })
-  if (playback === 'order' && index === queue.length - 1) {
-    void persist()
-    render()
-  } else advance(1)
-})
-for (const event of ['play', 'pause', 'volumechange']) audio.addEventListener(event, render)
-for (const event of ['timeupdate', 'durationchange', 'loadedmetadata'])
-  audio.addEventListener(event, syncTime)
-
 export function mountPlayer(host, icon, open) {
+  if (!booted || shutdown) return
+  miniHost = host
   host.innerHTML = `<button class="nowTitle row" aria-label="打开本地音乐">
     <span class="record">${icon('music', 18)}</span><span class="nowName" dir="auto"></span></button>
     <button class="nowPrev iconBtn" title="上一首" aria-label="上一首">${icon('skip', 20, 2)}</button>
@@ -346,6 +416,7 @@ export function mountPlayer(host, icon, open) {
 }
 
 function render() {
+  if (!booted) return
   refreshPlayer?.()
   const panel = document.getElementById('music-player')
   if (!panel) return
@@ -642,7 +713,7 @@ function bindFileDrop(host) {
 }
 
 function addFiles(files) {
-  if (storage === 'reading') return
+  if (!booted || shutdown || storage === 'reading') return
   const initial = queue.length
   let size = queue.reduce((sum, item) => sum + item.size, 0)
   let skipped = ''
@@ -681,6 +752,7 @@ function addFiles(files) {
   }
 }
 export function openMusic(modal) {
+  if (!booted || shutdown) return
   modal(
     '本地音乐',
     `<div id="music-player">

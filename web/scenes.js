@@ -143,21 +143,40 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     }
   }
   function startScenes() {
-    if (!installed('designer') && !installed('scenes')) return
+    if (!installed('designer')) {
+      lastMatch = null
+      hadHidden = false
+      document
+        .querySelectorAll('[data-condition-off]')
+        .forEach((el) => el.removeAttribute('data-condition-off'))
+    }
+    if (!installed('scenes') && automatic !== undefined) {
+      automatic = undefined
+      hold = undefined
+      apply()
+    }
+    if (!installed('designer') && !installed('scenes')) {
+      stopScenes()
+      return
+    }
+    if (started) {
+      schedule()
+      return
+    }
     started = true
     evaluate()
     schedule()
     window.addEventListener('focus', tick)
     document.addEventListener('visibilitychange', tick)
-    window.addEventListener(
-      'pagehide',
-      () => {
-        clearInterval(timer)
-        window.removeEventListener('focus', tick)
-        document.removeEventListener('visibilitychange', tick)
-      },
-      { once: true },
-    )
+    window.addEventListener('pagehide', stopScenes, { once: true })
+  }
+  function stopScenes() {
+    started = false
+    clearInterval(timer)
+    timer = null
+    window.removeEventListener('pagehide', stopScenes)
+    window.removeEventListener('focus', tick)
+    document.removeEventListener('visibilitychange', tick)
   }
   return {
     ...base,

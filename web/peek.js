@@ -34,6 +34,7 @@ const group = (id) =>
             ? '组件扩展'
             : '日常工具'
 export function createPeek({ container, icon, items, display, placed, layout }) {
+  const listeners = new AbortController()
   const dialog = document.createElement('dialog')
   dialog.id = 'utility-peek'
   dialog.setAttribute('aria-labelledby', 'peek-title')
@@ -65,7 +66,7 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
   function hint(message) {
     clearTimeout(timer)
     status.textContent = message || 'Alt + Q 速览　·　Esc 返回'
-    if (message) timer = setTimeout(() => hint(), 3400)
+    if (message && !listeners.signal.aborted) timer = setTimeout(() => hint(), 3400)
   }
   function renderList() {
     const words = clean(search.value).split(/\s+/)
@@ -148,6 +149,7 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
   }
   function open(id) {
     if (
+      listeners.signal.aborted ||
       dialog.open ||
       document.querySelector('dialog[open],#pop > *') ||
       document.body.matches('.watching,.arranging')
@@ -240,16 +242,20 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
     close()
     layout(id)
   }
-  container.addEventListener('dblclick', (e) => {
-    const node = e.target.closest('.utility-card')
-    if (
-      !node ||
-      dialog.open ||
-      e.target.closest('button,input,textarea,label,select,[contenteditable],[role=button]')
-    )
-      return
-    open(node.id.slice(7))
-  })
+  container.addEventListener(
+    'dblclick',
+    (e) => {
+      const node = e.target.closest('.utility-card')
+      if (
+        !node ||
+        dialog.open ||
+        e.target.closest('button,input,textarea,label,select,[contenteditable],[role=button]')
+      )
+        return
+      open(node.id.slice(7))
+    },
+    { signal: listeners.signal },
+  )
   document.addEventListener(
     'keydown',
     (e) => {
@@ -267,9 +273,17 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
       e.preventDefault()
       if (!e.repeat) dialog.open ? close() : open()
     },
-    true,
+    { capture: true, signal: listeners.signal },
   )
   return {
+    dispose() {
+      listeners.abort()
+      clearTimeout(timer)
+      if (dialog.open) dialog.close()
+      restore()
+      focusBefore = null
+      dialog.remove()
+    },
     open,
     close,
     jump(id) {

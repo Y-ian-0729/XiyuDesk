@@ -1,6 +1,7 @@
 import { createAutomation, parseAutomation, validateRule } from './automation.js'
 import { templates, triggers, actions, appSlots } from './studio-state.js'
 import { subscribeWorkEvents } from './work-events.js'
+import { importFeature } from './modules.js'
 import { installed, allowedCard } from './packs.js'
 import { localDay } from './dates.js'
 import { slots } from './workspace.js'
@@ -74,7 +75,7 @@ const allowedRule = (r) =>
   (r.action !== 'open' || allowedCard(r.value))
 function checkPlan(widgets, rules) {
   if (!installed('studio') || widgets.some((w) => !allowedCard(w.id)) || !rules.every(allowedRule))
-    throw new Error('需要的组件尚未安装，请先到组件中心安装。')
+    throw new Error('需要的组件尚未安装，请先到组件市场安装。')
   if (!installed('designer') && widgets.some((w) => w.shape || w.fit || w.scale || w.aspect))
     throw new Error('调整外观或缩放比例需要安装专业设计器。')
 }
@@ -110,13 +111,16 @@ export function createRules({
 }) {
   const samples = examples.filter(([, , , needs = []]) => needs.every(installed))
   const history = []
+  let disposed = false,
+    unsubscribe
   let draft = '',
     timer,
     queued = Promise.resolve()
   const items = () => (getCanvas()?.utilities() || []).filter((item) => allowedCard(item.id))
   const usable = (rule) =>
     allowedRule(rule) && (rule.action !== 'open' || items().some((item) => item.id === rule.value))
-  const active = () => store.state.rules.filter((rule) => rule.enabled && usable(rule))
+  const active = () =>
+    disposed ? [] : store.state.rules.filter((rule) => rule.enabled && usable(rule))
   const name = (id) => items().find((w) => w.id === id)?.name || templates[id]?.name || '组件已移除'
   const ruleLabel = (r) => triggers[r.trigger] + (r.at ? ' ' + r.at : '')
   const effect = (r) =>
@@ -146,6 +150,7 @@ export function createRules({
   }
   async function perform(r, e) {
     if (
+      disposed ||
       store.state.paused ||
       !usable(r) ||
       !store.state.rules.some((row) => row.id === r.id && row.enabled && same(row, r))
@@ -173,10 +178,11 @@ export function createRules({
       } else if (!items().some((item) => item.id === r.value) || !canvas.peek.jump(r.value))
         throw new Error('组件不可用，请检查组件库')
     } else if (installed('music') && (r.action === 'play' || r.action === 'pause')) {
-      const { localPlayback } = await import('./music.js')
+      const { localPlayback } = await importFeature('music.js')
+      if (disposed) return
       await localPlayback(r.action)
     } else return
-    log(r)
+    if (!disposed) log(r)
   }
   const engine = createAutomation({
     items,
@@ -187,11 +193,13 @@ export function createRules({
       return job
     },
     onError(error, r) {
+      if (disposed) return
       log(r, error.message)
       if (!dialog.open) notify('联动未执行 · ' + error.message)
     },
   })
   function schedule() {
+    if (disposed) return
     const running = active()
     const enabled = running.some((r) => r.trigger === 'daily') && !store.state.paused
     if (enabled && !timer) {
@@ -274,7 +282,7 @@ export function createRules({
       const key = (s) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
       const lookup = key(phrase[1])
       if (!lookup) throw error
-      if (!installed('software')) throw new Error('软件组件尚未安装，请先到组件中心安装。')
+      if (!installed('software')) throw new Error('软件组件尚未安装，请先到组件市场安装。')
       if (!native || !desktop?.apps) throw new Error('请在 Windows 版匹配已安装的应用。')
       const matches = (await desktop.apps()).filter((a) => key(a.name) === lookup)
       if (matches.length !== 1)
@@ -642,13 +650,25 @@ export function createRules({
     }
   }
   function start() {
+    if (disposed || unsubscribe) return
     schedule()
-    subscribeWorkEvents((trigger, e) =>
+    unsubscribe = subscribeWorkEvents((trigger, e) =>
       trigger === 'projects' ? engine.projects(e) : engine.emit(trigger, e),
     )
   }
   return {
     start,
+    async dispose() {
+      if (disposed) return
+      disposed = true
+      unsubscribe?.()
+      clearInterval(timer)
+      timer = null
+      void engine.projects(null)
+      const launch = document.getElementById('studio-open')
+      if (launch) delete launch.dataset.active
+      await queued
+    },
     schedule,
     render(page) {
       if (page === 'compose') composer()

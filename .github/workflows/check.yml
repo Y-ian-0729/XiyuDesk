@@ -53,5 +53,7 @@ jobs:
           path: |
             artifacts/XiyuDesk-*-win-x64.zip
             artifacts/XiyuDesk-*-win-x64.zip.sha256
+            artifacts/XiyuDesk-Market-*.zip
+            artifacts/XiyuDesk-Market-*.zip.sha256
           if-no-files-found: error
           compression-level: 0

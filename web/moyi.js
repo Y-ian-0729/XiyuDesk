@@ -939,6 +939,14 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
   draw()
   return {
     openDiary,
+    blockChange: () => (drafts.size || dialog.open ? '请先保存或放弃墨忆日记草稿。' : ''),
+    dispose() {
+      active = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', schedule)
+      if (dialog.open) dialog.close()
+      dialog.remove()
+    },
     ready: () => !locked && !busy && !dialog.open,
     async syncRows(list) {
       if (!this.ready()) return false

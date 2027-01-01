@@ -14,6 +14,7 @@ internal sealed partial class Workbench
     private readonly Dictionary<string, Workbench> otherWindows = [];
     private readonly ToolStripMenuItem multiMenu = new("跨屏工作台") { Visible = false };
     private readonly ScreenSwitch screenSwitch = new();
+    private ScreenComponent? screenComponent;
     private TaskCompletionSource? observedShutdown;
     private readonly System.Windows.Forms.Timer screenWatch = new() { Interval = 1800 };
     private PageRevision revision = new();
@@ -45,12 +46,14 @@ internal sealed partial class Workbench
     private void ConfigureScreens()
     {
         if (preferences == null) return;
+        screenComponent = new(Environment.GetEnvironmentVariable("XIYU_SCREEN_COMPONENT"),
+            Environment.GetEnvironmentVariable("XIYU_COMPONENT_ROOT"));
         multiMenu.Visible = true;
         menu.Opening += (_, _) => BuildScreenMenu();
         screenWatch.Tick += (_, _) => ReconcileScreens();
         try
         {
-            mode = preferences.LoadScreens();
+            mode = screenComponent.Restore(preferences.LoadScreens());
             if (!mode.Enabled) return;
             // A remembered single-screen pin cannot leak into this mode.
             restoreDisplay = null;
@@ -83,7 +86,9 @@ internal sealed partial class Workbench
             multiMenu.DropDownItems.RemoveAt(0);
             old.Dispose();
         }
-        AddAction(multiMenu, "启用跨屏工作台", () => _ = SetScreens(!mode.Enabled), selected: mode.Enabled);
+        var label = !mode.Enabled && screenComponent is { Available: false }
+            ? "请在组件市场安装跨屏工作台" : "启用跨屏工作台";
+        AddAction(multiMenu, label, () => _ = SetScreens(!mode.Enabled), selected: mode.Enabled);
         attach.Visible = detach.Visible = remember.Visible = reload.Visible = !mode.Enabled;
         pause.Visible = !mode.Enabled && layer != null;
         if (!mode.Enabled) return;
@@ -144,9 +149,17 @@ internal sealed partial class Workbench
         bool Ready() => preferences != null && !reconciling && !IsDisposed && !Disposing && !closing &&
             !quitting && (stillCurrent?.Invoke() ?? true) && !Windows().Any(w => w.choosing || !w.Enabled);
 
+        bool Installed()
+        {
+            // Always permit turning off, including after an external removal.
+            if (!enable || screenComponent is not { Available: false }) return true;
+            Warn("跨屏工作台", "请在组件市场安装跨屏工作台");
+            return false;
+        }
+
         bool Confirm()
         {
-            if (!Ready()) return false;
+            if (!Ready() || !Installed()) return false;
             var here = requester ?? AccessibleWindow();
             var question = enable
                 ? "启用跨屏工作台？\n\n每块可识别的扩展屏幕将打开独立工作台。你可以跨屏传送组件、同步卡片、手动联动布局方案和备份多屏布局。\n\n每屏分别保存布局与固定状态，启动或重连时自动恢复。固定后会覆盖该屏桌面图标。请先保存正在编辑的布局。"
@@ -155,7 +168,7 @@ internal sealed partial class Workbench
                     "未保存的布局和未发送的草稿会丢失，请先保存需要保留的内容。\n\n已保存的各屏布局和固定偏好会保留。";
             using var detached = here.DialogOwner();
             return MessageBox.Show(detached ?? here, question, "跨屏工作台", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes && Ready();
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes && Ready() && Installed();
         }
 
         async Task Finish()

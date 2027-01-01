@@ -3,6 +3,9 @@
 let target
 export function subscribeWorkEvents(listener) {
   target = listener
+  return () => {
+    if (target === listener) target = undefined
+  }
 }
 export function publish(trigger, detail = {}) {
   const listener = target
@@ -10,7 +13,7 @@ export function publish(trigger, detail = {}) {
     queueMicrotask(() => {
       if (target === listener)
         Promise.resolve()
-          .then(() => listener(trigger, detail))
+          .then(() => target === listener && listener(trigger, detail))
           .catch(() => {})
     })
 }

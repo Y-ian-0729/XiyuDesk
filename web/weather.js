@@ -506,12 +506,21 @@ export function createWeather({ node, icon, notify, store }) {
     }
   }
   document.addEventListener('visibilitychange', onVisibility)
-  new MutationObserver(onVisibility).observe(document.body, {
+  const observer = new MutationObserver(onVisibility)
+  observer.observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
   })
   paint()
   return {
+    dispose() {
+      active = false
+      clearTimeout(timer)
+      request?.abort()
+      request = null
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+    },
     setActive(value) {
       if (active === value) return
       active = value

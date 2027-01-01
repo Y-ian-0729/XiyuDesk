@@ -1,12 +1,37 @@
 import { routes } from './assets.js'
+import { componentApi } from './component-api.js'
+import { released, releaseStore, storeFor } from './component-host.js'
 
 // Cordis registration pattern adapted from wellorbetter/dsh-desktop-mode (MIT).
-// This entry point exposes static files only. It never reads the host's conversations.
+// An embedded desk uses its own installation directory and never reads host conversations.
 export default {
   name: 'xiyudesk',
   apply(root) {
     root.inject(['webServer'], (ctx) => {
-      const assets = routes('/xiyudesk/')
+      const components = released ? componentApi(storeFor(releaseStore('plugin'))) : null
+      const assets = routes(
+        '/xiyudesk/',
+        null,
+        null,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        null,
+        false,
+        false,
+        false,
+        false,
+        'web',
+        components,
+      )
+      if (components)
+        assets.set('/xiyudesk/api/components', (req, res) =>
+          components.handle(req, res).catch(() => res.destroy()),
+        )
       ctx.effect(() => {
         const disposers = []
         function cleanup() {

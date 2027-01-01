@@ -289,8 +289,8 @@ export function openMarket({
   async function read(text) {
     const value = decodePackage(text)
     if (!value) throw new Error('这份文件无效。请核对格式、版本和完整性。')
-    if (value.profile && !themes) throw Error('这是桌面主题，请先在组件中心安装「主题市场」。')
-    if (!value.profile && !extensions) throw Error('这是独立扩展，请先在组件中心安装「组件扩展」。')
+    if (value.profile && !themes) throw Error('这是桌面主题，请先在组件市场安装「主题市场」。')
+    if (!value.profile && !extensions) throw Error('这是独立扩展，请先在组件市场安装「组件扩展」。')
     if (value.wallpaper) await wallpaper.decode(value.wallpaper)
     if (valid()) preview(value, true)
   }
@@ -318,9 +318,9 @@ export function openMarket({
   async function changeTheme(theme, undo = false, fromBar = false) {
     if (!themes) return
     if (!undo && !extensions && Object.keys(theme.extensions).length)
-      throw Error('此主题包含第三方组件，请先在组件中心安装「组件扩展」。')
+      throw Error('此主题包含第三方组件，请先在组件市场安装「组件扩展」。')
     if (!undo && theme.wallpaper && !hasPack('wallpaper'))
-      throw Error('此主题包含自选壁纸，请先在组件中心安装「壁纸与海境」。')
+      throw Error('此主题包含自选壁纸，请先在组件市场安装「壁纸与海境」。')
     const proceed = () =>
       fromBar
         ? slot === prefs.state.active && !document.querySelector('#pop').children.length

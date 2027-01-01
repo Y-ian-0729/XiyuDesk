@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { componentFiles, externalFiles, versionedSource } from './component-files.js'
 
 const types = { css: 'text/css', js: 'text/javascript', html: 'text/html' }
-const names = [
+export const names = [
+  'component-client.js',
   'index.html',
   'app.js',
   'canvas.js',
@@ -144,12 +146,13 @@ export function routes(
   crossScreen = false,
   resumeLinks = links,
   packs = 'web',
+  components = null,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
   const weather = !!(enableWeather && desktopToken)
   const csp =
-    nonce || syncEnabled || media || weather || community || links || tutorKey
+    components || nonce || syncEnabled || media || weather || community || links || tutorKey
       ? policy.replace("connect-src 'none'", "connect-src 'self'")
       : policy
   const entries = new Map()
@@ -159,6 +162,7 @@ export function routes(
     if (name === 'index.html') {
       buffer = readFileSync(source)
       const tags =
+        (components ? '<meta name="xiyu-components" content="' + components.key + '">' : '') +
         (packs === 'native' && desktopToken
           ? '<meta name="xiyu-packs" content="native">'
           : packs === 'web'
@@ -188,24 +192,44 @@ export function routes(
         res.end()
         return
       }
-      // Optional tools should not occupy server RAM before their first request.
-      if (!buffer)
-        try {
-          buffer = readFileSync(source)
-        } catch {
-          res.writeHead(404)
-          res.end()
-          return
+      // An installed module is served only by its signed slot and version.
+      // Never fall back to files in the development checkout after removal.
+      let content
+      try {
+        if (components && externalFiles.has(name)) {
+          const query = req.url.slice(req.url.indexOf('?'))
+          const match = /^\?c=([a-zA-Z]+)&v=(\d+\.\d+\.\d+)&i=\d+$/.exec(query)
+          if (
+            !match ||
+            !Object.hasOwn(componentFiles, match[1]) ||
+            !componentFiles[match[1]].includes(name) ||
+            components.store.version(match[1]) !== match[2]
+          )
+            throw Error()
+          content = components.store.asset(match[1], name)
+          if (!content) throw Error()
+          if (type === 'text/javascript') content = versionedSource(content, match[1], query)
+        } else {
+          if (!buffer) {
+            buffer = readFileSync(source)
+            if (components && type === 'text/javascript') buffer = versionedSource(buffer)
+          }
+          content = buffer
         }
+      } catch {
+        res.writeHead(404, { 'Cache-Control': 'no-store' })
+        res.end()
+        return
+      }
       res.writeHead(200, {
         'Content-Type': type + '; charset=utf-8',
-        'Content-Length': buffer.length,
+        'Content-Length': content.length,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': csp,
       })
-      res.end(req.method === 'HEAD' ? undefined : buffer)
+      res.end(req.method === 'HEAD' ? undefined : content)
     })
   }
   return entries

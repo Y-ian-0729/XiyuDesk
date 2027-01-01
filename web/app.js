@@ -1,5 +1,5 @@
 import { optional, sheet } from './modules.js'
-import { allowedCard, installed, registry, localPacks, requirePack } from './packs.js'
+import { allowedCard, installed, registry, localPacks, requirePack, parsePacks } from './packs.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { sceneWorkspace } from './scenes.js'
 import { displayWorkspace } from './display-layout.js'
@@ -8,7 +8,13 @@ import { sampleOverview } from './overview.js'
 import { sampleWorkspace } from './examples.js'
 import { background, workspaceStorage, canSync, request as desktopRequest } from './desktop.js'
 import { workspace, slots } from './workspace.js'
-import { customize, applyAppearance, restorePhotos } from './personalize.js'
+import {
+  customize,
+  applyAppearance,
+  restorePhotos,
+  releasePhotos,
+  photoBusy,
+} from './personalize.js'
 const loadCommands = optional(() => import('./commands.js'), 'commands')
 const noop = () => {}
 let live,
@@ -276,7 +282,7 @@ function toggleStar(i) {
   else $('#star-filter')?.focus()
 }
 const mast = $('#mast')
-mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><button id="packs-open" class="row" type="button" data-act="packs" aria-keyshortcuts="Control+Alt+P" title="安装和卸载组件 (Ctrl + Alt + P)">${icon('layout', 17)}组件中心</button><button type="button" id="links-open" data-act="links" title="墨忆与 KMP 双向同步">${icon('exchange', 17)}数据同步</button>
+mast.innerHTML = `<div class="brand row">${mark(42)}<b>汐屿</b><button id="packs-open" class="row" type="button" data-act="packs" aria-keyshortcuts="Control+Alt+P" title="组件市场 · 安装与更新 (Ctrl + Alt + P)">${icon('layout', 17)}组件市场</button><button type="button" id="links-open" data-act="links" title="墨忆与 KMP 双向同步">${icon('exchange', 17)}数据同步</button>
     <button id="rail-toggle" class="iconBtn" data-act="rail" title="收起项目栏" aria-label="收起项目栏" aria-controls="side" aria-expanded="true">${icon('sidebar', 21)}</button></div>
   <div class="quick-actions row"><button type="button" class="row" id="studio-open" data-act="studio" aria-keyshortcuts="Alt+J" title="智能联动与软件组件 (Alt + J)">${icon('spark', 18)}联动</button><button class="row" id="quick-open" data-act="commands" aria-keyshortcuts="Control+j" title="快捷操作 (Ctrl + J)">${icon('bolt', 18)}快捷</button><button class="row" id="market-open" data-act="market" title="主题市场与组件扩展">${icon('layout', 17)}主题</button></div>
   <div id="lookup"></div>
@@ -1829,7 +1835,7 @@ function commandMenu(openCommands) {
     )
   }
   add(
-    '组件中心',
+    '组件市场',
     'layout',
     '选择并单独管理每个组件',
     () => openPacks(),
@@ -2040,7 +2046,7 @@ function ensureCanvas() {
         resize,
         icon,
         notify,
-        footer: backdrop.footer,
+        footer: () => backdrop.footer(),
         insertDraft,
         software: {
           catalog: () => studio?.software?.catalog() || [],
@@ -2177,6 +2183,7 @@ function getCenter() {
     }))
 }
 function openComponents() {
+  if (marketKey && !installed('crossScreen')) return openPacks('crossScreen')
   getCenter()
     .then((hub) => {
       if (!document.querySelector('dialog[open]')) hub.open()
@@ -2184,7 +2191,7 @@ function openComponents() {
     .catch(() => notify('跨屏工作台暂时不可用，请检查安装文件。'))
 }
 function restoreComponents() {
-  if (!initialized) return
+  if (!initialized || (marketKey && !installed('crossScreen'))) return
   if (center) return center.sync()
   if (enabled()) return getCenter().catch(() => notify('跨屏工作台未加载，请在组件库中重试。'))
 }
@@ -2209,6 +2216,14 @@ function standaloneApps() {
   }
   return { apps, appIcon: (id) => call('apps.icon', id), openApp: (id) => call('apps.launch', id) }
 }
+const marketKey = document.querySelector('meta[name=xiyu-components]')?.content
+let cleanupSelection
+const featureButtons = ['links-open', 'market-open', 'studio-open', 'mo-open'].map((id) => {
+  const node = document.getElementById(id)
+  const placeholder = document.createComment(id)
+  node.before(placeholder)
+  return { id, node, placeholder, title: node.title, label: node.lastChild.textContent }
+})
 async function initializePacks() {
   const mode = document.querySelector('meta[name=xiyu-packs]')?.content
   const native = mode === 'native' && canSync
@@ -2233,18 +2248,38 @@ async function initializePacks() {
       }
     }
   }
-  packages = await registry(storage, notify, !!mode)
-  // Only the controls owned by installed packages are mounted.
-  for (const [id, on] of Object.entries({
+  const hooks = { before: beforeChange, apply: hotChange, notify }
+  const { componentClient, localClient } = await import('./component-client.js')
+  if (marketKey) {
+    let previous = []
+    try {
+      const { value } = await storage.read()
+      if (value) previous = parsePacks(value)
+    } catch {
+      /* A damaged old list cannot prevent using a verified installation. */
+    }
+    packages = await componentClient({ ...hooks, key: marketKey, previous })
+  } else packages = localClient(await registry(storage, notify, !!mode), hooks)
+  await mountEntries()
+}
+async function mountEntries() {
+  const show = {
     'links-open': installed('moyi') || installed('kmp'),
     'market-open': installed('market') || installed('extensions'),
     'studio-open': installed('studio') || installed('software'),
     'mo-open': installed('wallpaper'),
-  }))
-    if (!on) document.getElementById(id)?.remove()
+  }
+  for (const { node, id, placeholder, title, label } of featureButtons) {
+    if (!show[id]) node.remove()
+    else {
+      if (!node.isConnected) placeholder.after(node)
+      node.title = title
+      node.lastChild.textContent = label
+    }
+  }
   if (installed('scenes') || installed('designer')) await sheet('scenes').catch(unavailable)
-  if (!installed('wallpaper')) document.body.classList.add('plain-desk')
-  if (!installed('dock')) root.classList.add('without-dock')
+  document.body.classList.toggle('plain-desk', !installed('wallpaper'))
+  root.classList.toggle('without-dock', !installed('dock'))
   const studioButton = $('#studio-open'),
     marketButton = $('#market-open')
   if (studioButton && !installed('studio')) {
@@ -2292,16 +2327,20 @@ async function activateSessions() {
       connectSessions,
       disconnectSessions,
     } = api)
-    if (live) ({ projects, content, sessions } = live)
+    if (live && !initialized) ({ projects, content, sessions } = live)
     return true
   } catch {
     unavailable()
     return false
   }
 }
-async function startPacks() {
+async function startPacks(changed = null) {
+  const affected = (...names) => !changed || names.some((id) => changed.includes(id))
   const launch = async (name, fn) => {
-    if (installed(name))
+    if (
+      installed(name) &&
+      (affected(name) || (['apps', 'dock'].includes(name) && affected('apps', 'dock')))
+    )
       try {
         await fn()
       } catch {
@@ -2334,13 +2373,16 @@ async function startPacks() {
     }),
   ])
   if (!desktopTools && installed('software')) desktopTools = standaloneApps()
-  if (installed('moyi') || installed('kmp') || installed('explain')) {
+  if (
+    affected('moyi', 'kmp', 'explain') &&
+    (installed('moyi') || installed('kmp') || installed('explain'))
+  ) {
     const invoke =
       (key) =>
       (...args) =>
         useCanvas((c) => c.personal[key](...args))
     try {
-      ;(await loadSelection()).selectionTools(
+      cleanupSelection = (await loadSelection()).selectionTools(
         {
           writeDiary: invoke('writeDiary'),
           makeCard: invoke('makeCard'),
@@ -2354,23 +2396,158 @@ async function startPacks() {
   }
 }
 const loadPacks = optional(() => import('./pack-center.js'), 'pack-center')
-function mayReload() {
-  if (canvas?.editing) return '请先完成布局编辑。'
-  if (music?.musicPending()) return '音乐列表尚未保存，请稍后重试。'
+// Leave project nodes, drafts and unrelated controllers alive.
+const canvasFeatures = [
+  'calendar',
+  'tasks',
+  'notes',
+  'countdown',
+  'weather',
+  'resources',
+  'moyi',
+  'kmp',
+  'explain',
+  'extensions',
+  'software',
+  'designer',
+  'focus',
+  'music',
+  'dock',
+]
+const affects = (changes, ...names) => names.some((name) => changes.includes(name))
+async function beforeChange(changes, remote, action) {
   if (
-    Array.from(
-      document.querySelectorAll(
-        '#utilities .plan-input,#utilities .km-quote,#widget-countdown form:not([hidden]) input[type=text]',
-      ),
-    ).some((field) => field.value.trim())
+    remote &&
+    (document.querySelector('dialog[open]:not(#pack-center),#pop > *') ||
+      document.body.classList.contains('watching'))
   )
-    return '组件内有未提交的内容，请先保存或选择下次启动生效。'
-  if (importing || archive.projects.length || live?.projects.length)
-    return '本页有临时会话，重载会清空记录。可先保存安装清单，下次启动生效。'
-  if (following()) return 'DSH 同步已连接。请先保留草稿并断开同步，或选择下次启动生效。'
-  if ([sample, mirror].some((s) => s?.projects.some((p) => p.draft?.trim())))
-    return '有尚未发送的草稿，请先保留内容。'
-  return ''
+    throw Error('请先完成当前操作。')
+  if (canvas?.editing) throw Error('请先完成布局编辑。')
+  if (changes.includes('sessions') && (following() || live?.projects.length))
+    throw Error('请先断开 DSH 同步或结束临时会话，其他组件仍可随时更改。')
+  if (changes.includes('archive') && (importing || archive.projects.length))
+    throw Error('请先清空本页临时导入的会话，再更改会话归档。')
+  if (changes.includes('crossScreen') && action === 'remove' && enabled())
+    throw Error('为保护其他屏幕上的草稿，请先在「管理」里停用跨屏工作台。')
+  if (changes.includes('music') && music?.musicPending())
+    throw Error('音乐列表尚未保存，请稍后重试。')
+  if (changes.includes('wallpaper') && photoBusy()) throw Error('正在保存壁纸，请稍后重试。')
+  if (affects(changes, ...canvasFeatures)) {
+    const reason = canvas?.blockChange()
+    if (reason) throw Error(reason)
+    if (canvas && !(await canvas.settled())) throw Error('卡片内容尚未保存，请稍后重试。')
+  }
+  if (!(await prefs.whenSaved())) throw Error('布局尚未保存，请稍后重试。')
+}
+async function hotChange(changes, swap) {
+  const has = (...names) => affects(changes, ...names)
+  const rebuild = has(...canvasFeatures)
+  const resetStudio = has('studio', 'software', 'apps', 'dock')
+  const refreshApps = has('apps', 'dock')
+  const restoreStudio = !!studio
+  if (rebuild && creatingCanvas) await creatingCanvas.catch(noop)
+  if (resetStudio && creatingStudio) await creatingStudio.catch(noop)
+  if (has('crossScreen') && creatingCenter) await creatingCenter.catch(noop)
+  if (rebuild && canvas && !(await canvas.settled())) throw Error('请先完成卡片保存。')
+  if (has('music')) {
+    await music?.dispose()
+    music = undefined
+  }
+  if (resetStudio) {
+    await studio?.dispose()
+    studio = creatingStudio = undefined
+  }
+  if (rebuild) {
+    canvas?.dispose()
+    canvas = creatingCanvas = undefined
+  }
+  if (has('crossScreen')) {
+    center?.dispose()
+    center = creatingCenter = undefined
+  }
+  if (has('wallpaper')) {
+    backdrop.dispose?.()
+    backdrop = { footer: noop, waiting: noop, open: noop }
+    releasePhotos()
+  }
+  if (has('focus')) {
+    focusTimer?.dispose()
+    focusTimer = undefined
+  }
+  if (refreshApps || (has('software') && !desktopTools?.launch)) {
+    desktopTools?.dispose?.()
+    desktopTools = undefined
+  }
+  if (has('translation')) {
+    stopTranslation()
+    paintTranslation = stopTranslation = noop
+    $('[data-tutor-translate]')?.remove()
+  }
+  if (has('sessions')) {
+    if (isLive() || isMirror()) selectWorkspace(sample)
+    disconnectSessions?.()
+    if (disconnectSessions) window.removeEventListener('pagehide', disconnectSessions)
+    live =
+      liveGraph =
+      mirror =
+      setup =
+      createProject =
+      liveComposer =
+      sendLive =
+      endProject =
+      liveDashboard =
+        undefined
+    following = controlling = () => false
+    controlBadge = syncSelectionChanged = noop
+    mirrorDashboard =
+      mirrorComposer =
+      controlAction =
+      pendingReviewProjects =
+      canSubmitSync =
+        undefined
+    syncDialog = connectionDialog = syncNow = connectSessions = disconnectSessions = undefined
+  }
+  if (has('archive')) {
+    addFiles = archiveDashboard = localComposer = undefined
+    archive = { projects: [] }
+  }
+  if (has('market', 'extensions')) {
+    clearThemeUndo()
+    clearThemeUndo = noop
+  }
+  if (has('moyi', 'kmp', 'explain')) {
+    cleanupSelection?.()
+    cleanupSelection = undefined
+  }
+  swap()
+  await mountEntries()
+  await startPacks(changes)
+  if (has('sessions', 'archive', 'focus')) renderSide()
+  if (has('dock', 'apps', 'music', 'organizer', 'archive')) dock()
+  if (refreshApps) void desktopTools?.start?.()
+  if (has('translation') && $('#log8') && current >= 0)
+    paintTranslation(projects[current], $('#log8'), sessions[current], notify)
+  if (has('wallpaper') && installed('wallpaper')) void restorePhotos(prefs, notify)
+  if (
+    resetStudio &&
+    (installed('studio') || installed('software')) &&
+    (restoreStudio || (await resumeStudio()))
+  )
+    await ensureStudio()
+  if (
+    rebuild &&
+    !canvas &&
+    (studio ||
+      usesCanvas(prefs.current()) ||
+      ((installed('moyi') || installed('kmp')) &&
+        document.querySelector('meta[name=xiyu-resume-links]')))
+  )
+    await ensureCanvas()
+  applyAppearance(prefs)
+  prefs.startScenes()
+  if (has('crossScreen')) await restoreComponents()
+  canvas?.refresh()
+  backdrop.footer()
 }
 function openTranslation() {
   if (!projects.length) return notify('打开一个项目后，可在详情页点「译」开启翻译。')
@@ -2437,8 +2614,6 @@ async function openPacks(target) {
       cross: enabled,
       open: openComponent,
       openComponents,
-      mayReload,
-      settle: async () => (await prefs.whenSaved()) && (!canvas || (await canvas.settled())),
     })
   } catch {
     unavailable()
@@ -2520,6 +2695,7 @@ async function startWorkspace() {
   dock()
   await restoreComponents()
   root.inert = false
+  packages.start?.()
   prefs.startScenes()
   void desktopTools?.start?.()
 }

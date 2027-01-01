@@ -97,6 +97,10 @@ const get = (id) => document.getElementById(id)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 
 export function createBackdrop({ native, save, load, jump }) {
+  const lifetime = new AbortController()
+  const { signal } = lifetime
+  const listen = (target, type, handler, capture = false) =>
+    target.addEventListener(type, handler, { capture, signal })
   const sea = get('ambient'),
     desk = get('desktop'),
     pop = get('pop')
@@ -200,7 +204,7 @@ export function createBackdrop({ native, save, load, jump }) {
     }
   }
   function tick(now) {
-    if (!fps) return
+    if (signal.aborted || !fps) return
     if (now >= due - 0.9) {
       const gap = last === null ? 0 : now - last
       const dt = Math.min(0.07, Math.max(0, gap * 0.001))
@@ -220,6 +224,7 @@ export function createBackdrop({ native, save, load, jump }) {
     frame = requestAnimationFrame(tick)
   }
   function sync() {
+    if (signal.aborted) return
     const hidden =
       paused || document.hidden || pop.childElementCount > 0 || desk.classList.contains('reading')
     const hasPhoto = !!get('local-scene')
@@ -276,6 +281,7 @@ export function createBackdrop({ native, save, load, jump }) {
     alert.classList.toggle('mo-float', viewing)
   }
   function layout() {
+    if (signal.aborted) return
     sceneW = innerWidth
     sceneH = innerHeight
     if (viewing) {
@@ -357,7 +363,7 @@ export function createBackdrop({ native, save, load, jump }) {
     draw(0)
   }
   function view(value, preferPhoto = true) {
-    if (viewing === value || (value && pop.childElementCount)) return
+    if (signal.aborted || viewing === value || (value && pop.childElementCount)) return
     viewing = value
     showPhoto = value && preferPhoto && !!get('local-scene')
     desk.inert = value
@@ -378,6 +384,7 @@ export function createBackdrop({ native, save, load, jump }) {
     overloaded = false
     sync()
     const failed = () => {
+      if (signal.aborted) return
       status.textContent = '偏好保存失败，本次仍有效'
     }
     if (native) void save(mode).catch(failed)
@@ -390,13 +397,14 @@ export function createBackdrop({ native, save, load, jump }) {
   }
   const sizes = new ResizeObserver(layout)
   function footer() {
+    if (signal.aborted) return
     sizes.disconnect()
     for (const el of [get('dock'), document.querySelector('#foot .demo'), get('desk-date')])
       if (el) sizes.observe(el)
     layout()
   }
   function waiting(count) {
-    if (count === pending) return
+    if (signal.aborted || count === pending) return
     pending = count
     alert.textContent = count + ' 待审批'
     alert.setAttribute('aria-label', count + ' 个 DSH 会话待审批，定位到会话')
@@ -421,7 +429,8 @@ export function createBackdrop({ native, save, load, jump }) {
     }
     if (btn?.dataset.motion) change(btn.dataset.motion)
   }
-  window.addEventListener(
+  listen(
+    window,
     'keydown',
     (e) => {
       if (!viewing || e.isComposing) return
@@ -433,7 +442,7 @@ export function createBackdrop({ native, save, load, jump }) {
     },
     true,
   )
-  window.addEventListener('pointerdown', (e) => {
+  listen(window, 'pointerdown', (e) => {
     if (!viewing || !fps || e.target.closest('button,#mo-controls')) return
     play = time
     pointer = time + 3.6
@@ -443,26 +452,30 @@ export function createBackdrop({ native, save, load, jump }) {
     aimX = clamp((e.clientX - cx) / w, -0.054, 0.054)
     aimY = clamp((e.clientY - cy) / h, -0.074, 0.074)
   })
-  window.addEventListener('resize', layout)
-  document.addEventListener('visibilitychange', sync)
-  reduce.addEventListener('change', sync)
-  new MutationObserver(sync).observe(pop, { childList: true })
-  new MutationObserver(sync).observe(desk, { attributes: true, attributeFilter: ['class'] })
+  listen(window, 'resize', layout)
+  listen(document, 'visibilitychange', sync)
+  listen(reduce, 'change', sync)
+  const observer = new MutationObserver(sync)
+  observer.observe(pop, { childList: true })
+  observer.observe(desk, { attributes: true, attributeFilter: ['class'] })
+  const onMotion = ({ data }) => {
+    if (signal.aborted) return
+    if (
+      data?.type !== 'xiyu.motion' ||
+      typeof data.paused !== 'boolean' ||
+      typeof data.saver !== 'boolean'
+    )
+      return
+    paused = data.paused
+    saver = data.saver
+    sync()
+  }
+  const bridge = native && window.chrome?.webview
   if (native) {
-    window.chrome?.webview?.addEventListener('message', ({ data }) => {
-      if (
-        data?.type !== 'xiyu.motion' ||
-        typeof data.paused !== 'boolean' ||
-        typeof data.saver !== 'boolean'
-      )
-        return
-      paused = data.paused
-      saver = data.saver
-      sync()
-    })
+    bridge?.addEventListener('message', onMotion)
     void load()
       .then((saved) => {
-        if (!changed && Object.hasOwn(names, saved)) {
+        if (!signal.aborted && !changed && Object.hasOwn(names, saved)) {
           mode = saved
           sync()
         }
@@ -479,5 +492,28 @@ export function createBackdrop({ native, save, load, jump }) {
     hud.querySelector('[data-motion="eco"]').textContent = '省电海境'
   }
   sync()
-  return { footer, waiting, open: () => view(true) }
+  function dispose() {
+    if (signal.aborted) return
+    lifetime.abort()
+    observer.disconnect()
+    sizes.disconnect()
+    fps = 0
+    cancelAnimationFrame(frame)
+    if (native) bridge?.removeEventListener?.('message', onMotion)
+    if (viewing) desk.inert = false
+    viewing = false
+    document.body.classList.remove('watching', 'view-photo')
+    hud.onclick = alert.onclick = null
+    hud.hidden = alert.hidden = sea.hidden = true
+    hud.classList.remove('art-view')
+    alert.classList.remove('mo-float')
+    alert.removeAttribute('style')
+    alert.removeAttribute('aria-label')
+    alert.textContent = status.textContent = ''
+    if (art) art.hidden = true
+    miniature?.remove()
+    sea.replaceChildren()
+    delete sea.dataset.rate
+  }
+  return { footer, waiting, open: () => view(true), dispose }
 }

@@ -544,7 +544,8 @@ export function createPlanner({
     timer = setTimeout(schedule, Math.max(1000, new Date().setHours(24, 0, 0, 0) - Date.now() + 20))
   }
   document.addEventListener('visibilitychange', schedule)
-  new MutationObserver(schedule).observe(document.body, {
+  const observer = new MutationObserver(schedule)
+  observer.observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
   })
@@ -564,6 +565,13 @@ export function createPlanner({
   }
   return {
     ready,
+    blockChange: () => (edit || draft || input.value.trim() ? '请先保存或取消待办草稿。' : ''),
+    dispose() {
+      calendarOn = tasksOn = false
+      clearTimeout(timer)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', schedule)
+    },
     attach(view) {
       calendar = view
       const date = view.connect(controls)

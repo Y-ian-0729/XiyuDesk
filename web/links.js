@@ -34,19 +34,23 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
     panel.querySelector('[data-streams]').append(row)
   }
 
+  const lifetime = new AbortController()
+  const { signal } = lifetime
   let key,
+    inflight,
     timer,
     busy = false,
     failed = false,
     initialized = false
   async function send(action, kind, params) {
     key ??= await sessionKey()
+    signal.throwIfAborted()
     const response = await fetch('/api/links', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'x-xiyu-links': key },
       body: JSON.stringify({ action, kind, ...params }),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || '连接失败，请重新启动桌面版。')
@@ -184,8 +188,10 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
       m = s.meta
     if (!m.enabled || m.mismatch || m.error || !m.scope || m.pending || s.error || s.confirm) return
     const { view, store } = await personal.access(kind)
+    signal.throwIfAborted()
     const widgets = kind === 'moyi' && withTasks ? await loadWidgets() : null
     const ready = () =>
+      !signal.aborted &&
       view.ready() &&
       store.ready() &&
       (!widgets || (widgets.ready() && planner()?.ready?.() !== false))
@@ -252,8 +258,12 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
     } else s.last = before
   }
 
-  async function tick(kind, action) {
-    if (!available || !kinds.length || busy || (kind && !kinds.includes(kind))) return
+  function tick(kind, action) {
+    if (signal.aborted || !available || !kinds.length || busy || (kind && !kinds.includes(kind)))
+      return
+    return (inflight = run(kind, action))
+  }
+  async function run(kind, action) {
     busy = true
     clearTimeout(timer)
     try {
@@ -271,9 +281,22 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
         }
       }
       const data = await send('probe', undefined, { kinds, entriesOnly: !withTasks })
+      signal.throwIfAborted()
       initialized = true
       failed = false
+      // A connection first enabled in this window must also resume when the
+      // canvas is replaced. Keep only the startup marker, never any records.
+      if (
+        kinds.some((name) => data[name]?.enabled) &&
+        !document.querySelector('meta[name=xiyu-resume-links]')
+      ) {
+        const marker = document.createElement('meta')
+        marker.name = 'xiyu-resume-links'
+        marker.content = '1'
+        document.head.append(marker)
+      }
       for (const name of kinds) {
+        signal.throwIfAborted()
         const s = slots[name]
         s.meta = data[name]
         if (s.revision !== s.meta.rev) {
@@ -295,15 +318,18 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
       for (const name of kinds) slots[name].meta = { error: e.message }
     } finally {
       busy = false
-      render()
-      if (
-        failed ||
-        panel.open ||
-        kinds.some(
-          (name) => slots[name].meta.enabled || (slots[name].meta.error && !slots[name].meta.scope),
+      if (!signal.aborted) {
+        render()
+        if (
+          failed ||
+          panel.open ||
+          kinds.some(
+            (name) =>
+              slots[name].meta.enabled || (slots[name].meta.error && !slots[name].meta.scope),
+          )
         )
-      )
-        timer = setTimeout(() => tick(), failed ? 6000 : 1400)
+          timer = setTimeout(() => tick(), failed ? 6000 : 1400)
+      }
     }
   }
   panel.onclick = (e) => {
@@ -328,7 +354,19 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
   }
   if (available) void tick()
   return {
+    async settled() {
+      await inflight
+      return !busy
+    },
+    dispose() {
+      lifetime.abort()
+      clearTimeout(timer)
+      if (panel.open) panel.close()
+      panel.remove()
+      if (badge) delete badge.dataset.state
+    },
     open() {
+      if (signal.aborted) return
       render()
       panel.showModal()
       void tick()

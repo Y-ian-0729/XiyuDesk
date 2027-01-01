@@ -142,10 +142,12 @@ export function createNotes(node, icon, store, personal, planner, notify) {
         ')'
     })
   }
+  let refused = false
   const save = () => {
     pages[index] = text.value
     count()
-    if (!store.set('notes', { pages, index })) label.textContent = '未保存'
+    refused = !store.set('notes', { pages, index })
+    if (refused) label.textContent = '未保存'
   }
   const change = (i, persist = true) => {
     if (i !== index) {
@@ -254,6 +256,7 @@ export function createNotes(node, icon, store, personal, planner, notify) {
         try {
           const tasks = typeof planner === 'function' ? await planner() : planner
           if (
+            node.isConnected &&
             !node.hidden &&
             !node.closest('[inert]') &&
             !document.querySelector('.memo-task[open]')
@@ -270,10 +273,11 @@ export function createNotes(node, icon, store, personal, planner, notify) {
     if (!search.hidden) find()
   }
   store.observe((message) => {
-    label.textContent = message
+    label.textContent = refused ? '未保存' : message
   })
   store.registerView?.('notes', {
-    busy: (data) => document.activeElement === text && text.value !== readPage(data, index),
+    busy: (data) =>
+      refused || (document.activeElement === text && text.value !== readPage(data, index)),
     update(data) {
       // The selected page and caret belong to this window.
       for (const i of [0, 1, 2]) pages[i] = readPage(data, i)
@@ -284,6 +288,7 @@ export function createNotes(node, icon, store, personal, planner, notify) {
   })
   count()
   return {
+    blockChange: () => (refused ? '便签还有未保存的修改，请先检查存储空间。' : ''),
     append(value) {
       if (!value || document.activeElement === text) throw new Error('请先结束当前便签编辑')
       const joined = text.value + (text.value ? '\n' : '') + value
@@ -291,6 +296,7 @@ export function createNotes(node, icon, store, personal, planner, notify) {
       const next = pages.slice()
       next[index] = joined
       if (!store.set('notes', { pages: next, index })) throw new Error('无法保存便签')
+      refused = false
       pages[index] = text.value = joined
       count()
       if (!search.hidden) find()

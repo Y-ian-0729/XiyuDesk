@@ -40,7 +40,12 @@ export async function createStudio(context) {
     ...(withApps ? { apps: ['home', '软件组件'] } : {}),
     ...(withRules ? { history: ['history', '运行记录'] } : {}),
   }
+  const lifetime = new AbortController()
+  const { signal } = lifetime
   let tab,
+    started = false,
+    pending = null,
+    closing = null,
     busy = false
   const title = withRules ? '联动工作室' : '软件组件'
   const dialog = document.createElement('dialog')
@@ -68,7 +73,7 @@ export async function createStudio(context) {
   const $ = (s) => dialog.querySelector(s),
     body = $('.st-body')
   const message = (text) => {
-    $('output').textContent = text
+    if (!signal.aborted) $('output').textContent = text
   }
   const shared = {
     ...context,
@@ -112,10 +117,12 @@ export async function createStudio(context) {
     if (!canvas || canvas.editing || document.querySelector('#desktop.reading,#pop > *'))
       throw Error('请先返回工作台再放置组件。')
     await ensureBindings(widgets.map((w) => w.id))
+    if (signal.aborted) return
     canvas.compose(widgets)
     placed(canvas)
   }
   function placed(canvas) {
+    if (signal.aborted) return
     dialog.close()
     notify(
       canvas.editing
@@ -124,22 +131,24 @@ export async function createStudio(context) {
     )
   }
   async function run(task) {
-    if (busy) return
+    if (busy || signal.aborted) return
     busy = true
     dialog.setAttribute('aria-busy', 'true')
     message('')
     try {
-      await task()
+      pending = Promise.resolve(task())
+      await pending
     } catch (err) {
       message(err.message || '操作失败，请重试')
     } finally {
+      pending = null
       busy = false
       dialog.removeAttribute('aria-busy')
       rules?.schedule()
     }
   }
   function show(page) {
-    if (!Object.hasOwn(panels, page)) return
+    if (signal.aborted || !Object.hasOwn(panels, page)) return
     tab = page
     for (const btn of dialog.querySelectorAll('[data-page]'))
       btn.setAttribute('aria-pressed', String(btn.dataset.page === page))
@@ -158,7 +167,7 @@ export async function createStudio(context) {
     rules?.schedule()
   }
   function open(page = withRules ? 'compose' : 'apps') {
-    if (!Object.hasOwn(panels, page)) return
+    if (signal.aborted || !Object.hasOwn(panels, page)) return
     if (
       dialog.open ||
       document.querySelector('dialog[open],#pop > *') ||
@@ -187,6 +196,8 @@ export async function createStudio(context) {
     if (page && !busy) show(page)
   }
   function start() {
+    if (started || signal.aborted) return
+    started = true
     rules?.start()
     document.addEventListener(
       'keydown',
@@ -207,8 +218,19 @@ export async function createStudio(context) {
           else open()
         }
       },
-      true,
+      { capture: true, signal },
     )
   }
-  return { software, start, open }
+  function dispose() {
+    if (closing) return closing
+    lifetime.abort()
+    software?.dispose()
+    if (dialog.open) dialog.close()
+    dialog.remove()
+    closing = Promise.allSettled([pending, rules?.dispose()]).then(() => {
+      dialog.replaceChildren()
+    })
+    return closing
+  }
+  return { software, start, open, dispose }
 }

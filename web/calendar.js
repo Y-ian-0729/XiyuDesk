@@ -201,7 +201,8 @@ export function createCalendar({
     timer = setTimeout(schedule, Math.max(1000, new Date().setHours(24, 0, 0, 0) - Date.now() + 20))
   }
   document.addEventListener('visibilitychange', schedule)
-  new MutationObserver(schedule).observe(document.body, {
+  const observer = new MutationObserver(schedule)
+  observer.observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
   })
@@ -212,6 +213,12 @@ export function createCalendar({
     showCalendar()
   }
   return {
+    dispose() {
+      calendarOn = false
+      clearTimeout(timer)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', schedule)
+    },
     replace,
     connect(controller) {
       planner = controller

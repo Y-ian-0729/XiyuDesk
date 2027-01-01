@@ -12,7 +12,8 @@ export async function openPersonalStore(storage, kind, notify) {
     revision = 0,
     value = null,
     locked = false,
-    saving = false
+    saving = false,
+    drain
   const name = kind === 'moyi' ? '墨忆日记' : '知识卡盒'
   try {
     previous = await storage.read(kind)
@@ -30,6 +31,10 @@ export async function openPersonalStore(storage, kind, notify) {
     get: () => structuredClone(value),
     revision: () => revision,
     ready: () => !locked && !saving,
+    async settled() {
+      await drain
+      return !saving
+    },
     valid: async () => !locked && !saving && (await storage.read(kind)) === previous,
     async save(next) {
       if (locked) {
@@ -38,6 +43,10 @@ export async function openPersonalStore(storage, kind, notify) {
       }
       if (saving || !valid(next)) return false
       saving = true
+      let release
+      drain = new Promise((resolve) => {
+        release = resolve
+      })
       try {
         const text = JSON.stringify(next)
         if (!fits(text)) {
@@ -59,6 +68,7 @@ export async function openPersonalStore(storage, kind, notify) {
         return false
       } finally {
         saving = false
+        release()
       }
     },
   }

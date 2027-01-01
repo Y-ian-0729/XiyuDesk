@@ -79,34 +79,21 @@ try {
         'server/control.js', 'server/install-bridge.js',
         'server/tutor.js', 'server/links.js', 'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
-        'web/index.html', 'web/app.js', 'web/archive.js', 'web/desktop.js', 'web/desktop.css',
-        'web/ambient.js', 'web/ambient.css', 'web/overview.js', 'web/project-polish.css',
-        'web/orbit.css', 'web/horizon.css', 'web/project-view.js',
-        'web/workspace.js', 'web/focus.js', 'web/focus.css', 'web/personalize.js', 'web/personalize.css',
-        'web/media.js', 'web/media-schema.js', 'web/canvas.js', 'web/canvas.css', 'web/toolbar.css',
-        'web/frame-geometry.js', 'web/frame-inspector.js', 'web/frame-inspector.css', 'web/widget-flow.css',
-        'web/multi-geometry.js', 'web/layers.js', 'web/layers.css', 'web/display-layout.js',
-        'web/conditions.js', 'web/scenes.js', 'web/scene-panel.js', 'web/scenes.css',
-        'web/dates.js', 'web/layer-panel.js', 'web/designer.css', 'web/packs.js', 'web/pack-center.js',
-        'web/pack-center.css', 'web/applications.js', 'web/session-pack.js',
-        'web/modules.js', 'web/selection.js', 'web/components.js', 'web/components.css', 'web/transfer-component.js',
-        'web/transfer-component.css', 'web/shared-cards.js', 'web/scene-link.js', 'web/screen-bundle.js', 'web/screen-bundle.css',
-        'web/widget-sizes.js', 'web/extensions.js', 'web/extensions.css', 'web/extension-view.js',
-        'web/market.js', 'web/market.css', 'web/themes.js', 'web/market-store.js',
-        'web/theme-cards.js', 'web/personal.js', 'web/personal-store.js', 'web/personal.css',
-        'web/moyi.js', 'web/moyi-data.js', 'web/moyi.css', 'web/task-import.js',
-        'web/kmp.js', 'web/kmp-data.js', 'web/kmp.css',
-        'web/links.js', 'web/links.css', 'web/tutor.js', 'web/tutor-text.js', 'web/tutor.css',
-        'web/studio-host.js', 'web/studio-rules.js', 'web/software.css',
-        'web/calendar.js', 'web/countdown.js', 'web/explain.js', 'web/ask-prompt.js',
-        'web/studio.js', 'web/studio.css', 'web/studio-state.js', 'web/software.js', 'web/studio-apps.js', 'web/automation.js', 'web/automation-language.js', 'web/work-events.js',
-        'web/desk-tools.js', 'web/peek.js', 'web/peek.css', 'web/widgets.js', 'web/widgets.css', 'web/widget-layout.js', 'web/widget-store.js',
-        'web/planner.js', 'web/planner.css', 'web/weather.js', 'web/weather.css', 'web/resources.js', 'web/resources.css',
-        'web/commands.js', 'web/commands.css',
-        'web/examples.js', 'web/library.js', 'web/live.js', 'web/live.css', 'web/live-dashboard.js',
-        'web/live-dashboard.css', 'web/music.css', 'web/music.js', 'web/organize.css', 'web/organize.js',
-        'web/sessions.js', 'web/style.css', 'web/mirror.js', 'web/mirror.css'
+        'server/component-store.js', 'server/component-files.js', 'server/component-host.js', 'server/component-api.js',
+        'docs/component-market.md'
     )) { $files[$path] = Join-Path $root $path }
+    # The component market is distributed separately. Pin only its public key
+    # and the optional HTTPS source. Never put signing material in the archive.
+    $catalog = Join-Path $stage 'XiyuDesk-Market'
+    & node (Join-Path $root 'tools/build-market.js') $catalog $stage
+    if ($LASTEXITCODE) { throw 'Component market build failed.' }
+    foreach ($name in (Get-Content -LiteralPath (Join-Path $stage 'base-files.txt') -Encoding UTF8)) {
+        if ($name -cnotmatch '^[a-z0-9-]+\.(js|html|css)$') { throw "Invalid core asset $name" }
+        $files["web/$name"] = Join-Path $root "web/$name"
+    }
+    foreach ($name in @('component-key.pem','component-url.txt')) {
+        $files["server/$name"] = Join-Path $stage $name
+    }
     # Private builds can include one explicitly supplied still. The public build
     # never searches user files or expands the loopback server's route list.
     if ($StillImage) {
@@ -139,10 +126,10 @@ try {
         $files['web/index.html'] = Join-Path $stage 'index.html'
         [IO.File]::WriteAllText($files['web/index.html'], $page.Replace('<body>', '<body>' + $art), [Text.UTF8Encoding]::new($false))
     }
-    $readme = Get-Content -LiteralPath $files['README.md'] -Raw -Encoding UTF8
-    foreach ($image in [regex]::Matches($readme, 'docs/[\w-]+\.png')) {
-        $files[$image.Value] = Join-Path $root $image.Value
-    }
+    # Screenshots stay with the source manual, not in the portable host.
+    $manual = [IO.File]::ReadAllText($files['README.md'])
+    $files['README.md'] = Join-Path $stage 'README.md'
+    [IO.File]::WriteAllText($files['README.md'], [regex]::Replace($manual,'!\[[^\]]*\]\(docs/[\w-]+\.png\)',''), [Text.UTF8Encoding]::new($false))
     foreach ($path in @(
         'XiyuDesk.exe', 'XiyuDesk.dll', 'XiyuDesk.deps.json', 'XiyuDesk.runtimeconfig.json',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll',
@@ -195,6 +182,36 @@ try {
     }
     [IO.File]::WriteAllText($checksum, "$hash  $filename" + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     Write-Output $destination
+    $marketName = "XiyuDesk-Market-$version.zip"
+    $marketZip = Join-Path $output $marketName
+    $marketTemp = Join-Path $stage $marketName
+    $delivery = [System.IO.File]::Open($marketTemp, 'CreateNew', 'Write', 'None')
+    try {
+        $archive = [System.IO.Compression.ZipArchive]::new($delivery, 'Create', $true)
+        try {
+            foreach ($file in (Get-ChildItem -LiteralPath $catalog -File | Sort-Object Name)) {
+                $entry = $archive.CreateEntry("XiyuDesk-Market/$($file.Name)")
+                $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+                $part = $entry.Open()
+                try {
+                    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+                    $part.Write($bytes,0,$bytes.Length)
+                } finally { $part.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+    } finally { $delivery.Dispose() }
+    foreach ($target in @($marketZip,"$marketZip.sha256")) {
+        if ((Test-Path -LiteralPath $target) -and
+            (Get-Item -LiteralPath $target -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Refusing to replace a linked market.'
+        }
+    }
+    if ([IO.File]::Exists($marketZip)) {
+        [IO.File]::Replace($marketTemp,$marketZip,(Join-Path $stage 'prior-market.zip'))
+    } else { [IO.File]::Move($marketTemp,$marketZip) }
+    $hash = (Get-FileHash -LiteralPath $marketZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$marketZip.sha256","$hash  $marketName" + [Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+    Write-Output $marketZip
 }
 finally {
     # Only the directory created by this run is eligible for cleanup.

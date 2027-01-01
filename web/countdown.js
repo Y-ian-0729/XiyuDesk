@@ -178,7 +178,8 @@ export function createCountdown(node, icon, store, notify) {
     commit([{ title: value, date: date.value, ...(since ? { since } : {}) }, ...rest])
   }
   document.addEventListener('visibilitychange', tick)
-  new MutationObserver(tick).observe(document.body, {
+  const observer = new MutationObserver(tick)
+  observer.observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
   })
@@ -193,6 +194,16 @@ export function createCountdown(node, icon, store, notify) {
   })
   render(mode)
   return {
+    blockChange: () =>
+      mode === 'edit' || (mode === 'add' && (title.value || date.value))
+        ? '请先保存或取消倒数日草稿。'
+        : '',
+    dispose() {
+      active = false
+      clearTimeout(timer)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', tick)
+    },
     add(title, date) {
       if (
         mode === 'edit' ||

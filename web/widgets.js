@@ -56,8 +56,15 @@ export function createUtilities({
   software,
   market,
 }) {
-  const notify = (text) => (peek.showing ? peek.hint(text) : toast(text))
+  const lifetime = new AbortController()
+  const { signal } = lifetime
+  const controllers = new Set()
+  const writes = new Set()
+  const notify = (text) => {
+    if (!signal.aborted) return peek.showing ? peek.hint(text) : toast(text)
+  }
   const container = root.querySelector('#utilities'),
+    initialInert = container.inert,
     nodes = {}
   const views = new Map(),
     softwareViews = new Map()
@@ -102,9 +109,10 @@ export function createUtilities({
     .map((p) => p.id)
   let explainer
   async function explain(text) {
-    if (!requirePack('explain')) return
+    if (signal.aborted || !requirePack('explain')) return
     try {
       const { createExplain } = await loadExplain()
+      if (signal.aborted) return
       if (!explainer && (enabled('kmpAsk') || text !== undefined))
         explainer = createExplain({
           ask: nodes.kmpAsk,
@@ -128,7 +136,9 @@ export function createUtilities({
   }
   let library
   async function ensurePersonal() {
+    signal.throwIfAborted()
     const { personalTools } = await loadPersonal()
+    signal.throwIfAborted()
     if (!library) {
       library = personalTools({
         nodes,
@@ -151,7 +161,7 @@ export function createUtilities({
   const invoke =
     (kind, action) =>
     async (...args) => {
-      if (!requirePack(kind)) return
+      if (signal.aborted || !requirePack(kind)) return
       try {
         const lib = await ensurePersonal()
         await lib[action](...args)
@@ -176,6 +186,7 @@ export function createUtilities({
       })
   }
   function reconcile() {
+    if (signal.aborted) return []
     const registry = installed('extensions') ? market?.state.extensions || {} : {}
     for (const [id, entry] of views)
       if (registry[id]?.id !== entry.manifest.id) {
@@ -225,16 +236,20 @@ export function createUtilities({
     'compositionstart',
     'compositionend',
   ])
-    container.addEventListener(event, (e) => {
-      if (
-        event === 'keydown' &&
-        (e.ctrlKey || e.metaKey) &&
-        e.shiftKey &&
-        e.key.toLowerCase() === 'l'
-      )
-        return
-      e.stopPropagation()
-    })
+    container.addEventListener(
+      event,
+      (e) => {
+        if (
+          event === 'keydown' &&
+          (e.ctrlKey || e.metaKey) &&
+          e.shiftKey &&
+          e.key.toLowerCase() === 'l'
+        )
+          return
+        e.stopPropagation()
+      },
+      { signal },
+    )
   let loading,
     store,
     calendar,
@@ -244,7 +259,7 @@ export function createUtilities({
     active = new Set(),
     temporary,
     editing = false
-  const enabled = (id) => active.has(id) || id === temporary
+  const enabled = (id) => !signal.aborted && (active.has(id) || id === temporary)
   const syncResources =
     nodes.resources &&
     deferred('resources', loadResources, ({ createResources }) =>
@@ -266,6 +281,7 @@ export function createUtilities({
         // A peek can close or a layout can change while assets are in flight.
         if (!enabled(id)) return
         view = create(api)
+        controllers.add(view)
         view.setActive(!editing)
       } catch {
         if (enabled(id)) retryCard(nodes[id], sync)
@@ -283,15 +299,17 @@ export function createUtilities({
   async function importTasks(...args) {
     try {
       const api = await loadTaskImport()
-      api.importTasks(...args)
+      if (!signal.aborted) api.importTasks(...args)
     } catch {
       notify('导入工具无法打开，请保存工作后重新加载工作台。')
     }
   }
   const activeTools = {}
   async function prepare(id, explicit = false) {
+    signal.throwIfAborted()
     if (activeTools[id]) return
     const api = await tools[id]()
+    signal.throwIfAborted()
     if (activeTools[id] || (!explicit && !enabled(id))) return
     if (id === 'calendar') {
       calendar = api.createCalendar({
@@ -323,6 +341,7 @@ export function createUtilities({
       const link = nodes.tasks
         ? async () => {
             await prepare('tasks', true)
+            signal.throwIfAborted()
             return planner
           }
         : null
@@ -332,10 +351,21 @@ export function createUtilities({
     activeTools[id] = true
     refreshTools()
   }
-  async function configure({ id, text, date, priority }, source) {
+  async function configure(item, source) {
+    signal.throwIfAborted()
+    const job = write(item, source)
+    writes.add(job)
+    try {
+      return await job
+    } finally {
+      writes.delete(job)
+    }
+  }
+  async function write({ id, text, date, priority }, source) {
     if (!toolIds.includes(id) || id === 'calendar') throw new Error('请先安装对应的可写入组件')
     await loadWidgets()
     await prepare(id, true)
+    signal.throwIfAborted()
     if (id === 'notes') notes.append(text)
     else if (id === 'countdown') countdown.add(text, date)
     else if (id === 'tasks') {
@@ -371,6 +401,7 @@ export function createUtilities({
     countdown?.setActive(enabled('countdown'))
   }
   function update() {
+    if (signal.aborted) return
     if (enabled('kmpAsk') && !explainer) void explain()
     syncPersonal()
     if (installed('software')) software?.sync(softwareViews, enabled, editing)
@@ -386,9 +417,14 @@ export function createUtilities({
     void syncWeather?.()
   }
   function loadWidgets() {
+    signal.throwIfAborted()
     return (loading ??= loadStore()
-      .then(({ openWidgetStore }) => openWidgetStore(widgetStorage, notify))
+      .then(({ openWidgetStore }) => openWidgetStore(widgetStorage, notify, signal))
       .then((data) => {
+        if (signal.aborted) {
+          data.dispose()
+          signal.throwIfAborted()
+        }
         store = data
         update()
         return data
@@ -403,6 +439,7 @@ export function createUtilities({
     ...(nodes.weather ? ['weather'] : []),
   ]
   function paint() {
+    if (signal.aborted) return
     for (const item of items) item.node.hidden = !enabled(item.id)
     if (!loading && storedIds.some(enabled))
       void loadWidgets().catch(() => {
@@ -424,12 +461,14 @@ export function createUtilities({
   const canLink = installed('kmp') || installed('moyi')
   let connection
   async function syncLibraries(show = false) {
+    if (signal.aborted) return
     if (!canLink) {
       if (show) window.dispatchEvent(new Event('xiyu:open-packs'))
       return
     }
     try {
       const { connectLibraries } = await loadLinks()
+      if (signal.aborted) return
       connection ??= connectLibraries({
         personal,
         loadWidgets,
@@ -447,13 +486,61 @@ export function createUtilities({
   return {
     personal,
     links,
-    settled: async () => !store || (await store.settled()),
+    blockChange() {
+      if (document.querySelector('.memo-task[open],.task-import[open],.library-links[open]'))
+        return '请先完成当前组件操作。'
+      return (
+        notes?.blockChange() ||
+        planner?.blockChange() ||
+        countdown?.blockChange() ||
+        library?.blockChange() ||
+        explainer?.blockChange() ||
+        ''
+      )
+    },
+    async settled() {
+      if (signal.aborted) return true
+      try {
+        await Promise.all(writes)
+        await loading
+        if (connection && !(await connection.settled())) return false
+        if (library && !(await library.settled())) return false
+        return !writes.size && (!store || (await store.settled()))
+      } catch {
+        return false
+      }
+    },
+    dispose() {
+      if (signal.aborted) return
+      lifetime.abort()
+      peek.dispose()
+      connection?.dispose()
+      library?.dispose()
+      explainer?.dispose()
+      planner?.dispose()
+      countdown?.dispose()
+      calendar?.dispose()
+      for (const view of controllers) view.dispose()
+      controllers.clear()
+      for (const entry of views.values()) entry.controller?.destroy()
+      views.clear()
+      if (softwareViews.size) {
+        softwareViews.clear()
+        software?.sync(softwareViews, enabled, false)
+      }
+      store?.dispose()
+      for (const item of items) item.node.remove()
+      items.length = 0
+      active.clear()
+      container.inert = initialInert
+    },
     configure,
     peek,
     get items() {
       return reconcile()
     },
     sync(boxes, edit) {
+      if (signal.aborted) return
       reconcile()
       active = new Set(items.filter((p) => boxes[p.id]).map((p) => p.id))
       editing = edit
@@ -503,7 +590,7 @@ export function createCatalog(icon, page, toggle, close) {
    <label class="shelf-find">${icon('search', 16)}<input type="search" aria-label="搜索组件" placeholder="搜索组件、用途或来源" maxlength="64"></label>
    <div class="shelf-items"></div>
    <div class="shelf-foot">
-   <button type="button" id="manage-packs" title="在组件中心安装或移除组件">${icon('plus', 16)}组件中心<span>安装或移除组件</span></button>
+   <button type="button" id="manage-packs" title="在组件市场安装或移除组件">${icon('plus', 16)}组件市场<span>安装或移除组件</span></button>
    <div>只调整当前页面，移除卡片会保留内容。</div></div>`
   const list = panel.querySelector('.shelf-items')
   const names = {
@@ -579,7 +666,7 @@ export function createCatalog(icon, page, toggle, close) {
       (query
         ? '<p>没有匹配的组件</p>'
         : scope === 'extra'
-          ? '<p>在下方的「组件中心」安装实用组件。</p>'
+          ? '<p>在下方的「组件市场」安装实用组件。</p>'
           : '<p>本页还没有组件</p>')
     if (focused)
       (

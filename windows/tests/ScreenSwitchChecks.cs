@@ -48,6 +48,38 @@ internal static class ScreenSwitchChecks
         var temp = Directory.CreateTempSubdirectory("xiyu-screen-switch-");
         try
         {
+            var market = Path.Combine(temp.FullName, "Components");
+            var package = Path.Combine(market, "crossScreen.xiyu");
+            var remembered = new ScreenPreference(1, true, new string('1', 64), [new string('2', 64)]);
+            foreach (var legacy in new[] { new ScreenComponent(null, null), new("0", null), new(null, market) })
+                Check(legacy.Available && legacy.Restore(remembered).Enabled, "compatible bundled host");
+            Check(!new ScreenComponent("1", "relative").Available, "local absolute component path only");
+            Check(!new ScreenComponent("1", @"\\share\components").Available, "no network component path");
+            Check(!new ScreenComponent("1", market).Restore(remembered).Enabled, "removed before restore");
+            var missing = new ScreenComponent("0", market);
+            var suppressed = missing.Restore(remembered);
+            Check(!suppressed.Enabled && remembered.Enabled && suppressed.Anchor == remembered.Anchor &&
+                suppressed.Pins.SequenceEqual(remembered.Pins), "suppress only automatic opening, preserving preferences");
+            Check(!missing.Available && !Directory.Exists(market), "reading a marker never creates a directory");
+            Directory.CreateDirectory(market);
+            File.WriteAllText(Path.Combine(market, "other.xiyu"), "unrelated marker");
+            Check(!missing.Available, "cannot use another component");
+            File.WriteAllText(package, "");
+            Check(!missing.Available, "empty file");
+            File.WriteAllText(package, "test marker");
+            Check(missing.Available && !missing.Restore(remembered).Enabled, "hot install requires manual confirmation");
+            var verified = new ScreenComponent("1", market);
+            Check(verified.Available && verified.Restore(remembered).Enabled, "restore verified component");
+            Check(!verified.Restore(ScreenPreference.Off).Enabled, "installation alone cannot turn on multi-screen");
+            Check(!new ScreenComponent("unexpected", market).Available, "reject malformed verdict");
+            var rejected = new ScreenComponent("0", market);
+            Check(!rejected.Available && !rejected.Restore(remembered).Enabled, "rejected existing file");
+            File.WriteAllText(package, "updated test marker");
+            Check(rejected.Available, "marker replaced after repair");
+            File.Delete(package);
+            Check(!verified.Available && !missing.Available && !rejected.Available, "hot removal");
+            Directory.CreateDirectory(package);
+            Check(!verified.Available, "directory cannot be the package");
             var dir = Path.Combine(temp.FullName, "Screens");
             var settings = new WindowSettings(dir);
             var mode = settings.LoadScreens();

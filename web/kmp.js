@@ -579,6 +579,15 @@ export function createKmp({ nodes, store, notify, icon, exportText, writeDiary }
   return {
     lookup: (query) => relatedCards(cards, query),
     openCard,
+    blockChange: () =>
+      reading ? '请等待知识卡导入完成。' : dialog.open ? '请先完成知识卡编辑或复习。' : '',
+    dispose() {
+      active = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', tick)
+      if (dialog.open) dialog.close()
+      dialog.remove()
+    },
     ready: () => !locked && !busy && !reading && !dialog.open,
     syncRows(list) {
       return this.ready() && apply(list)

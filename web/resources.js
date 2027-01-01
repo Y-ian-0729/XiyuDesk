@@ -45,6 +45,9 @@ function browserPanel(root) {
   }
   render()
   return {
+    dispose() {
+      window.removeEventListener('resize', render)
+    },
     setActive(active) {
       if (active) {
         render()
@@ -275,17 +278,28 @@ export function createResources({ node, icon, sample }) {
   }
   find('.rs-chart small').textContent = '等待采样'
   document.addEventListener('visibilitychange', sync)
-  new MutationObserver(sync).observe(document.body, {
+  const observer = new MutationObserver(sync)
+  observer.observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
   })
-  window.chrome?.webview?.addEventListener?.('message', ({ data }) => {
+  const bridge = window.chrome?.webview
+  const onMotion = ({ data }) => {
     if (data?.type !== 'xiyu.motion' || typeof data.paused !== 'boolean') return
     covered = data.paused
     sync()
-  })
+  }
+  bridge?.addEventListener?.('message', onMotion)
   label()
   return {
+    dispose() {
+      active = false
+      sync()
+      window.clearTimeout(timer)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', sync)
+      bridge?.removeEventListener?.('message', onMotion)
+    },
     setActive(value) {
       active = Boolean(value)
       sync()

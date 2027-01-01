@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkbench } from './http.js'
+import { released, releaseStore, storeFor } from './component-host.js'
 
 const live = process.argv.includes('--live')
 if (live && !process.env.DEEPSEEK_API_KEY?.trim()) {
@@ -30,7 +31,12 @@ const tutor =
     ? (await import('./tutor.js')).tutorConfig(process.env)
     : null
 const links = privateFolder('links-v1')
+const config = released
+  ? releaseStore(native ? 'desktop' : 'browser')
+  : await (await import('../tools/build-market.js')).development()
+const componentStore = storeFor(config)
 const app = createWorkbench({
+  componentStore,
   desktopToken,
   market: native,
   links,
@@ -84,6 +90,8 @@ app.listen(port, '127.0.0.1', () => {
       env: {
         ...process.env,
         XIYU_DESKTOP_TOKEN: desktopToken,
+        XIYU_COMPONENT_ROOT: config.root,
+        XIYU_SCREEN_COMPONENT: componentStore.version('crossScreen') ? '1' : '0',
         XIYU_SYNC_TOKEN: syncToken,
         XIYU_DESKTOP_MODE: live ? 'live' : 'desktop',
         XIYU_AUTOSTART: process.argv.includes('--autostart') ? '1' : '0',
