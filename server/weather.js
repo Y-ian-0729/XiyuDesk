@@ -156,9 +156,9 @@ function reply(res, status, data) {
   res.end(JSON.stringify(data))
 }
 
-async function download(send, lat, lon, entry, now) {
+async function download(send, lat, lon, entry, now, traffic) {
   const headers = {
-    'User-Agent': 'XiyuDesk/0.24.0 github.com/Y-ian-0729/XiyuDesk',
+    'User-Agent': 'XiyuDesk/0.25.0 github.com/Y-ian-0729/XiyuDesk',
     Accept: 'application/json',
   }
   if (entry.rows.length && validDate(entry.modified) && Date.parse(entry.modified) <= now)
@@ -193,7 +193,8 @@ async function download(send, lat, lon, entry, now) {
     }
     if (response.status === 304) check(entry.rows.length)
     else if (response.status === 200 || response.status === 203) {
-      const rows = simplify(await json(response.body))
+      const body = traffic?.body('weather', url, response.body) ?? response.body
+      const rows = simplify(await json(body))
       check(rows.some((r) => r.t >= now - 3600000))
       entry.rows = rows
       const stamp = response.headers.get('last-modified')
@@ -210,7 +211,7 @@ async function download(send, lat, lon, entry, now) {
   throw new Error('Too many redirects')
 }
 
-export function weatherService({ token, root, send = fetch, clock = Date.now }) {
+export function weatherService({ token, root, send = fetch, clock = Date.now }, traffic) {
   check(typeof token === 'string' && /^[a-f0-9]{64}$/.test(token))
   check(isAbsolute(root) && !/^[/\\]{2}/.test(root))
   root = resolve(root)
@@ -244,7 +245,7 @@ export function weatherService({ token, root, send = fetch, clock = Date.now }) 
       await write(root, path, data)
       if (!res.destroyed) {
         try {
-          await download(send, body.lat, body.lon, entry, now)
+          await download(send, body.lat, body.lon, entry, now, traffic)
         } catch {
           entry.reason = 'unavailable'
         }

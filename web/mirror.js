@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('sessions')
 import { publish } from './work-events.js'
 import { emptyLibrary } from './sessions.js'
 import { canSync, sessionKey } from './desktop.js'
@@ -130,7 +132,10 @@ export function canSubmitSync(p) {
 function supports(kind) {
   return channel?.info?.features?.[kind] === true
 }
-function update({ items, detail, skipped, remaining, control, source, fallback }) {
+function update(...args) {
+  return activity.measuring ? activity.measure('sessions', updateNow, args) : updateNow(...args)
+}
+function updateNow({ items, detail, skipped, remaining, control, source, fallback }) {
   const next = JSON.stringify([items, skipped, remaining, source, fallback])
   const reconnect = !!state.issue
   const changed = next !== stamp || reconnect || !state.updated
@@ -302,7 +307,12 @@ export function disconnectSessions() {
 }
 if (mirror) addEventListener('pagehide', disconnectSessions)
 
-export function syncStatus() {
+export function syncStatus(...args) {
+  return activity.measuring
+    ? activity.measure('sessions', syncStatusNow, args)
+    : syncStatusNow(...args)
+}
+function syncStatusNow() {
   const pending = state.remaining ? ' · 剩余 ' + state.remaining + ' 份' : ''
   return state.label + pending + (state.skipped ? ' · 跳过 ' + state.skipped + ' 份' : '')
 }

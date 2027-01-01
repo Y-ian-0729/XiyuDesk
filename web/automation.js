@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('studio')
 import { localDay, validDay } from './dates.js'
 import { readPlan } from './automation-language.js'
 import { validate, validateRule, triggers } from './studio-rules.js'
@@ -90,7 +92,10 @@ export function createAutomation({ rules, items = () => [], run, onError = () =>
     return count
   }
 
-  function emit(trigger, input) {
+  function emit(...args) {
+    return activity.measuring ? activity.measure('studio', emitNow, args) : emitNow(...args)
+  }
+  function emitNow(trigger, input) {
     return dispatch(trigger, input)
   }
   async function tick(date = new Date()) {

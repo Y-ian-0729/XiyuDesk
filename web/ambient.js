@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('wallpaper')
 // Local vector layers. No video or cached frame sequences.
 const repeat = (count, fn) => Array.from({ length: count }, (_, i) => fn(i)).join('')
 function sequence(seed) {
@@ -168,7 +170,10 @@ export function createBackdrop({ native, save, load, jump }) {
     deltaX = 0,
     deltaY = 0,
     play = -20
-  function draw(dt) {
+  function draw(...args) {
+    return activity.measuring ? activity.measure('wallpaper', drawNow, args) : drawNow(...args)
+  }
+  function drawNow(dt) {
     const a = time
     const ring = clamp((a - play) * 1.1, 0, 1)
     if (ring < 1) {
@@ -280,7 +285,10 @@ export function createBackdrop({ native, save, load, jump }) {
     alert.hidden = !pending || hidden
     alert.classList.toggle('mo-float', viewing)
   }
-  function layout() {
+  function layout(...args) {
+    return activity.measuring ? activity.measure('wallpaper', layoutNow, args) : layoutNow(...args)
+  }
+  function layoutNow() {
     if (signal.aborted) return
     sceneW = innerWidth
     sceneH = innerHeight

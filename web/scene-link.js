@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('crossScreen')
 import { slots } from './workspace.js'
 
 // Only enabled peers join. No desktop IDs, layout files or session content
@@ -42,7 +44,12 @@ export function mount({ panel, prefs, notify, getCanvas, apply }) {
     clearTimeout(timer)
     pending = null
   }
-  function switchWhenReady() {
+  function switchWhenReady(...args) {
+    return activity.measuring
+      ? activity.measure('crossScreen', switchWhenReadyNow, args)
+      : switchWhenReadyNow(...args)
+  }
+  function switchWhenReadyNow() {
     if (!pending || disposed) return
     const info = prefs.describe?.()
     if (

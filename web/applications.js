@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('dock', 'apps')
 import { request, canSync as host } from './desktop.js'
 import { installed } from './packs.js'
 // Custom glyphs keep a common inset across native and built-in apps.
@@ -45,7 +47,10 @@ function dockLens(foot, strength, listen) {
   }
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi))
   const px = (n) => n.toFixed(2) + 'px'
-  function draw() {
+  function draw(...args) {
+    return activity.measuring ? activity.measure('dock', drawNow, args) : drawNow(...args)
+  }
+  function drawNow() {
     raf = 0
     if (!next?.dock.isConnected || foot.inert || document.body.matches('.watching,.arranging')) {
       stop()
@@ -291,7 +296,10 @@ export function createDesktop({
     const hue = parseInt(id.slice(0, 4), 16) % 360
     return `<span class="app-art" style="--h:${hue}" data-image="${id}">${catalog.has(id) ? esc(Array.from(title(id))[0]) : icon('home', 22)}</span>`
   }
-  function dockHTML() {
+  function dockHTML(...args) {
+    return activity.measuring ? activity.measure('dock', dockHTMLNow, args) : dockHTMLNow(...args)
+  }
+  function dockHTMLNow() {
     if (signal.aborted) return ''
     stopLens()
     queueMicrotask(observe)
@@ -525,7 +533,10 @@ export function createDesktop({
     const search = $('#shelf-find')
     let active = '全部应用'
     let names = []
-    function render(reset = false) {
+    function render(...args) {
+      return activity.measuring ? activity.measure('apps', renderNow, args) : renderNow(...args)
+    }
+    function renderNow(reset = false) {
       if (!panel.isConnected) return
       const y = reset ? 0 : list.scrollTop
       const all = [...builtin, ...catalog.values()]

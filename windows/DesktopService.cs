@@ -39,6 +39,7 @@ internal sealed class DesktopService : IDisposable
     private int disposed;
     private readonly SystemPlayers players;
     private readonly SemaphoreSlim playerSlots = new(8);
+    private readonly Lazy<MetricRequests> metrics = new(() => new());
     private readonly CancellationTokenSource stopping = new();
 
     private readonly string local;
@@ -65,6 +66,13 @@ internal sealed class DesktopService : IDisposable
 
     public Task<string> Handle(DesktopRequest request)
     {
+        if (request.Method is "system.apps" or "system.desk" or "system.hardware")
+        {
+            var sampler = metrics.Value;
+            if (Volatile.Read(ref disposed) == 0) return sampler.Handle(request);
+            sampler.Dispose();
+            return Task.FromResult(Error(request.Id, "监控已停止。"));
+        }
         // An unresponsive media session must not block the UI or the desktop
         // queue. WinRT requests run on the MTA pool with a bounded lifetime.
         if (request.Method is "player.list" or "player.sample" or "player.control")
@@ -220,6 +228,7 @@ internal sealed class DesktopService : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        if (metrics.IsValueCreated) metrics.Value.Dispose();
         stopping.Cancel();
         stopping.Dispose();
         jobs.CompleteAdding();

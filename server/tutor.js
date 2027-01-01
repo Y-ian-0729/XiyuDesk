@@ -81,9 +81,9 @@ function json(res, status, data) {
 
 // Accept OpenAI-compatible SSE and non-streaming local servers. Do not relay
 // provider diagnostics, reasoning fields, tool calls or usage metadata.
-async function readAnswer(response, onText) {
+async function readAnswer(response, body, onText) {
   const streaming = response.headers.get('content-type')?.includes('text/event-stream')
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader()
   let raw = 0,
     pending = ''
   try {
@@ -121,7 +121,7 @@ async function readAnswer(response, onText) {
   }
 }
 
-export function tutorApi(key, options) {
+export function tutorApi(key, options, traffic) {
   const mutable =
     typeof options.setupToken === 'string' &&
     /^[a-f0-9]{64}$/.test(options.setupToken) &&
@@ -194,6 +194,12 @@ export function tutorApi(key, options) {
     res.once('close', stop)
     const timeout = setTimeout(stop, action === 'translate' ? 45000 : 90000)
     try {
+      const payload = JSON.stringify({
+        model,
+        messages: input,
+        stream: true,
+        max_tokens: action === 'translate' ? 2048 : 3072,
+      })
       const response = await fetch(baseURL + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
@@ -202,12 +208,7 @@ export function tutorApi(key, options) {
           'content-type': 'application/json',
           ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}),
         },
-        body: JSON.stringify({
-          model,
-          messages: input,
-          stream: true,
-          max_tokens: action === 'translate' ? 2048 : 3072,
-        }),
+        body: payload,
       })
       if (!response.ok) {
         await response.body?.cancel()
@@ -221,7 +222,9 @@ export function tutorApi(key, options) {
       res.writeHead(200, { ...headers, 'content-type': 'application/x-ndjson; charset=utf-8' })
       let size = 0,
         nonempty = false
-      await readAnswer(response, (text) => {
+      const id = action === 'translate' ? 'translation' : 'explain'
+      const stream = traffic?.body(id, baseURL, response.body, payload) ?? response.body
+      await readAnswer(response, stream, (text) => {
         if (typeof text !== 'string' || (size += text.length) > 24000) throw new Error()
         if (text.trim()) nonempty = true
         res.write(JSON.stringify({ text }) + '\n')

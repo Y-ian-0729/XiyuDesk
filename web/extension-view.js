@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('extensions')
 import { validateExtension } from './extensions.js'
 
 const pad = (value) => String(value).padStart(2, '0')
@@ -200,7 +202,12 @@ export function createExtensionView({ node, manifest, icon, notify }) {
     timeout
   const factory = { 'world-clock': worldClock, timer, checklist }[data.type]
   const tick = factory({ root, actions, config: data.config, icon, notify, refresh })
-  function refresh(announce = false) {
+  function refresh(...args) {
+    return activity.measuring
+      ? activity.measure('extensions', refreshNow, args)
+      : refreshNow(...args)
+  }
+  function refreshNow(announce = false) {
     clearTimeout(timeout)
     if (!tick || disposed) return
     const delay = tick(Date.now(), announce && running)

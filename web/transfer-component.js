@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('crossScreen')
 import { layoutFields, localComponent } from './workspace.js'
 import { groupPath } from './layers.js'
 
@@ -163,7 +165,12 @@ export function mount({ getCanvas, prefs, panel, editLayout }) {
     toggle.setAttribute('aria-expanded', String(on))
   }
   const $ = (s) => view.querySelector(s)
-  function redraw() {
+  function redraw(...args) {
+    return activity.measuring
+      ? activity.measure('crossScreen', redrawNow, args)
+      : redrawNow(...args)
+  }
+  function redrawNow() {
     if (!view) return
     $('[data-tx=paste]').disabled = !clip || Date.now() - clip.time > ttl
     $('[data-tx=abort]').hidden = !waiting

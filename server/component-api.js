@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { componentFiles } from './component-files.js'
+import { componentTraffic } from './component-traffic.js'
 
 const failures = new Set(['invalid', 'unavailable', 'untrusted', 'conflict', 'storage'])
 export function componentApi(store) {
   const key = randomBytes(32).toString('hex')
+  const traffic = componentTraffic(store)
   async function handle(req, res) {
     const reply = (code, data) => {
       res.writeHead(code, {
@@ -33,6 +35,16 @@ export function componentApi(store) {
       const cmd = JSON.parse(text)
       if (!cmd || Array.isArray(cmd) || typeof cmd.action !== 'string')
         return reply(400, { error: 'invalid' })
+      if (cmd.action === 'traffic' && Object.keys(cmd).length === 1) {
+        // This hot path must never scan disk or contact the market.
+        const totals = traffic.current()
+        if (!totals) return reply(403, { error: 'denied' })
+        return reply(200, {
+          traffic: totals,
+          cache: store.footprint(),
+          installed: store.installedSummary(),
+        })
+      }
       let status
       if (['status', 'refresh'].includes(cmd.action) && Object.keys(cmd).length === 1) {
         status = await store.status(cmd.action === 'refresh')
@@ -48,6 +60,7 @@ export function componentApi(store) {
           return reply(400, { error: 'invalid' })
         status = await store.change(cmd)
       }
+      if (!status.installed.resources) traffic.reset()
       const installed = Object.fromEntries(
         Object.entries(status.installed).map(([id, item]) => [
           id,
@@ -61,5 +74,5 @@ export function componentApi(store) {
       })
     }
   }
-  return { key, handle, store }
+  return { key, handle, store, traffic }
 }

@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('software')
 import { request, canSync } from './desktop.js'
 import { types } from './studio-state.js'
 import { publish } from './work-events.js'
@@ -103,7 +105,10 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
         launch.disabled = false
       }
     }
-    function idle(message, tip) {
+    function idle(...args) {
+      return activity.measuring ? activity.measure('software', idleNow, args) : idleNow(...args)
+    }
+    function idleNow(message, tip) {
       sample = null
       set(
         '<b>' +
@@ -116,7 +121,10 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
       )
       $('[data-config]').onclick = setup
     }
-    function media(data) {
+    function media(...args) {
+      return activity.measuring ? activity.measure('software', mediaNow, args) : mediaNow(...args)
+    }
+    function mediaNow(data) {
       if (!data)
         return idle(
           '未检测到播放会话',
@@ -150,7 +158,12 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
           '</div>',
       )
     }
-    function downloads(data) {
+    function downloads(...args) {
+      return activity.measuring
+        ? activity.measure('software', downloadsNow, args)
+        : downloadsNow(...args)
+    }
+    function downloadsNow(data) {
       // A new final filename must remain unchanged for two consecutive polls.
       // Existing files, temporary suffixes and volume changes never signal success.
       const time = Date.now(),
@@ -189,7 +202,10 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
           '</div>',
       )
     }
-    function panel(data) {
+    function panel(...args) {
+      return activity.measuring ? activity.measure('software', panelNow, args) : panelNow(...args)
+    }
+    function panelNow(data) {
       const s = data.state
       set(
         '<b>' +

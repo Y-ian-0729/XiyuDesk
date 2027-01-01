@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('weather')
 import { canSync, sessionKey } from './desktop.js'
 
 const terms = 'https://api.met.no/doc/TermsOfService'
@@ -258,7 +260,10 @@ export function createWeather({ node, icon, notify, store }) {
   }
   const heading = (name, end) => '<div class="wx-line"><b>' + where + name + '</b>' + end + '</div>'
   const back = btn('back', icon('x', 18), '返回天气', 'icon')
-  function paint() {
+  function paint(...args) {
+    return activity.measuring ? activity.measure('weather', paintNow, args) : paintNow(...args)
+  }
+  function paintNow() {
     const current = Date.now()
     clearTimeout(timer)
     if (view === 'cities') {

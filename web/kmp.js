@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('kmp')
 import { publish } from './work-events.js'
 import {
   dayKey,
@@ -50,7 +52,10 @@ export function createKmp({ nodes, store, notify, icon, exportText, writeDiary }
     dialog.close()
     dialog.replaceChildren()
   }
-  function panel(title, body) {
+  function panel(...args) {
+    return activity.measuring ? activity.measure('kmp', panelNow, args) : panelNow(...args)
+  }
+  function panelNow(title, body) {
     shortcut = confirmClose = undefined
     dialog.innerHTML = `<div class="km-head"><h2 id="km-title"></h2>
       <button type="button" class="km-close" aria-label="关闭学习面板">${icon('x')}</button></div>
@@ -427,7 +432,10 @@ export function createKmp({ nodes, store, notify, icon, exportText, writeDiary }
     if (e.key === 'ArrowUp') (e.target.previousElementSibling ?? search).focus()
     else e.target.nextElementSibling?.focus()
   }
-  function showList() {
+  function showList(...args) {
+    return activity.measuring ? activity.measure('kmp', showListNow, args) : showListNow(...args)
+  }
+  function showListNow() {
     const today = dayKey()
     const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean)
     const selected = filter.value
@@ -531,7 +539,12 @@ export function createKmp({ nodes, store, notify, icon, exportText, writeDiary }
       }),
     )
   }
-  function showReview() {
+  function showReview(...args) {
+    return activity.measuring
+      ? activity.measure('kmp', showReviewNow, args)
+      : showReviewNow(...args)
+  }
+  function showReviewNow() {
     const today = dayKey()
     $(review, '[data-undo]').hidden = lastRating?.after.last !== today
     const pending = queue(cards, today)

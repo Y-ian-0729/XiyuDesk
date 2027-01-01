@@ -8,6 +8,7 @@ const asModule = (code) => 'data:text/javascript;base64,' + Buffer.from(code).to
 const geometry = asModule(await source('frame-geometry.js'))
 const inspector = asModule(
   (await source('frame-inspector.js'))
+    .replace('./modules.js', asModule(await source('modules.js')))
     .replace('./frame-geometry.js', geometry)
     .replace('./conditions.js', asModule(await source('conditions.js'))),
 )

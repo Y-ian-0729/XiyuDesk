@@ -89,7 +89,15 @@ async function run() {
         window.mount()
       },
       ['planner.js', 'calendar.js'].map(
-        (path) => 'data:text/javascript;base64,' + Buffer.from(content(path)).toString('base64'),
+        (path) =>
+          'data:text/javascript;base64,' +
+          Buffer.from(
+            content(path).replace(
+              './modules.js',
+              'data:text/javascript;base64,' +
+                Buffer.from(content('modules.js')).toString('base64'),
+            ),
+          ).toString('base64'),
       ),
     )
     const $ = (s) => page.locator(s).first(),

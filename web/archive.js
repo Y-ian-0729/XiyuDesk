@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('archive')
 // Read only the one root session export, never extract attachments or materialize paths.
 const MAX_EXPORT = 64 * 1024 * 1024
 export const MAX_LOG = 8 * 1024 * 1024
@@ -6,7 +8,10 @@ function check(ok) {
   if (!ok) throw new Error('压缩包损坏或格式不支持。请解压后选择根目录中的 session.v4.jsonl。')
 }
 
-function crc32(bytes) {
+function crc32(...args) {
+  return activity.measuring ? activity.measure('archive', crc32Now, args) : crc32Now(...args)
+}
+function crc32Now(bytes) {
   let c = 0xffffffff
   for (const byte of bytes) {
     c ^= byte
@@ -98,6 +103,8 @@ export async function readExport(file) {
   try {
     return decoder.decode(zip ? await fromZip(bytes) : bytes)
   } catch (e) {
-    throw new Error(e.message.includes('。') ? e.message : '无法读取文件。请检查压缩包和 UTF-8 编码。')
+    throw new Error(
+      e.message.includes('。') ? e.message : '无法读取文件。请检查压缩包和 UTF-8 编码。',
+    )
   }
 }

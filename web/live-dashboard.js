@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('archive', 'sessions')
 // The orbital illustration on the empty state is decorative. No example activity
 // or estimated costs are included in any of the three session dashboards.
 function flowIllustration(icon) {
@@ -219,7 +221,12 @@ function projectCard(p, i, { esc, fmt, icon, peak, archive, count }) {
   </button>`
 }
 
-export function sessionOverview(projects, esc, fmt, icon, mode) {
+export function sessionOverview(...args) {
+  return activity.measuring
+    ? activity.measure(args[4] === 'archive' ? 'archive' : 'sessions', sessionOverviewNow, args)
+    : sessionOverviewNow(...args)
+}
+function sessionOverviewNow(projects, esc, fmt, icon, mode) {
   const count = projects.length
   const peak = Math.max(...projects.map(total))
   const archive = mode === 'archive'

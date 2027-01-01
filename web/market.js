@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('extensions', 'market')
 import { market } from './market-store.js'
 import { marketStorage } from './desktop.js'
 import { palettes, slots as profiles } from './workspace.js'
@@ -231,7 +233,12 @@ export function openMarket({
     controller?.destroy()
     controller = null
   }
-  function render() {
+  function render(...args) {
+    return activity.measuring
+      ? activity.measure(tab === 'extensions' ? 'extensions' : 'market', renderNow, args)
+      : renderNow(...args)
+  }
+  function renderNow() {
     dispose()
     const grid = screen === 'grid'
     const body = grid

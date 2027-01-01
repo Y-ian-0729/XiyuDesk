@@ -23,7 +23,7 @@ export async function componentClient({ key, before, apply, notify, previous = [
     tail = result.catch(() => {})
     return result
   }
-  async function request(action, id) {
+  async function request(action, id, signal) {
     const body = id ? { action, id, revision: state.revision } : { action }
     const response = await fetch('./api/components', {
       method: 'POST',
@@ -31,7 +31,7 @@ export async function componentClient({ key, before, apply, notify, previous = [
       cache: 'no-store',
       redirect: 'error',
       headers: { 'content-type': 'application/json', 'x-xiyu-components': key },
-      signal: AbortSignal.timeout(45000),
+      signal: signal || AbortSignal.timeout(45000),
       body: JSON.stringify(body),
     }).catch(() => {
       throw Error(failure('unavailable'))
@@ -86,6 +86,7 @@ export async function componentClient({ key, before, apply, notify, previous = [
   active = state
   return {
     previous,
+    traffic: (signal) => request('traffic', undefined, signal),
     get status() {
       return state
     },

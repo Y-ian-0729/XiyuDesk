@@ -249,7 +249,13 @@ function unpack(raw, id, { key, names }) {
     assets.set(name, file)
     start += meta.size
   }
-  return { version: doc.version, size: raw.length, sha256: hash(raw), assets }
+  return {
+    version: doc.version,
+    size: raw.length,
+    sha256: hash(raw),
+    assets,
+    cacheBytes: data.byteLength,
+  }
 }
 const summary = (items) =>
   Object.fromEntries(
@@ -476,5 +482,11 @@ export function createComponentStore({ root, source, publicKey, files }) {
     return item ? Buffer.from(item) : null
   }
   const version = (id) => (config.ids.includes(id) ? (installed[id]?.version ?? null) : null)
-  return { status, change, asset, version }
+  // All decoded assets in one installed slot are views of one byte buffer.
+  // Count it once per slot, irrespective of the number of active screens.
+  // These are cached asset bytes only, not JavaScript heap or process memory.
+  const footprint = () =>
+    Object.fromEntries(Object.entries(installed).map(([id, item]) => [id, item.cacheBytes]))
+  const installedSummary = () => summary(installed)
+  return { status, change, asset, version, footprint, installedSummary }
 }

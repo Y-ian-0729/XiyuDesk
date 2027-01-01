@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('designer')
 import { visibilityEditor } from './conditions.js'
 import { aspect, squareOnly, presentation, finishDefaults } from './frame-geometry.js'
 
@@ -185,7 +187,10 @@ export function frameInspector({ icon, edit, hide }) {
     }
   }
   // All changes in a preset belong to one undo step.
-  function batch(entries, phase = 'commit') {
+  function batch(...args) {
+    return activity.measuring ? activity.measure('designer', batchNow, args) : batchNow(...args)
+  }
+  function batchNow(entries, phase = 'commit') {
     entries.forEach(([key, value], i) =>
       edit(key, value, i === entries.length - 1 ? phase : 'preview'),
     )

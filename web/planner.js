@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('tasks')
 // Local civil dates use noon, not midnight UTC, so a user in any time zone
 // sees the date they picked even across daylight saving transitions.
 const pad = (n) => String(n).padStart(2, '0')
@@ -137,7 +139,10 @@ export function createPlanner({
   }
   priority.onchange = () => setPriority(priority.value)
 
-  function editor(task) {
+  function editor(...args) {
+    return activity.measuring ? activity.measure('tasks', editorNow, args) : editorNow(...args)
+  }
+  function editorNow(task) {
     if (task) {
       if (edit === task) {
         input.focus()
@@ -274,7 +279,12 @@ export function createPlanner({
     if (when.matches(':focus-visible'))
       panel.querySelector('button:enabled')?.focus({ preventScroll: true })
   }
-  function showTasks() {
+  function showTasks(...args) {
+    return activity.measuring
+      ? activity.measure('tasks', showTasksNow, args)
+      : showTasksNow(...args)
+  }
+  function showTasksNow() {
     if (!tasksOn) return
     const isDay = find.hidden && filter === 'day'
     const visible = filtered()

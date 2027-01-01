@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('notes')
 function localDay(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')
   return (
@@ -125,7 +127,8 @@ export function createNotes(node, icon, store, personal, planner, notify) {
     total = get('.memo-find span')
   let hits = [],
     hit = -1
-  const count = () => {
+  const count = () => (activity.measuring ? activity.measure('notes', updateCount) : updateCount())
+  const updateCount = () => {
     get('output').textContent = text.value.length + ' / 1500'
     for (const btn of node.querySelectorAll('[data-memo],[data-note=copy]'))
       btn.disabled = !text.value.trim()
@@ -161,7 +164,10 @@ export function createNotes(node, icon, store, personal, planner, notify) {
       else count()
     }
   }
-  function mark() {
+  function mark(...args) {
+    return activity.measuring ? activity.measure('notes', markNow, args) : markNow(...args)
+  }
+  function markNow() {
     total.textContent = hits.length
       ? (hit >= 0 ? hit + 1 + ' / ' : '') + hits.length
       : query.value
@@ -181,7 +187,10 @@ export function createNotes(node, icon, store, personal, planner, notify) {
     revealMatch(text)
     mark()
   }
-  function find() {
+  function find(...args) {
+    return activity.measuring ? activity.measure('notes', findNow, args) : findNow(...args)
+  }
+  function findNow() {
     hits = []
     hit = -1
     if (query.value) {

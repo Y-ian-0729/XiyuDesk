@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('music')
 import { publish } from './work-events.js'
 import { canSync } from './desktop.js'
 import { mediaStore } from './media.js'
@@ -261,7 +263,10 @@ function time(seconds) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
-function syncTime() {
+function syncTime(...args) {
+  return activity.measuring ? activity.measure('music', syncTimeNow, args) : syncTimeNow(...args)
+}
+function syncTimeNow() {
   if (!booted) return
   refreshMiniTime?.()
   const panel = document.getElementById('music-player')
@@ -415,7 +420,10 @@ export function mountPlayer(host, icon, open) {
   refreshPlayer()
 }
 
-function render() {
+function render(...args) {
+  return activity.measuring ? activity.measure('music', renderNow, args) : renderNow(...args)
+}
+function renderNow() {
   if (!booted) return
   refreshPlayer?.()
   const panel = document.getElementById('music-player')
@@ -480,7 +488,10 @@ const paths = {
 const glyph = (name) =>
   `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
 
-function drawQueue(panel, focus) {
+function drawQueue(...args) {
+  return activity.measuring ? activity.measure('music', drawQueueNow, args) : drawQueueNow(...args)
+}
+function drawQueueNow(panel, focus) {
   confirmClear(panel, false)
   const list = panel.querySelector('.music-list')
   const search = panel.querySelector('.music-search')

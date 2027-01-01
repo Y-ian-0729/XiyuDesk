@@ -17,6 +17,9 @@
     <Compile Include="../AppCatalog.cs" Link="AppCatalog.cs" />
     <Compile Include="../DockSettings.cs" Link="DockSettings.cs" />
     <Compile Include="../SystemResources.cs" Link="SystemResources.cs" />
+    <Compile Include="../ProcessMetrics.cs" Link="ProcessMetrics.cs" />
+    <Compile Include="../MetricRequests.cs" Link="MetricRequests.cs" />
+    <Compile Include="../HardwareMetrics.cs" Link="HardwareMetrics.cs" />
     <Compile Include="../SystemPlayers.cs" Link="SystemPlayers.cs" />
     <Compile Include="../DownloadFolders.cs" Link="DownloadFolders.cs" />
     <Compile Include="../DesktopService.cs" Link="DesktopService.cs" />

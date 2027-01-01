@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('moyi')
 import { publish } from './work-events.js'
 import {
   localDay,
@@ -137,7 +139,10 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     if (entries.some((e) => e.at.startsWith(date))) browse(date)
     else openDiary('', date)
   }
-  function draw() {
+  function draw(...args) {
+    return activity.measuring ? activity.measure('moyi', drawNow, args) : drawNow(...args)
+  }
+  function drawNow() {
     const recent = lastWeek()
     const sum = summarize(entries, day.slice(0, 7), day)
     const saved = entries.filter((e) => e.at.startsWith(day)).length
@@ -206,7 +211,12 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
     }
     paintMonth()
   }
-  function paintMonth() {
+  function paintMonth(...args) {
+    return activity.measuring
+      ? activity.measure('moyi', paintMonthNow, args)
+      : paintMonthNow(...args)
+  }
+  function paintMonthNow() {
     const [year, index] = month.split('-').map(Number)
     const start = new Date(month + '-01T00:00:00Z')
     const offset = (start.getUTCDay() + 6) % 7
@@ -307,7 +317,10 @@ export function createMoyi({ nodes, store, notify, icon, exportText, makeCard })
   for (const name of ['keydown', 'click', 'input', 'change', 'submit']) {
     dialog.addEventListener(name, (e) => e.stopPropagation())
   }
-  function panel(title, body) {
+  function panel(...args) {
+    return activity.measuring ? activity.measure('moyi', panelNow, args) : panelNow(...args)
+  }
+  function panelNow(title, body) {
     dialog.innerHTML =
       '<div class="my-head">' +
       icon('pen', 20) +

@@ -104,17 +104,19 @@ export function request(method, params = {}) {
         pending.delete(id)
         reject(new Error('未收到桌面响应，请核对操作结果后刷新。'))
       },
-      method === 'workspace.load' ||
-        method === 'studio.load' ||
-        method === 'packs.load' ||
-        method === 'display.current' ||
-        method === 'display.load'
-        ? 2200
-        : ['market.export', 'personal.export', 'downloads.pick', 'display.multi'].includes(method)
-          ? 600000
-          : method.startsWith('organize.')
-            ? 180000
-            : 30000,
+      ['system.apps', 'system.desk', 'system.hardware'].includes(method)
+        ? 4800
+        : method === 'workspace.load' ||
+            method === 'studio.load' ||
+            method === 'packs.load' ||
+            method === 'display.current' ||
+            method === 'display.load'
+          ? 2200
+          : ['market.export', 'personal.export', 'downloads.pick', 'display.multi'].includes(method)
+            ? 600000
+            : method.startsWith('organize.')
+              ? 180000
+              : 30000,
     )
     pending.set(id, { resolve, reject, timer })
     try {

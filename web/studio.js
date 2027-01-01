@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('studio')
 import { createAutomation, parseAutomation, validateRule } from './automation.js'
 import { templates, triggers, actions, appSlots } from './studio-state.js'
 import { subscribeWorkEvents } from './work-events.js'
@@ -303,7 +305,10 @@ export function createRules({
       }
     }
   }
-  function composer() {
+  function composer(...args) {
+    return activity.measuring ? activity.measure('studio', composerNow, args) : composerNow(...args)
+  }
+  function composerNow() {
     body.innerHTML =
       '<h2>今天想怎样安排桌面？</h2><p>用中文描述' +
       (installed('designer') ? '位置、外形、缩放比例' : '位置、尺寸') +
@@ -471,7 +476,10 @@ export function createRules({
       records()
     }
   }
-  function rules() {
+  function rules(...args) {
+    return activity.measuring ? activity.measure('studio', rulesNow, args) : rulesNow(...args)
+  }
+  function rulesNow() {
     body.innerHTML =
       '<div class="st-heading"><div><h2>我的联动</h2><p>选择一个触发条件，再指定工作台要做的事。</p></div><button data-new class="hot">' +
       icon('plus', 16) +

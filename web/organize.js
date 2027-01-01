@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('organizer')
 function fileSize(size) {
   let unit = 0
   while (size >= 1024 && unit < 4) {
@@ -39,7 +41,12 @@ export async function openOrganizer({ modal, openLibrary, request, icon, esc, no
     busy = false
   }
 
-  function syncSelection() {
+  function syncSelection(...args) {
+    return activity.measuring
+      ? activity.measure('organizer', syncSelectionNow, args)
+      : syncSelectionNow(...args)
+  }
+  function syncSelectionNow() {
     let count = 0,
       bytes = 0
     for (const [i, indexes] of groups.entries()) {
@@ -61,7 +68,10 @@ export async function openOrganizer({ modal, openLibrary, request, icon, esc, no
     apply.textContent = count ? '移动 ' + count + ' 个文件' : '请选择文件'
   }
 
-  function list() {
+  function list(...args) {
+    return activity.measuring ? activity.measure('organizer', listNow, args) : listNow(...args)
+  }
+  function listNow() {
     const byCategory = new Map()
     plan.files.forEach(({ category }, index) => {
       if (!byCategory.has(category)) byCategory.set(category, [])

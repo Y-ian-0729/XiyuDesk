@@ -41,6 +41,8 @@ Check(!site.AllowsResource("blob:" + root + "invalid", true), "non-UUID blob");
 Console.WriteLine($"Passed {count} endpoint checks.");
 
 DesktopChecks.Run(site);
+ProcessChecks.Run(site);
+HardwareChecks.Run();
 DisplayChecks.Run(site);
 MultiScreenChecks.Run(site);
 ScreenSwitchChecks.Run(site);

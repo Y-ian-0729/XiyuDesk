@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('crossScreen')
 import { optional } from './modules.js'
 
 // One user-facing component. Its tools share a single activation and teardown.
@@ -52,7 +54,10 @@ export function createCenter(context) {
     working = false,
     closed = false,
     requested = false
-  function paint() {
+  function paint(...args) {
+    return activity.measuring ? activity.measure('crossScreen', paintNow, args) : paintNow(...args)
+  }
+  function paintNow() {
     const screen = prefs.describe?.(),
       on = stops.length === tools.length
     $('[data-location]').textContent = screen

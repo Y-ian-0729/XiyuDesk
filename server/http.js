@@ -29,6 +29,7 @@ function onDemand(create) {
   }
 }
 export function createWorkbench(options = {}) {
+  const components = options.componentStore ? componentApi(options.componentStore) : null
   const nonce = options.live ? randomBytes(32).toString('hex') : null
   const api = nonce ? require('./live.js').liveApi(nonce, options.live) : null
   const mirror =
@@ -41,7 +42,7 @@ export function createWorkbench(options = {}) {
       : null
   const weather =
     options.desktopToken && options.weather
-      ? onDemand(() => require('./weather.js').weatherService(options.weather))
+      ? onDemand(() => require('./weather.js').weatherService(options.weather, components?.traffic))
       : null
   const links =
     options.desktopToken && options.links
@@ -49,18 +50,21 @@ export function createWorkbench(options = {}) {
       : null
   const tutorKey = options.tutor ? randomBytes(32).toString('hex') : null
   const tutor = tutorKey
-    ? onDemand(() => require('./tutor.js').tutorApi(tutorKey, options.tutor))
+    ? onDemand(() => require('./tutor.js').tutorApi(tutorKey, options.tutor, components?.traffic))
     : null
   const marketKey = options.marketUrl ? randomBytes(32).toString('hex') : null
   let community = null
   if (marketKey) {
     try {
-      community = require('./community.js').communityProxy(options.marketUrl, marketKey)
+      community = require('./community.js').communityProxy(
+        options.marketUrl,
+        marketKey,
+        components?.traffic,
+      )
     } catch {
       console.warn('主题社区地址无效，已停用社区连接。')
     }
   }
-  const components = options.componentStore ? componentApi(options.componentStore) : null
   const app = routes(
     '/',
     nonce,

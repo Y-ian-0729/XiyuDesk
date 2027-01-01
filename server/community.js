@@ -123,7 +123,7 @@ function handler(path, authenticate, dispatch, { total, submissions, parallel })
   }
 }
 
-export function communityProxy(url, token) {
+export function communityProxy(url, token, traffic) {
   requireValue(typeof url === 'string' && /^https?:\/\//.test(url) && !/[?#\\@\s]/.test(url))
   const endpoint = new URL(url)
   if (endpoint.hostname === 'localhost') endpoint.hostname = '127.0.0.1'
@@ -146,6 +146,7 @@ export function communityProxy(url, token) {
     try {
       // The URL and headers are operator controlled. Never relay request
       // headers, the local token, upstream cookies, redirects or error text.
+      const payload = JSON.stringify(packet)
       const response = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -153,7 +154,7 @@ export function communityProxy(url, token) {
         referrerPolicy: 'no-referrer',
         headers: { 'Content-Type': 'application/json', 'X-Xiyu-Protocol': '1' },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-        body: JSON.stringify(packet),
+        body: payload,
       })
       if (response.status !== 200)
         throw new Failure([400, 409, 413, 429].includes(response.status) ? response.status : 502)
@@ -161,8 +162,9 @@ export function communityProxy(url, token) {
         /^application\/json(?:;\s*charset=utf-8)?$/i.test(response.headers.get('content-type')),
         502,
       )
+      const body = traffic?.body('market', endpoint, response.body, payload) ?? response.body
       if (packet.action === 'list') {
-        const value = await readBody(response.body, listBytes, 502)
+        const value = await readBody(body, listBytes, 502)
         requireValue(
           exact(value, ['themes']) &&
             Array.isArray(value.themes) &&
@@ -171,7 +173,7 @@ export function communityProxy(url, token) {
         )
         return { themes: value.themes.map((theme) => safeTheme(theme, 502)) }
       }
-      const receipt = await readBody(response.body, 256, 502)
+      const receipt = await readBody(body, 256, 502)
       requireValue(
         exact(receipt, ['submitted', 'id']) && receipt.submitted === true && identifier(receipt.id),
         502,

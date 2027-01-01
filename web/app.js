@@ -1,4 +1,4 @@
-import { optional, sheet } from './modules.js'
+import { optional, sheet, registerMetrics } from './modules.js'
 import { allowedCard, installed, registry, localPacks, requirePack, parsePacks } from './packs.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { sceneWorkspace } from './scenes.js'
@@ -2260,6 +2260,11 @@ async function initializePacks() {
     }
     packages = await componentClient({ ...hooks, key: marketKey, previous })
   } else packages = localClient(await registry(storage, notify, !!mode), hooks)
+  registerMetrics(
+    () => packages.status.installed,
+    () => prefs?.describe?.(),
+    packages.traffic,
+  )
   await mountEntries()
 }
 async function mountEntries() {

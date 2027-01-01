@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('designer')
 import { groupOrder, groupPath, inScope, unitKey } from './layers.js'
 
 const strokes = {
@@ -124,7 +126,10 @@ export function layerPanel({ command, select, describe }) {
   function message(text) {
     $('.ly-hint').textContent = text
   }
-  function update({ ids, primary, order, forms, items, multi, scope }) {
+  function update(...args) {
+    return activity.measuring ? activity.measure('designer', updateNow, args) : updateNow(...args)
+  }
+  function updateNow({ ids, primary, order, forms, items, multi, scope }) {
     if (panel.hidden) return
     const screen = describe?.()
     $('[data-display]').textContent = screen

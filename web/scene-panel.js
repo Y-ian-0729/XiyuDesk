@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('scenes')
 import { labels, triggers, asTime, parseTime, validSwitches } from './conditions.js'
 import { slots } from './workspace.js'
 
@@ -55,7 +57,10 @@ export function scenePanel(el, prefs, notify) {
       '</div></article>'
     )
   }
-  function paint() {
+  function paint(...args) {
+    return activity.measuring ? activity.measure('scenes', paintNow, args) : paintNow(...args)
+  }
+  function paintNow() {
     const info = prefs.describe?.(),
       status = prefs.sceneStatus()
     el.innerHTML =

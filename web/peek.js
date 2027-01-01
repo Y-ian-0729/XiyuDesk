@@ -16,7 +16,7 @@ const names = {
   calendar: '日期 月历 日程',
   tasks: '计划 清单 任务 提醒',
   notes: '笔记 随记 灵感',
-  resources: '电脑 cpu 系统 内存 磁盘',
+  resources: '电脑 cpu 系统 内存 磁盘 gpu 硬件 性能 进程 应用 排行 组件 流量 监控 网络',
   countdown: '倒计时 纪念日',
   weather: '城市 预报 温度',
 }

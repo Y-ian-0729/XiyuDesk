@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('explain')
 import { makePrompt } from './ask-prompt.js'
 import { openTutor } from './tutor.js'
 
@@ -126,7 +128,10 @@ export function createExplain({ ask, icon, notify, openCard, lookup, insertDraft
       render()
     }
   }
-  function openAsk(excerpt, mode = '讲解') {
+  function openAsk(...args) {
+    return activity.measuring ? activity.measure('explain', openAskNow, args) : openAskNow(...args)
+  }
+  function openAskNow(excerpt, mode = '讲解') {
     panel('划词讲解', composer(true))
     setupAsk(dialog, text(excerpt))(mode)
     $(dialog, '.km-quote').focus()

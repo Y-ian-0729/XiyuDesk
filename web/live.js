@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('sessions')
 import { projectEvents, emptyLibrary } from './sessions.js'
 
 const nonce = document.querySelector('meta[name="xiyu-live"]')?.content
@@ -237,7 +239,12 @@ export async function sendLive(p, changed, notify) {
   }
 }
 
-export function liveGraph(p, icon, esc, fmt, colors) {
+export function liveGraph(...args) {
+  return activity.measuring
+    ? activity.measure('sessions', liveGraphNow, args)
+    : liveGraphNow(...args)
+}
+function liveGraphNow(p, icon, esc, fmt, colors) {
   const cards = p.nodes.map(([label, , state, status], i) => {
     const { prompt, tokens } = p.rounds[i]
     const text = prompt.replace(/^关于第 \d+ 轮，/, '') || prompt

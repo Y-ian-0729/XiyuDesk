@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('translation')
 import { sheet } from './modules.js'
 import { translatable, unsafeText, tutorSettings, official } from './tutor-text.js'
 import { canSync, sessionKey } from './desktop.js'
@@ -350,7 +352,12 @@ function eligible(row) {
 }
 const signature = (row) => JSON.stringify([row[0], row[2], row[3]])
 
-function paintResult(view, node, item) {
+function paintResult(...args) {
+  return activity.measuring
+    ? activity.measure('translation', paintResultNow, args)
+    : paintResultNow(...args)
+}
+function paintResultNow(view, node, item) {
   const original = node.querySelector('.speech')
   let box = node.querySelector('.tu-translation')
   if (!box) {
@@ -429,7 +436,12 @@ async function processQueue(view) {
   }
 }
 
-function collect(view, initial = false, includeRecent = false) {
+function collect(...args) {
+  return activity.measuring
+    ? activity.measure('translation', collectNow, args)
+    : collectNow(...args)
+}
+function collectNow(view, initial = false, includeRecent = false) {
   // Index only after opt-in. Keep older filtered rows out of subsequent batches.
   const visible = new Map()
   for (const node of view.log.querySelectorAll('.ai8[data-row]'))
@@ -490,7 +502,12 @@ async function confirmTranslation(view) {
   }
 }
 
-export function paintTranslation(project, log, rows, notify) {
+export function paintTranslation(...args) {
+  return activity.measuring
+    ? activity.measure('translation', paintTranslationNow, args)
+    : paintTranslationNow(...args)
+}
+function paintTranslationNow(project, log, rows, notify) {
   if (current?.project !== project || (project.synced && !project.detailVersion)) stopTranslation()
   current ??= {
     project,

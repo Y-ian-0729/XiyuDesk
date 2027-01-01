@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('countdown')
 function localDay(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')
   return (
@@ -55,7 +57,10 @@ export function createCountdown(node, icon, store, notify) {
     title = get('[type=text]'),
     date = get('[type=date]'),
     progress = get('progress')
-  function render(next) {
+  function render(...args) {
+    return activity.measuring ? activity.measure('countdown', renderNow, args) : renderNow(...args)
+  }
+  function renderNow(next) {
     mode = next
     const goal = goals[0]
     const editing = mode === 'edit' || mode === 'add'
@@ -84,7 +89,10 @@ export function createCountdown(node, icon, store, notify) {
     }
     tick()
   }
-  function tick() {
+  function tick(...args) {
+    return activity.measuring ? activity.measure('countdown', tickNow, args) : tickNow(...args)
+  }
+  function tickNow() {
     clearTimeout(timer)
     if (!active || document.hidden || document.body.classList.contains('watching') || !goals.length)
       return

@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('focus')
 // Persist one deadline instead of writing a decrementing counter. A completed
 // phase always waits for the user, including after a long sleep or a restart.
 const minute = 60_000
@@ -61,7 +63,10 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
     return true
   }
 
-  function paint(left, total) {
+  function paint(...args) {
+    return activity.measuring ? activity.measure('focus', paintNow, args) : paintNow(...args)
+  }
+  function paintNow(left, total) {
     const text = label()
     if (toggleButton.title !== text) {
       toggleButton.title = text

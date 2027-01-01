@@ -15,7 +15,7 @@ async function run() {
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.setDefaultTimeout(3000)
-    // Serve only the two local modules. The fixture has no desktop or DSH bridge.
+    // Serve only the local modules needed for this fixture. The fixture has no desktop or DSH bridge.
     await page.route('**/*', (route) => {
       const address = route.request().url()
       if (address === 'http://xiyu.test/')
@@ -24,7 +24,11 @@ async function run() {
           body: '<!doctype html><meta charset="utf-8"><div id="utilities"></div>',
         })
       if (
-        ['http://xiyu.test/extension-view.js', 'http://xiyu.test/extensions.js'].includes(address)
+        [
+          'http://xiyu.test/extension-view.js',
+          'http://xiyu.test/extensions.js',
+          'http://xiyu.test/modules.js',
+        ].includes(address)
       )
         return route.fulfill({
           contentType: 'text/javascript',

@@ -1,9 +1,9 @@
 import { createPeek } from './peek.js'
 import { palettes } from './workspace.js'
-import { widgetStorage, sampleResources } from './desktop.js'
+import { widgetStorage, sampleResources, request } from './desktop.js'
 import { publish } from './work-events.js'
-import { optional } from './modules.js'
-import { installed, allowedCard, requirePack } from './packs.js'
+import { optional, resourceSource } from './modules.js'
+import { installed, ownerOf, allowedCard, requirePack } from './packs.js'
 
 const loadStore = optional(() => import('./widget-store.js'))
 const tools = {
@@ -25,7 +25,7 @@ const extras = [
   ['tasks', '待办事项', '按优先级、日期或关键词查找', 'list', '#68e9cb', 320, 296],
   ['notes', '便签', '跨页查找', 'pen', '#ffcf80', 304, 216],
   ['weather', '天气', '城市预报 · 可选联网', 'world', '#83dafa', 310, 230],
-  ['resources', '系统资源', 'CPU · 内存 · 系统盘', 'activity', '#b5a5ff', 310, 234],
+  ['resources', '系统资源', '应用排行 · 组件用量 · 硬件曲线', 'activity', '#b5a5ff', 310, 234],
   ['countdown', '倒数日', '最多 8 个目标 · 距离与进度', 'clock', '#ffa4b3', 304, 216],
   ['moyiWrite', '墨忆速记', '随手写下此刻的心情和天气', 'pen', '#ffc293', 330, 254],
   ['moyiMood', '心情月历', '按日期浏览心情和日记', 'calendar', '#8bdcc2', 320, 302],
@@ -263,7 +263,14 @@ export function createUtilities({
   const syncResources =
     nodes.resources &&
     deferred('resources', loadResources, ({ createResources }) =>
-      createResources({ node: nodes.resources, icon, sample: sampleResources }),
+      createResources({
+        node: nodes.resources,
+        icon,
+        sample: sampleResources,
+        diagnostics: resourceSource(),
+        request,
+        activeCard: (id) => items.some((p) => ownerOf(p.id) === id && enabled(p.id)),
+      }),
     )
   const syncWeather =
     nodes.weather &&

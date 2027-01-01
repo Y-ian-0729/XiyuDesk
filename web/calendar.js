@@ -1,3 +1,5 @@
+import * as activity from './modules.js'
+activity.registerCalls?.('calendar')
 // Local civil dates use noon, not midnight UTC, so a user in any time zone
 // sees the date they picked even across daylight saving transitions.
 const pad = (n) => String(n).padStart(2, '0')
@@ -60,7 +62,12 @@ export function createCalendar({
   const calendarGrid = cal('.plan-dates')
   if (writeDiary) cal('.plan-diary').onclick = () => writeDiary('', selected)
   if (!hasTasks) cal('.plan-new').remove()
-  function showCalendar() {
+  function showCalendar(...args) {
+    return activity.measuring
+      ? activity.measure('calendar', showCalendarNow, args)
+      : showCalendarNow(...args)
+  }
+  function showCalendarNow() {
     if (!calendarOn) return
     const start = atNoon(month + '-01')
     const year = start.getFullYear(),
