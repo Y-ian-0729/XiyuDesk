@@ -2,6 +2,8 @@
 
 Windows x64 发行包内置 .NET 10 WinForms、Node.js 和 Windows Runtime 接口程序集。所有桌面界面都在原生窗口内绘制，无需 WebView2。建议使用普通用户账户运行。
 
+示例、离线归档和本地 v4 JSONL 只读同步优先使用原生路径。双向操作、压缩格式兼容和组件校验仍会按需启用 Node.js。参考[性能与稳定性复测](../docs/performance.md)。
+
 ## 便携使用与安装
 
 - **便携使用**　完整解压可信来源的发行包，双击根目录的 `XiyuDesk.exe`。`windows\XiyuDesk.exe` 是宿主组件，由启动器直接启动，按需拉起本地服务。

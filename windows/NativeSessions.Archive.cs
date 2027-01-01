@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -89,7 +88,6 @@ internal sealed partial class NativeSessions
 
     private async Task<MemoryStream> ImportLog(string file)
     {
-        await EnsureReadEndpoint();
         bool zip = string.Equals(Path.GetExtension(file), ".zip", StringComparison.OrdinalIgnoreCase);
         if (!zip && !string.Equals(Path.GetExtension(file), ".jsonl", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
@@ -98,18 +96,9 @@ internal sealed partial class NativeSessions
             throw new InvalidDataException();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        using var log = zip ? await Task.Run(() => ReadZip(source), timeout.Token).ConfigureAwait(false) : null;
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/native/archive");
-        request.Headers.Add("x-xiyu-sync", key);
-        request.Content = new StreamContent((Stream?)log ?? source);
-        request.Content.Headers.ContentType = new("application/octet-stream");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        if (!response.Content.Headers.ContentEncoding.Contains("gzip")) throw new InvalidDataException();
-        var data = new MemoryStream();
-        await response.Content.CopyToAsync(data, timeout.Token).ConfigureAwait(false);
-        return data;
+        using var log = zip ? await Task.Run(() => ReadZip(source), timeout.Token) : null;
+        timeout.Token.ThrowIfCancellationRequested();
+        return await Task.Run(() => LocalIndex.ProjectExport((Stream?)log ?? source, timeout.Token), timeout.Token);
     }
 
     // Keep inactive snapshots compressed in memory. Switching projects never

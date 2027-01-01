@@ -7,6 +7,8 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { createWorkbench } from '../../server/http.js'
 import { archive } from '../fixtures.js'
+import { examples } from './examples.mjs'
+import { diskFixture } from './disk.mjs'
 
 // The real same-origin HTTP + mirror + grant boundary, with no DSH resolver,
 // persistent credentials, real session root or access to a model.
@@ -119,6 +121,7 @@ try {
     'encoding.jsonl': Buffer.of(0xff, 0xfe, 1),
   }
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(temp, name), bytes)
+  const disk = await diskFixture(temp)
   const probe = spawn(
     'dotnet',
     [join(import.meta.dirname, 'bin/Release/net10.0-windows10.0.17763.0/NativeSessions.dll'), root],
@@ -126,14 +129,28 @@ try {
       windowsHide: true,
       timeout: 60000,
       stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...process.env, LOCALAPPDATA: temp, XIYU_TEST_TOKEN: token },
+      env: {
+        ...process.env,
+        LOCALAPPDATA: temp,
+        DSH_HOME: temp,
+        XIYU_DSH_SESSIONS: disk,
+        XIYU_TEST_TOKEN: token,
+      },
     },
   )
   const [code] = await once(probe, 'exit')
   assert.equal(code, 0, 'native sessions probe failed')
-  assert.equal(paths[0], '/api/native/examples')
-  assert.deepEqual(paths.slice(1, 6), Array(5).fill('/api/native/archive'))
-  assert.equal(paths[6], '/api/sessions/sync')
+  assert.equal(
+    paths.includes('/api/native/examples'),
+    false,
+    'embedded samples do not contact the service',
+  )
+  assert.equal(
+    paths.includes('/api/native/archive'),
+    false,
+    'archives are projected entirely in process',
+  )
+  assert.equal(paths[0], '/api/sessions/sync')
   for (const [name, bytes] of Object.entries(files))
     assert.deepEqual(await readFile(join(temp, name)), Buffer.from(bytes))
   assert.equal(paths.at(-1), '/api/sessions/end')
@@ -162,6 +179,11 @@ try {
   assert.equal((await importWith({ 'x-xiyu-sync': 'invalid' })).status, 403)
   assert.equal((await importWith({ origin: 'http://localhost' })).status, 403)
   assert.equal((await importWith({ 'content-type': 'application/json' })).status, 415)
+  const reference = await fetch(root + 'api/native/examples', {
+    method: 'POST',
+    headers: { origin: root.slice(0, -1), 'sec-fetch-site': 'same-origin', 'x-xiyu-sync': token },
+  })
+  assert.deepEqual(await reference.json(), examples)
   console.log('Native session integration passed')
 } finally {
   await server.shutdown()

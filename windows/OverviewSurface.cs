@@ -17,6 +17,7 @@ internal sealed partial class OverviewSurface : Control
     {
         model.Installed.Clear();
         model.Installed.UnionWith(ids);
+        targets.Clear();
         Invalidate();
     }
     internal void SetCovered(bool value)
@@ -30,6 +31,7 @@ internal sealed partial class OverviewSurface : Control
     {
         if (value.DisplayId != model.DisplayId || value.Compact != model.Compact) railOverride = null;
         model = value;
+        targets.Clear();
         point = focus = hover = -1;
         error = null;
         ApplyColors();
@@ -49,9 +51,13 @@ internal sealed partial class OverviewSurface : Control
         };
     }
     private readonly BufferedGraphicsContext bands = new() { MaximumBuffer = new(4097, 385) };
+    private long releaseBandsAt;
     private readonly Action<string?> open;
     private readonly Dictionary<(int, bool, bool), Font> fonts = [];
     private readonly List<(RectangleF Box, string Command, string Name)> targets = [];
+    private readonly int[] firstTarget = new int[6];
+    private int nextTarget;
+    private bool recordingTargets;
     private readonly System.Windows.Forms.Timer minute = new() { Interval = 1000 };
     private readonly StringFormat textStyle = new(StringFormat.GenericTypographic)
     {
@@ -93,6 +99,13 @@ internal sealed partial class OverviewSurface : Control
                  ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         minute.Tick += (_, _) =>
         {
+            // Keep the buffer during resize and drag bursts. The idle clock and
+            // animated waterline need only a small fraction of that surface.
+            if (releaseBandsAt != 0 && Environment.TickCount64 >= releaseBandsAt)
+            {
+                releaseBandsAt = 0;
+                bands.Invalidate();
+            }
             var now = DateTime.Now;
             if (tick.Minute == now.Minute && tick.Hour == now.Hour && tick.Date == now.Date) return;
             bool midnight = tick.Date != now.Date;
@@ -228,13 +241,13 @@ internal sealed partial class OverviewSurface : Control
     internal void InvokeCommand(string key)
     {
         if (IsDisposed) return;
+        if (error != null) targets.Clear();
         error = null;
         switch (key)
         {
             case "rail":
                 railOverride = !Collapsed;
                 focus = -1;
-                targets.Clear();
                 AccessibleName = Collapsed ? "项目栏已收起" : "项目栏已展开";
                 AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
                 break;
@@ -258,7 +271,7 @@ internal sealed partial class OverviewSurface : Control
                     old?.Dispose();
                     minute.Enabled = !paused;
                     tick = DateTime.Now;
-                    Focus();
+                    if (FindForm()?.ContainsFocus == true) Focus();
                     Invalidate();
                 }, () => open("resources")) { Dock = DockStyle.Fill };
                 bands.Invalidate();
@@ -266,11 +279,12 @@ internal sealed partial class OverviewSurface : Control
                 Controls.Add(monitor);
                 monitor.BringToFront();
                 monitor.SetPaused(paused);
-                monitor.Focus();
+                if (FindForm()?.ContainsFocus == true) monitor.Focus();
                 break;
             default: open(key); return;
         }
         point = hover = -1;
+        targets.Clear();
         Invalidate();
     }
 
@@ -323,9 +337,23 @@ internal sealed partial class OverviewSurface : Control
 
     private bool Target(RectangleF box, string action, string name)
     {
-        int i = targets.Count;
-        targets.Add((box, action, name));
+        int i = nextTarget++;
+        if (recordingTargets) targets.Add((box, action, name));
         return hover == i || focus == i;
+    }
+
+    // Targets use logical coordinates, independent of physical size. Rebuild
+    // once when commands or layout change. A clipped band can then skip whole
+    // sections without changing the tab order or the hit map.
+    private bool Section(int index, RectangleF bounds)
+    {
+        if (recordingTargets)
+        {
+            firstTarget[index] = nextTarget;
+            return true;
+        }
+        nextTarget = firstTarget[index];
+        return g.IsVisible(bounds);
     }
 
     private void Chip(string label, string key, float x, float y, float w, bool active = false, int size = 16)
@@ -346,6 +374,8 @@ internal sealed partial class OverviewSurface : Control
         var clip = Rectangle.Intersect(e.ClipRectangle, ClientRectangle);
         if (clip.IsEmpty || clip.Width <= 0 || clip.Height <= 0) return;
         var bandHeight = Math.Min(384, Math.Max(1, (512 * 1024) / clip.Width));
+        if ((long)clip.Width * Math.Min(bandHeight, clip.Height) > 64 * 1024)
+            releaseBandsAt = Environment.TickCount64 + 350;
         for (var y = clip.Top; y < clip.Bottom; y += bandHeight)
         {
             var band = new Rectangle(clip.Left, y, clip.Width, Math.Min(bandHeight, clip.Bottom - y));
@@ -363,25 +393,30 @@ internal sealed partial class OverviewSurface : Control
         try
         {
             g.SetClip(area);
-            using var background = new LinearGradientBrush(ClientRectangle, Ink("0F242E"), Ink("101B2D"), 47);
-            background.InterpolationColors = new ColorBlend
+            // NativeBackdrop paints an opaque sky over the whole band.
+            if (Backdrop != null) Backdrop.Draw(g, ClientRectangle, area);
+            else
             {
-                Colors = [Ink("0F242E"), Ink("0A1420"), Ink("0B1522"), Ink("121F34")],
-                Positions = [0, .42f, .64f, 1]
-            };
-            g.FillRectangle(background, area);
-            Backdrop?.Draw(g, ClientRectangle, area);
+                using var background = new LinearGradientBrush(ClientRectangle, Ink("0F242E"), Ink("101B2D"), 47);
+                background.InterpolationColors = new ColorBlend
+                {
+                    Colors = [Ink("0F242E"), Ink("0A1420"), Ink("0B1522"), Ink("121F34")],
+                    Positions = [0, .42f, .64f, 1]
+                };
+                g.FillRectangle(background, area);
+            }
             g.TranslateTransform(LeftGap, TopGap);
             g.ScaleTransform(Ratio, Ratio);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            targets.Clear();
-            Header();
-            Side();
-            Plot();
-            Dial();
-            Cards();
-            Footer();
+            nextTarget = 0;
+            recordingTargets = targets.Count == 0;
+            if (Section(0, new(38, 0, 1524, 96))) Header();
+            if (Section(1, new(36, 96, 308, 794))) Side();
+            if (Section(2, new(150, 110, 958, 456))) Plot();
+            if (Section(3, new(1100, 88, 472, 470))) Dial();
+            if (Section(4, new(152, 568, 1416, 330))) Cards();
+            if (Section(5, new(38, 902, 1526, 92))) Footer();
             if (focus >= targets.Count) focus = -1;
             if (focus >= 0)
             {

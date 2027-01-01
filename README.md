@@ -5,11 +5,11 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.28.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
+**0.29.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
 
 ![项目总览与分时用量，图中为示例数据](docs/overview.png)
 
-## 0.28 Windows 原生工作台
+## 0.29 Windows 原生工作台
 
 默认使用「极致轻量」。在主页点「系统桌面」，选择「＋ 组件库」，打开需要的组件，再点「固定到桌面」。Windows 负责绘制壁纸和桌面图标，汐屿只占用浮动工具栏和卡片的范围。拖动标题栏移动卡片，拖动下沿调整大小。关闭卡片会将它移出当前布局，卸载组件需在组件库另行确认。若希望分类和移动文件，可单独安装「桌面整理」。
 
@@ -17,7 +17,9 @@ Windows 版的项目总览、流程、详情、归档与组件均由原生控件
 
 每块扩展屏可以独立保存布局、切换场景和固定。需要在固定时显示自选背景，可在托盘的「性能模式」切换，默认保留 Windows 图标。新布局优先使用原生记录，首次读取旧版主页时，合并到同一卡片的旧子视图只沿用首个可见位置。原文件保留。
 
-内存预算以整棵进程树计。基础常驻工作集目标为 50 MiB，常用组件为 70 MiB，重载时专用工作集与专用提交峰值分别为 100 MiB。应用没有硬性内存上限。复测命令、渲染差异与测量范围见[内存与性能模式](docs/performance.md)。
+示例、离线归档和受支持的本地 v4 JSONL 只读同步均由 Windows 宿主直接处理。双向操作、格式兼容、签名校验和联网服务按需使用 Node.js。持续测试支持 24 小时全组件采样、界面心跳和资源增长检测。
+
+内存预算以整棵进程树计。基础常驻工作集目标为 30 MiB，常用组件为 40 MiB，重载时专用工作集与专用提交峰值分别为 70 和 85 MiB。应用没有硬性内存上限。复测命令、渲染差异与测量范围见[内存与性能模式](docs/performance.md)。
 
 ## 0.25 系统资源监控
 
@@ -520,7 +522,7 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 ./windows/package.ps1
 ```
 
-Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.28.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.28.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.29.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.29.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
 
 [上游兼容测试](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/compat.yml) 每周二检查 npm 的 `latest` 和 `alpha` 两个发布通道，也可手动触发。它在 Windows 临时配置中安装同版本的官方 `dsh`、`dsh-base` 和 `dsh-web-app`，验证真实插件的会话读取、上下文追问、审批、停止和队列恢复。只使用本机模拟模型，不访问用户账号。测试环境对临时存储的刷盘做了模拟，结果仅代表运行时接口。上游检查失败不会自动更改用户的 DSH 安装。
 
@@ -536,4 +538,4 @@ Windows 测试用独立临时目录验证预览、移动与恢复，应用启动
 
 本项目由社区独立开发，采用 [MIT 许可证](LICENSE)，允许商业使用、修改和再分发。复制或分发软件及其实质性部分时，请保留版权与许可声明。
 
-插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。Windows 媒体会话使用 Microsoft.Windows.SDK.NET.Ref 10.0.17763.57 对应的运行库，参见 [Windows SDK 许可](https://aka.ms/WinSDKLicenseURL)。Windows 包保留 WebView2 和 Node.js 的许可文件，位于 `licenses/`。随附的 .NET 许可和第三方声明在 `runtime/dotnet/` 中。DSH 由用户单独安装。各外部组件遵循自身许可。
+插件注册方式和 Windows 桌面挂载思路参考 [wellorbetter/dsh-desktop-mode](https://github.com/wellorbetter/dsh-desktop-mode/tree/af17ee8a7fcf1c45dfdd771cc9eea4edb26bcdf2)，保留了 [上游 MIT 声明](docs/dsh-desktop-mode.LICENSE)。Windows 媒体会话使用 Microsoft.Windows.SDK.NET.Ref 10.0.17763.57 对应的运行库，参见 [Windows SDK 许可](https://aka.ms/WinSDKLicenseURL)。Windows 包保留 Node.js 的许可文件，位于 `licenses/`。随附的 .NET 许可和第三方声明在 `runtime/dotnet/` 中。DSH 由用户单独安装。各外部组件遵循自身许可。

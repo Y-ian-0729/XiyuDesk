@@ -87,7 +87,7 @@ internal sealed partial class Workbench
         ReloadModel();
         overview.SetCovered(false);
         overview.SetPaused(Background);
-        overview.Focus();
+        ActiveControl = overview;
     }
 
     private void ReloadModel()
@@ -281,7 +281,7 @@ internal sealed partial class Workbench
             { NativeRoute("library"); return; }
         }
         else if (id is not ("library" or "overview" or "monitor" or "live" or "settings")) return;
-        bool remote = id is "library" or "sessions" or "archive" or "live" ||
+        bool remote = id is "library" or "live" ||
             id == "market" && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XIYU_MARKET_URL"));
         if (remote && endpoint == null) { ConnectPanel(action!); return; }
         var root = endpoint?.Site.Root ?? site.Root;
@@ -345,12 +345,22 @@ internal sealed partial class Workbench
                 else if (command != null) Route(command);
             });
         }
-        else if (id == "archive") content = new NativeSessions(root, endpoint!.Sync, Close, More, -2) { PickOwner = DialogOwner };
-        else if (id == "sessions")
+        else if (id is "sessions" or "archive")
         {
             if (sample) title = "项目工作台    /    示例";
-            content = sample ? new NativeSessions(root, endpoint!.Sync, Close, More, action![^1] - '0') :
-                new NativeSessions(root, endpoint!.Sync, Close, More);
+            var panel = new NativeSessions(Close, More, sample ? action![^1] - '0' : id == "archive" ? -2 : -1)
+            {
+                NativeReads = Backend != null && !sample && id == "sessions"
+            };
+            if (id == "archive") panel.PickOwner = DialogOwner;
+            if (id == "sessions" && !sample) panel.ResolveService = async lease =>
+            {
+                var ep = await ConnectLocal();
+                if (panel.IsDisposed || lease.IsDisposed) throw new OperationCanceledException();
+                Backend?.Watch(lease);
+                return (ep.Site.Root, ep.Sync);
+            };
+            content = panel;
         }
         else if (id is "apps" or "organizer" or "dock")
         {
@@ -420,11 +430,6 @@ internal sealed partial class Workbench
         if (id == "sessions" && board.ContainsId("overview")) board.RemoveTile("overview");
         if (Backend != null)
         {
-            if (content is NativeSessions sessions) sessions.ResolveService = async () =>
-            {
-                var ep = await ConnectLocal();
-                return (ep.Site.Root, ep.Sync);
-            };
             if (remote && content is NativeThemes themes) themes.ResolveCommunity = async () =>
             {
                 var ep = await ConnectLocal();

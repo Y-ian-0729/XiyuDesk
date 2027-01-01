@@ -21,7 +21,10 @@ internal sealed partial class Workbench
     private bool parked, reconciling, quitting, moving;
     private string ScreenTitle => bound == null ? "汐屿桌面" :
         "汐屿桌面 · " + bound.Info.Name + (leader == null ? " · 主窗口" : "");
-    protected override bool ShowWithoutActivation => leader != null;
+    // Launch, layout restore and monitor reattachment must not take keyboard
+    // focus from another app or initialise its IME for a read-only display.
+    // A click or an explicit tray restore still activates the window normally.
+    protected override bool ShowWithoutActivation => true;
 
     private IEnumerable<Workbench> Windows() => otherWindows.Values.Prepend(this)
         .Where(w => !w.IsDisposed && !w.Disposing && !w.closing);

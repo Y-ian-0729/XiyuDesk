@@ -8,20 +8,13 @@ namespace XiyuDesk;
 
 // A separate observer launches a clean service. Include every descendant without
 // executable-name heuristics. Only aggregate byte counts leave the observer.
-internal static class TreeSampler
+internal static partial class TreeSampler
 {
     private const int IntervalMs = 100;
-    private sealed record Sample(long Launcher, long Node, long Native, long WebView, long Other, long Commit, long NodeCommit, long NativeCommit, int Count)
+    private sealed record Sample(long Launcher, long Node, long Native, long WebView, long Other, long Commit, long NodeCommit, long NativeCommit, int Count, int Handles, int Gdi, int User, bool GuiPending = false)
     {
         internal long Total => Launcher + Node + Native + WebView + Other;
     }
-    private sealed class Stage(string name)
-    {
-        internal string Name => name;
-        internal List<Sample> Samples { get; } = [];
-        internal int Incomplete;
-    }
-
     internal static int Observe(string node, string entry, Scenario run)
     {
         var info = new ProcessStartInfo(run.Launcher ? Path.Combine(run.Folder, "XiyuDesk.exe") : Environment.ProcessPath!)
@@ -30,108 +23,76 @@ internal static class TreeSampler
         };
         info.Environment["XIYU_PROBE_NODE"] = run.Launcher ? Path.Combine(run.Folder, "runtime", "node.exe") : node;
         info.Environment["XIYU_PROBE_ENTRY"] = entry;
-        using var service = new Process { StartInfo = info };
+        using var service = run.Activate ? IsolatedActivation.Start(info) : new Process { StartInfo = info };
         service.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
         var phaseFile = Path.Combine(run.Folder, "phase");
-        string Phase(string fallback)
-        {
-            if (File.Exists(phaseFile))
-            {
-                using var file = File.Open(phaseFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(file);
-                if (reader.ReadToEnd() is { Length: > 0 } name) return name;
-            }
-            return fallback;
-        }
-        service.Start();
-        if (!run.Launcher) service.BeginErrorReadLine();
-        var stages = new List<Stage>();
+        var pulseFile = Path.Combine(run.Folder, "pulse");
+        var failed = Path.Combine(run.Folder, "failed");
         var tracked = new Dictionary<int, long>();
+        var journal = new Journal(run);
+        if (!run.Activate)
+        {
+            service.Start();
+            if (!run.Launcher) service.BeginErrorReadLine();
+        }
+        string? failure = null;
         var watch = Stopwatch.StartNew();
         try
         {
             while (!service.HasExited)
             {
-                var start = watch.ElapsedMilliseconds;
-                string name = Phase(stages.Count == 0 ? "startup" : stages[^1].Name);
+                long start = watch.ElapsedMilliseconds;
+                string name = Marker(phaseFile, journal.Current);
                 if (name == "complete") break;
-                if (stages.Count == 0 || stages[^1].Name != name) stages.Add(new(name));
                 var sample = ReadTree(service.Id, run.Launcher, ref tracked);
-                // Process creation may cross the phase marker during enumeration.
-                // Retain the sample and its peaks, but attribute the transition to
-                // the newly requested action, not the preceding idle screen.
-                var after = Phase(name);
+                // A transient worker can exit as Toolhelp enumerates it. Retry
+                // within this tick and count both retries and lost ticks.
+                bool retry = sample == null;
+                while (sample == null && watch.ElapsedMilliseconds - start < IntervalMs / 2)
+                {
+                    Thread.Sleep(5);
+                    sample = ReadTree(service.Id, run.Launcher, ref tracked);
+                }
+                // A process may be created during enumeration. Attribute its
+                // cost to the new action, keeping the whole transient peak.
+                string after = Marker(phaseFile, name);
                 if (after != name && after is "openProject" or "openAll" or "activate" or "mount" or "unloadLibrary" or "unloadAll")
-                    stages.Add(new(after));
-                if (sample != null) stages[^1].Samples.Add(sample);
-                else stages[^1].Incomplete++;
-                if (start > 150000 + 24000 * run.Seconds + 1000 * run.Hold) throw new TimeoutException();
+                    name = after;
+                journal.Record(name, sample, start, pulseFile, retry);
+                if (start > 150000L + 24000L * run.Seconds + 1000L * run.Hold)
+                    throw new TimeoutException("Run exceeded deadline");
                 service.WaitForExit(Math.Max(1, IntervalMs - (int)(watch.ElapsedMilliseconds - start)));
             }
-            if (!service.WaitForExit(12000)) throw new TimeoutException();
+            if (!service.WaitForExit(12000)) throw new TimeoutException("Host did not close");
             service.WaitForExit();
+            if (service.ExitCode != 0 || Marker(phaseFile, "") != "complete" || File.Exists(failed))
+                failure = "host";
+        }
+        catch (OperationCanceledException) { failure = "stopped"; }
+        catch (Exception ex)
+        {
+            failure = ex is TimeoutException ? "timeout" : "observer";
+            Console.Error.WriteLine(ex);
         }
         finally
         {
-            if (!service.HasExited) service.Kill(entireProcessTree: true);
+            if (!service.HasExited)
+            {
+                try { service.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (service.HasExited) { }
+                service.WaitForExit(12000);
+            }
         }
+        if (File.Exists(failed)) Console.Error.WriteLine(File.ReadAllText(failed));
+        return journal.Finish(watch.ElapsedMilliseconds, failure);
+    }
 
-        static double MiB(long bytes) => Math.Round(bytes / 1048576d, 3);
-        var valid = service.ExitCode == 0 && Phase("") == "complete" &&
-            !File.Exists(Path.Combine(run.Folder, "failed"));
-        var expected = new List<string> { run.All ? "all" : "home" };
-        if (run.Board) expected.AddRange(["library", "common", "desktop", "advanced", "screens", "flow", "messages", "reopened"]);
-        if (run.Turns > 0) expected.AddRange(["history", "combined"]);
-        if (run.Resources) expected.Add("monitor");
-        if (run.Cycles > 0) expected.Add("afterCycles");
-        if (run.Switch) expected.AddRange(["project", "restored"]);
-        foreach (var stage in stages)
-        {
-            var rows = stage.Samples;
-            if (rows.Count == 0)
-            {
-                valid = false;
-                Console.Error.WriteLine($"No complete process-tree samples in {stage.Name}");
-                continue;
-            }
-            // Steady estimate is the median of the final half in chronological order.
-            var steady = rows.Skip(rows.Count / 2).OrderBy(s => s.Total).ToArray();
-            var mid = steady[steady.Length / 2];
-            var peak = rows.MaxBy(s => s.Total)!;
-            bool stable = expected.Remove(stage.Name);
-            bool network = stage.Name is "library" or "flow" or "messages" or "history" or "project" or "combined";
-            bool consistent = rows.Count >= run.Duration(stage.Name) * 4 && stage.Incomplete == 0 &&
-                steady.All(s => (s.Node > 0) == network && s.Native > 0 && (!run.Launcher || s.Launcher > 0));
-            if (rows.Any(s => s.WebView != 0)) valid = false;
-            int target = stage.Name switch { "home" => 50, "common" => 70, _ => 100 };
-            if (stable && run.Enforce && mid.Total > target * 1048576L) valid = false;
-            if (stable && !consistent)
-            {
-                valid = false;
-                Console.Error.WriteLine($"Insufficient samples or unexpected process composition in {stage.Name}");
-            }
-            bool? withinBudget = stage.Incomplete == 0 ? peak.Total <= 100L * 1048576 : null;
-            long peakCommit = rows.Max(x => x.Commit);
-            bool? commitWithinBudget = stage.Incomplete == 0 ? peakCommit <= 100L * 1048576 : null;
-            if (run.Enforce && withinBudget != true) valid = false;
-            if (run.EnforceCommit && commitWithinBudget != true) valid = false;
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                phase = stage.Name, steadyTargetMiB = target, samples = rows.Count, incomplete = stage.Incomplete, intervalMs = IntervalMs,
-                maxProcesses = rows.Max(x => x.Count), peakPrivateWorkingSetMiB = MiB(peak.Total),
-                steadyPrivateWorkingSetMiB = stable ? MiB(mid.Total) : (double?)null,
-                launcherMiB = MiB(mid.Launcher), nodeMiB = MiB(mid.Node), hostMiB = MiB(mid.Native),
-                webViewMiB = MiB(mid.WebView), otherMiB = MiB(mid.Other),
-                peakPrivateCommitMiB = MiB(peakCommit),
-                nodeCommitMiB = MiB(mid.NodeCommit), hostCommitMiB = MiB(mid.NativeCommit),
-                steadyPrivateCommitMiB = stable ? MiB(steady.OrderBy(x => x.Commit).ElementAt(steady.Length / 2).Commit) : (double?)null,
-                within100MiB = withinBudget,
-                commitWithin100MiB = commitWithinBudget,
-            }));
-        }
-        if (!valid && File.Exists(Path.Combine(run.Folder, "failed")))
-            Console.Error.WriteLine(File.ReadAllText(Path.Combine(run.Folder, "failed")));
-        return valid && expected.Count == 0 ? 0 : 1;
+    private static string Marker(string path, string fallback)
+    {
+        if (!File.Exists(path)) return fallback;
+        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd() is { Length: > 0 } text ? text : fallback;
     }
 
     private enum Role { Launcher, Node, Native, WebView, Other }
@@ -154,6 +115,8 @@ internal static class TreeSampler
         if (Marshal.GetLastWin32Error() != 18) return null; // ERROR_NO_MORE_FILES
 
         long launcher = 0, node = 0, native = 0, webView = 0, other = 0, commit = 0, nodeCommit = 0, nativeCommit = 0;
+        int handles = 0, gdi = 0, user = 0;
+        bool guiPending = false;
         Dictionary<int, long> births = [];
         bool Read(int pid, long parentTime, Role role, long priorBirth = 0)
         {
@@ -163,6 +126,23 @@ internal static class TreeSampler
             var m = new Memory { Size = Marshal.SizeOf<Memory>(), PrivateSet = nuint.MaxValue };
             if (!K32GetProcessMemoryInfo(process, ref m, m.Size)) return false;
             if (m.PrivateSet > m.WorkingSet) throw new NotSupportedException("Private working set unavailable");
+            if (!GetProcessHandleCount(process, out int count)) return false;
+            handles += count;
+            // GUI accounting isn't available in the first few milliseconds
+            // of process creation. Preserve its memory and handle sample,
+            // flag the GUI reading explicitly and reject persistent errors.
+            bool Pending(int error)
+            {
+                if (error != 87 || DateTime.UtcNow.ToFileTimeUtc() - birth is < 0 or > 2500000) return false;
+                guiPending = true;
+                return true;
+            }
+            var gdiCount = GetGuiResources(process, 0);
+            if (gdiCount == 0 && Marshal.GetLastWin32Error() is int eg and not 0 && !Pending(eg)) return false;
+            var userCount = GetGuiResources(process, 1);
+            if (userCount == 0 && Marshal.GetLastWin32Error() is int eu and not 0 && !Pending(eu)) return false;
+            gdi += gdiCount;
+            user += userCount;
             births.Add(pid, birth);
             switch (role)
             {
@@ -190,7 +170,7 @@ internal static class TreeSampler
                     !Read(pid, oldest, role)) return null;
         } while (count != births.Count);
         tracked = births;
-        return new(launcher, node, native, webView, other, commit, nodeCommit, nativeCommit, births.Count);
+        return new(launcher, node, native, webView, other, commit, nodeCommit, nativeCommit, births.Count, handles, gdi, user, guiPending);
     }
 
     // Do not marshal process names, paths or window titles into managed strings.
@@ -216,6 +196,10 @@ internal static class TreeSampler
             PeakPagefile, PrivateBytes, PrivateSet;
         public ulong Shared;
     }
+    [DllImport("kernel32.dll")]
+    private static extern bool GetProcessHandleCount(SafeProcessHandle process, out int handles);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetGuiResources(SafeProcessHandle process, int type);
     [DllImport("kernel32.dll")] private static extern SafeFileHandle CreateToolhelp32Snapshot(int flags, int pid);
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern bool Process32FirstW(SafeFileHandle handle, ref Entry row);

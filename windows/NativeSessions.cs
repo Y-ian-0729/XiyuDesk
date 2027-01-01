@@ -27,31 +27,30 @@ internal sealed partial class NativeSessions : UserControl
     private int ExampleIndex => Array.FindIndex(projects, p => p.Bookmark == chosen);
     internal bool CanLeave => !sending && !leaving && !importing && drafts.Count == 0 && !edited && validate == null;
     internal bool Connected => connected;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal bool NativeReads { get; init; }
     internal void RequestLeave(Action next)
     {
         if (dialog.Visible) { Dismiss(); return; }
         ConfirmExit(next);
     }
 
-    internal NativeSessions(Uri root, string sessionKey, Action close, Action details)
-        : this(root, sessionKey, close, details, -1) { }
-
-    internal NativeSessions(Uri root, string sessionKey, Action close, Action details, int sampleIndex)
+    internal NativeSessions(Action close, Action details, int sampleIndex = -1)
     {
-        key = sessionKey;
-        client = LocalClient(root, sessionKey);
         this.close = close;
         this.details = details;
         initial = sampleIndex;
         timer.Tick += (_, _) => Poll();
         Build();
-        Present();
-    }
-
-    protected override void OnLoad(EventArgs e)
-    {
-        base.OnLoad(e);
-        if (ExampleMode && samples == null) Poll();
+        if (ExampleMode)
+        {
+            // Each window edits a private copy. A demo never acquires a
+            // service, capability, HTTP client or DSH polling timer.
+            samples = CreateExamples();
+            projects = samples.Projects;
+            Pick(projects[initial]);
+        }
+        else Present();
     }
 
     internal void SetPaused(bool value)
@@ -65,7 +64,7 @@ internal sealed partial class NativeSessions : UserControl
             rail.ReleaseBuffer();
             feed.ReleaseBuffer();
         }
-        else if (ExampleMode ? samples == null : connected) Poll();
+        else if (connected) Poll();
     }
 
     protected override void Dispose(bool disposing)
@@ -73,8 +72,9 @@ internal sealed partial class NativeSessions : UserControl
         if (disposing && !IsDisposed)
         {
             lifetime.Cancel();
+            ReleaseReader();
             timer.Dispose();
-            client.Dispose();
+            DropClient();
             lifetime.Dispose();
             ReleaseFonts();
         }
@@ -84,6 +84,7 @@ internal sealed partial class NativeSessions : UserControl
     private void ResetGrant()
     {
         epoch++;
+        localRead?.Cancel();
         timer.Stop();
         channel = null;
         CheckDecision();
@@ -117,13 +118,15 @@ internal sealed partial class NativeSessions : UserControl
         leaving = true;
         ResetGrant();
         surface.Enabled = false;
-        if (connected)
+        if (connected && client != null && (!NativeReads || hasRemote))
         {
             try { await Request<object>("/api/sessions/end", new { selected = (string?)null, version = (string?)null }); }
             catch (Exception) { /* grants also expire server-side */ }
         }
         if (IsDisposed) return;
         connected = false;
+        ReleaseReader();
+        DropClient();
         if (ArchiveMode) ClearArchive();
         drafts.Clear();
         draftProjects.Clear();
@@ -134,32 +137,32 @@ internal sealed partial class NativeSessions : UserControl
     private async void Poll()
     {
         timer.Stop();
-        if (paused || leaving || (!connected && !ExampleMode)) return;
+        if (paused || leaving || !connected) return;
         if (reading || sending) { again = true; return; }
         reading = true;
         again = false;
         int stamp = epoch, delay = 1500;
         try
         {
-            await EnsureReadEndpoint();
-            if (IsDisposed || stamp != epoch) return;
-            if (ExampleMode)
-            {
-                var demo = await Request<Samples>("/api/native/examples", new { });
-                if (IsDisposed || stamp != epoch) return;
-                if (initial >= demo.Projects.Length || new[] { demo.Content.Length, demo.Sessions.Length,
-                    demo.Graphs.Length, demo.Revised.Length, demo.Turns.Length }.Any(n => n != demo.Projects.Length))
-                    throw new InvalidDataException();
-                samples = demo;
-                projects = demo.Projects.Select((p, i) => p with { Bookmark = "demo" + i, Id = "demo" + i }).ToArray();
-                issue = null;
-                Pick(projects[initial]);
-                return;
-            }
             var selected = Current?.Id;
             var version = history?.Id == selected ? history?.Version : null;
-            var fresh = await Request<Snapshot>("/api/sessions/sync",
-                dual ? new { selected, version, control = true } : new { selected, version });
+            var fresh = NativeReads && !dual ? await ReadLocal(selected, version) : null;
+            if (IsDisposed || stamp != epoch) return;
+            if (fresh == null)
+            {
+                await EnsureReadEndpoint(this);
+                if (IsDisposed || stamp != epoch) return;
+                if (!hasRemote)
+                {
+                    // The worker issues its own per-panel UUIDs. Match the
+                    // chosen project by bookmark before requesting its grant.
+                    ReleaseReader();
+                    selected = version = null;
+                    hasRemote = true;
+                }
+                fresh = await Request<Snapshot>("/api/sessions/sync",
+                    dual ? new { selected, version, control = true } : new { selected, version });
+            }
             if (IsDisposed || stamp != epoch) return;
             if (fresh.Items.Any(p => !ValidId(p.Id) || !ValidId(p.Version) || p.Bookmark is not { Length: 64 }
                 || string.IsNullOrEmpty(p.Name)) || fresh.Detail is { } d && (d.Id != selected ||
@@ -196,7 +199,7 @@ internal sealed partial class NativeSessions : UserControl
             channel = null;
             StudioProjects(true);
             var code = (ex as ChannelException)?.Code;
-            issue = ExampleMode ? "演示加载失败，请刷新重试" : Failure(code);
+            issue = Failure(code);
             CheckDecision();
             Present();
             delay = code == "BUSY" ? 350 : 4500;
@@ -204,7 +207,7 @@ internal sealed partial class NativeSessions : UserControl
         finally
         {
             reading = false;
-            if (!IsDisposed && !paused && !sending && !leaving && (connected || ExampleMode && again && samples == null))
+            if (!IsDisposed && !paused && !sending && !leaving && connected)
             {
                 timer.Interval = again ? 1 : delay;
                 timer.Start();

@@ -315,7 +315,8 @@ internal sealed partial class NativeBoard : Panel
         {
             updateRegion();
             if (NativeCatalog.Resident(id)) Save(true);
-            content.Focus();
+            // A restored or transferred tile must not activate another screen.
+            if (FindForm()?.ContainsFocus == true) content.Focus();
         }
     }
 

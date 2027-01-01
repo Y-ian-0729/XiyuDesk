@@ -41,6 +41,9 @@ internal sealed partial class NativeSessions
     private sealed record Row(string Time, string Kind, int Node, string Body, string Hint = "",
         string Output = "", int[]? Files = null, string Model = "")
     {
+        public int Node { get; private set; } = Node;
+        internal void Rebase(int offset) => Node = Math.Max(-1, Node - offset);
+
         internal bool Matches(string term) => term.Length == 0 ||
             Time.Contains(term, StringComparison.OrdinalIgnoreCase) ||
             NativeSessions.Kind(Kind).Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -137,22 +140,29 @@ internal sealed partial class NativeSessions
         MaxDepth = 24, AllowDuplicateProperties = false
     };
     private readonly CancellationTokenSource lifetime = new();
-    private HttpClient client;
-    private string key;
-    internal Func<Task<(Uri, string)>>? ResolveService = null;
+    private HttpClient? client;
+    private string? key;
+    internal Func<Control, Task<(Uri, string)>>? ResolveService = null;
+
+    private void DropClient()
+    {
+        client?.Dispose();
+        client = null;
+        key = null;
+    }
 
     // Only a fresh read can rebind. A write always uses its original grant and
     // never gets repeated, including on connection loss after an approval.
-    private async Task EnsureReadEndpoint()
+    private async Task EnsureReadEndpoint(Control lease)
     {
-        if (ResolveService == null) return;
-        var (root, token) = await ResolveService();
-        if (IsDisposed || leaving) throw new OperationCanceledException();
-        if (key == token && client.BaseAddress == root) return;
+        if (ResolveService == null) throw new IOException();
+        var (root, token) = await ResolveService(lease);
+        if (IsDisposed || leaving || lease.IsDisposed) throw new OperationCanceledException();
+        if (key == token && client?.BaseAddress == root) return;
         channel = null;
         CheckDecision();
         var fresh = LocalClient(root, token);
-        client.Dispose();
+        DropClient();
         client = fresh;
         key = token;
     }
@@ -182,10 +192,11 @@ internal sealed partial class NativeSessions
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        request.Headers.Add(path == "/api/native/examples" ? "x-xiyu-sync" : "x-xiyu-sessions", key);
+        var active = client ?? throw new IOException();
+        request.Headers.Add("x-xiyu-sessions", key);
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, Json));
         request.Content.Headers.ContentType = new("application/json");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+        using var response = await active.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
             timeout.Token).ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)

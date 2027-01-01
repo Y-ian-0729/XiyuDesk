@@ -103,7 +103,7 @@ internal sealed partial class Workbench
             var preview = new OverviewSurface(sample, _ => Warn("只读预览", "请使用根目录的启动器打开工作台。"));
             Controls.Add(preview);
             preview.BringToFront();
-            preview.Focus();
+            ActiveControl = preview;
             return true;
         }
         if (preferences == null) return false;
@@ -113,7 +113,8 @@ internal sealed partial class Workbench
         overview = panel;
         Controls.Add(panel);
         panel.BringToFront();
-        panel.Focus();
+        // Select the initial keyboard target without forcing foreground focus.
+        ActiveControl = panel;
         UpdateRuntime();
         OpenBoard(true, restoreOnly: true);
         attach.Enabled = layer == null;

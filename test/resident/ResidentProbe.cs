@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace XiyuDesk;
 
 internal sealed record Scenario(string Folder, int Width, int Height, int Seconds, bool Resources,
-    bool Switch, bool Shot, bool Enforce, bool Launcher, bool EnforceCommit, bool All, bool Board, int Cycles, int Turns, int Hold)
+    bool Switch, bool Shot, bool Enforce, bool Launcher, bool EnforceCommit, bool All, bool Board, int Cycles, int Turns, int Hold, string? Report, bool Activate, bool Disk)
 {
     internal int Duration(string name) => name == "combined" ? Math.Max(Hold, Seconds) : Seconds;
 }
@@ -17,6 +17,7 @@ internal static class ResidentProbe
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--check-trends"]) return TreeSampler.CheckTrends();
         var run = JsonSerializer.Deserialize<Scenario>(
             Environment.GetEnvironmentVariable("XIYU_PROBE") ?? "", JsonSerializerOptions.Web)!;
         if (args is ["--observe", var node, var entry]) return TreeSampler.Observe(node, entry, run);
@@ -25,6 +26,7 @@ internal static class ResidentProbe
             !Path.GetFileName(run.Folder).StartsWith("xiyu-resident-", StringComparison.Ordinal) ||
             !string.Equals(Path.GetDirectoryName(run.Folder), Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
                 StringComparison.OrdinalIgnoreCase)) return 2;
+        if (run.Activate && !IsolatedActivation.Enter(run)) return run.Launcher ? 0 : 3;
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         using var backend = new NativeBackend(Environment.GetEnvironmentVariable("XIYU_PROBE_NODE")!,
@@ -44,10 +46,22 @@ internal sealed partial class NativeSessions
     internal bool ProbeAvailable => connected && projects.Length == 1;
     internal void ProbeSelect() => Pick(projects.Single());
     internal int ProbeRows => history?.Events.Length ?? 0;
+
+    internal void ProbeView(bool showThread)
+    {
+        if (!connected || issue != null || Environment.TickCount64 - updated > 40000)
+            throw new InvalidOperationException("History sync stopped responding");
+        (showThread ? messages : graph).PerformClick();
+        if (thread != showThread || category.Visible != showThread)
+            throw new InvalidOperationException("View switch failed");
+        feed.Refresh();
+    }
 }
 
 internal sealed partial class Workbench
 {
+    private sealed class PassiveForm : Form { protected override bool ShowWithoutActivation => true; }
+
     // WinForms clamps top-level bounds to the physical monitor's tracking
     // limits. Override only this isolated HWND, keeping its real client area.
     private sealed class ProbeSize(Size size) : NativeWindow
@@ -137,7 +151,7 @@ internal sealed partial class Workbench
         // A separate off-screen HWND plays the role of Explorer. Query the
         // effective window shape in user32, not just the managed rectangle.
         if (board?.Item("notes") is not Control note) throw new InvalidDataException();
-        using var view = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
+        using var view = new PassiveForm { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
             StartPosition = FormStartPosition.Manual, Bounds = Bounds };
         using var icons = new Panel { Dock = DockStyle.Fill };
         view.Controls.Add(icons);
@@ -351,7 +365,26 @@ internal sealed partial class Workbench
             ((Button)history.Controls.Find("Messages", true).Single()).PerformClick();
             foreach (string id in new[] { "scenes", "studio", "market", "wallpaper", "crossScreen", "designer" }) NativeRoute(id);
             Check(ids.All(board.ContainsId), "25 components together");
-            await Stay("combined");
+            if (run.Hold < 20) await Stay("combined");
+            else
+            {
+                // Exercise the UI thread, never the composer or live actions.
+                Phase("combined");
+                var elapsed = Stopwatch.StartNew();
+                int pulses = 0;
+                long limit = 1000L * run.Duration("combined");
+                while (elapsed.ElapsedMilliseconds < limit)
+                {
+                    await Task.Delay((int)Math.Clamp(limit - elapsed.ElapsedMilliseconds, 1, 15000));
+                    Check(history.ProbeRows == run.Turns * 6 && ids.All(board.ContainsId) &&
+                        otherWindows.Count == 1 && otherWindows.Values.Single().board?.ContainsId("tasks") == true,
+                        "Lost history, component or second display");
+                    history.ProbeView((++pulses & 1) == 0);
+                    File.WriteAllText(Path.Combine(run.Folder, "pulse"), pulses.ToString());
+                }
+                File.WriteAllText(Path.Combine(run.Folder, "combined-duration"), elapsed.ElapsedMilliseconds.ToString());
+                Check(!Directory.Exists(Path.Combine(run.Folder, "XiyuDesk", "WebView2")), "Unexpected browser profile");
+            }
             Check(history.ProbeRows == run.Turns * 6 && ids.All(board.ContainsId), "Full history and panels still mounted");
             Phase("unloadAll");
             NativeRoute("close:designer");
@@ -454,6 +487,18 @@ internal sealed partial class Workbench
         if (ReadHome() is not { Week: false, Bars: false } normal || normal.IsStar(0))
             throw new InvalidDataException("Native settings did not reset");
         await Stay("home");
+        if (run.Activate)
+        {
+            Phase("focusing");
+            using var editor = new TextBox { Text = "合成测试", Bounds = new(16, 16, 260, 40), ImeMode = ImeMode.NoControl };
+            Controls.Add(editor);
+            editor.BringToFront();
+            IsolatedActivation.Focus(this, editor);
+            await Task.Delay(500);
+            IsolatedActivation.Verify(this, editor, run);
+            await Stay("activated");
+            IsolatedActivation.Verify(this, editor, run);
+        }
 
         if (run.Resources)
         {

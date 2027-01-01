@@ -26,11 +26,14 @@ const { values } = parseArgs({
     height: { type: 'string', default: '900' },
     seconds: { type: 'string', default: '10' },
     resources: { type: 'boolean' },
+    activate: { type: 'boolean' },
     all: { type: 'boolean' },
     disk: { type: 'boolean' },
     board: { type: 'boolean' },
     turns: { type: 'string', default: '0' },
     hold: { type: 'string', default: '0' },
+    probe: { type: 'string' },
+    report: { type: 'string' },
     switch: { type: 'boolean' },
     cycles: { type: 'string', default: '0' },
     shot: { type: 'string' },
@@ -53,17 +56,28 @@ const height = integer(values.height, 420, 2880)
 const seconds = integer(values.seconds, 3, 180)
 const cycles = integer(values.cycles, 0, 60)
 const turns = integer(values.turns, 0, 2000)
-const hold = integer(values.hold, 0, 3600)
+const hold = integer(values.hold, 0, 86400)
+const report = values.report
+  ? resolve(values.report)
+  : hold > 3600
+    ? resolve('artifacts', 'soak-' + Date.now())
+    : null
 assert(!hold || (turns && hold >= seconds), '--hold needs --turns and must be at least --seconds')
 if (values.disk) assert(values.release, '--disk requires the packaged service')
 if (turns) values.board = true
 if (values.board) values.all = true
 assert(!cycles || values.resources, '--cycles needs --resources')
 assert(
+  !values.activate || !(values.all || values.resources || values.switch || values.shot),
+  '--activate requires a standalone home run on an isolated desktop',
+)
+assert(
   !values.all || !(values.resources || values.switch || (values.shot && !values.board)),
   '--all tests only the fully installed home',
 )
-const probe = join(import.meta.dirname, 'bin/Release/net10.0-windows10.0.17763.0/ResidentProbe.exe')
+const probe = values.probe
+  ? resolve(values.probe)
+  : join(import.meta.dirname, 'bin/Release/net10.0-windows10.0.17763.0/ResidentProbe.exe')
 assert(
   process.platform === 'win32' && existsSync(probe),
   'Build on Windows with dotnet build test/resident/Resident.csproj -c Release',
@@ -81,6 +95,11 @@ assert(
 const launcher = !!(values.release || values.runtime)
 const runtime = values.runtime ? resolve(values.runtime) : base
 const load = (name) => import(pathToFileURL(join(base, 'server', name + '.js')))
+if (report) {
+  mkdirSync(dirname(report), { recursive: true })
+  mkdirSync(report)
+  console.error('Resident report', report)
+}
 const folder = mkdtempSync(join(tmpdir(), 'xiyu-resident-'))
 try {
   for (const name of Object.keys(process.env)) {
@@ -172,7 +191,10 @@ try {
     board: !!values.board,
     turns,
     hold,
+    report,
+    disk: !!values.disk,
     resources: !!values.resources,
+    activate: !!values.activate,
     switch: !!values.switch,
     shot: !!values.shot,
     enforce: !!values.enforce || !!values['enforce-commit'],
@@ -188,6 +210,7 @@ try {
       seconds,
       cycles,
       resources: run.resources,
+      activate: run.activate,
       all: run.all,
       board: run.board,
       turns,
@@ -214,9 +237,28 @@ try {
       env: { ...process.env, XIYU_PROBE: JSON.stringify(run) },
     },
   )
+  if (report) {
+    const stop = () => {
+      const marker = join(report, 'STOP')
+      if (!existsSync(marker)) writeFileSync(marker, '', { flag: 'wx' })
+    }
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  }
   const [code] = await once(observer, 'exit')
   assert.equal(code, 0, 'Resident probe failed')
   if (values.shot) copyFileSync(join(folder, 'sample.png'), values.shot, constants.COPYFILE_EXCL)
+} catch (error) {
+  // A crashed observer or setup error must never look like a successful run.
+  if (report && !existsSync(join(report, 'result.json'))) {
+    const status = existsSync(join(report, 'STOP')) ? 'stopped' : 'failed'
+    writeFileSync(
+      join(report, 'result.json'),
+      JSON.stringify({ status, utc: new Date().toISOString(), reason: 'setup-or-observer' }),
+      { flag: 'wx' },
+    )
+  }
+  throw error
 } finally {
   // Allow the last pipe reader to finish after host shutdown.
   if (values.all || values.switch) await delay(1200)

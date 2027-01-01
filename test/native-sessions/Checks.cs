@@ -43,16 +43,24 @@ internal sealed partial class NativeSessions
         {
             try
             {
-                using var view = new NativeSessions(root, token, () => { }, () => { });
+                int reads = 0;
+                using var view = new NativeSessions(() => { }, () => { });
+                view.ResolveService = lease =>
+                {
+                    Require(lease == view && view.Connected, "no sync resolver before consent");
+                    reads++;
+                    return Task.FromResult((root, token));
+                };
                 form.Controls.Add(view);
                 await Task.Delay(250);
-                Require(!view.connected && !view.reading && view.snapshot == null, "unexpected connection");
+                Require(!view.connected && !view.reading && view.snapshot == null && view.client == null && reads == 0,
+                    "unexpected connection");
                 Memory("consent");
                 form.Controls.Remove(view);
-                using (var demo = new NativeSessions(root, token, () => { }, () => { }, 0))
+                using (var demo = new NativeSessions(() => { }, () => { }, 0))
                 {
                     form.Controls.Add(demo);
-                    await demo.Wait(() => demo.history != null, "load sample");
+                    Require(demo.history != null && demo.client == null && !demo.timer.Enabled, "offline sample");
                     demo.SavePreview("graph");
                     Require(demo.history!.Nodes.Length == 5, "sample graph");
                     for (int i = 3; i >= 0; i--)
@@ -80,6 +88,11 @@ internal sealed partial class NativeSessions
                     demo.send.PerformClick();
                     Require(demo.projects[0].Done == 5 && demo.edited && !demo.CanLeave, "thread update");
                     demo.SavePreview("messages");
+                    using (var other = new NativeSessions(() => { }, () => { }, 0))
+                    {
+                        Require(other.history!.Events.Length < demo.history!.Events.Length && other.projects[0].Done == 2,
+                            "independent example sessions");
+                    }
                     form.ClientSize = new(640, 420);
                     demo.SavePreview("compact");
                     for (int i = 0; i < 36; i++)
@@ -96,16 +109,28 @@ internal sealed partial class NativeSessions
                     Require(left && demo.CanLeave, "leave callback");
                 }
                 form.ClientSize = new(1340, 855);
-                using (var reader = new NativeSessions(root, token, () => { }, () => { }, -2))
+                using (var reader = new NativeSessions(() => { }, () => { }, -2))
                 {
+                    Control? batch = null;
+                    reader.ResolveService = lease =>
+                    {
+                        Require(lease != reader && !lease.IsDisposed && (batch == null || lease == batch), "archive lease");
+                        batch = lease;
+                        return Task.FromResult((root, token));
+                    };
                     form.Controls.Add(reader);
+                    Require(reader.client == null && batch == null, "no archive connection before import");
                     await reader.CheckArchives();
+                    Require(reader.client == null && batch == null, "local archives never open a remote channel");
                     Memory("offline archive");
                 }
                 form.Controls.Add(view);
                 view.SavePreview("welcome");
                 await view.CheckSync(Memory);
+                Require(view.client == null && reads > 0, "lazy session client released");
                 Memory("disconnected");
+                form.Controls.Remove(view);
+                await CheckLocalDisk(form, root, token);
                 result = 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }

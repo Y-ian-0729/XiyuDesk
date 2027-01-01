@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-xiyudesk",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "private": true,
   "description": "汐屿桌面 · Windows 上的 DeepSeek Harness 项目工作台",
   "license": "MIT",

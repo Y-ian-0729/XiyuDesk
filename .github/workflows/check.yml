@@ -35,6 +35,8 @@ jobs:
       - run: dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
       - run: dotnet run --project windows/tests/EndpointTests.csproj -c Release
       - run: dotnet build test/resident/Resident.csproj -c Release -warnaserror
+      - run: dotnet run --no-build --project test/resident/Resident.csproj -c Release -- --check-trends
+      - run: dotnet run --project test/native-overview/NativeOverview.csproj -c Release
       - run: dotnet run --project test/native-cards/NativeCards.csproj -c Release
       - run: dotnet run --project test/native-apps/NativeApps.csproj -c Release
       - run: dotnet build test/native-sessions/NativeSessions.csproj -c Release -warnaserror
@@ -58,7 +60,9 @@ jobs:
           $check = Start-Process -FilePath "$package\XiyuDesk.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
           if (Get-ChildItem -LiteralPath $package -Recurse -File -Filter '*WebView2*') { throw "Browser dependency in package" }
           if ($check.ExitCode -ne 0) { throw "Portable launcher failed ($($check.ExitCode))" }
-          node test/resident/check.mjs --release "$package" --disk --turns 2000 --seconds 3
+          node test/resident/check.mjs --release "$package" --disk --seconds 4 --enforce-commit
+          if ($LASTEXITCODE) { throw 'Packaged native home regression' }
+          node test/resident/check.mjs --release "$package" --disk --turns 2000 --width 3840 --height 2160 --seconds 3 --enforce-commit
           if ($LASTEXITCODE) { throw 'Packaged native session regression' }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/SetupChecks.ps1 -Package $package
           if ($LASTEXITCODE) { throw 'Installation tests failed' }
