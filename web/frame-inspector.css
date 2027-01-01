@@ -72,6 +72,14 @@
   border: none;
   box-shadow: none;
 }
+#desktop.freeboard > .frame-surface[data-rotated] {
+  transform: rotate(var(--frame-angle));
+  transform-origin: center;
+}
+#desktop.freeboard [data-widget][data-rotated]:not(#utility-peek *) {
+  transform: scale(var(--fz, 1)) translate(50%, 50%) rotate(var(--frame-angle))
+    translate(-50%, -50%) !important;
+}
 /* Some components have their own decorative child instead of a root background. */
 #desktop.freeboard #foot #dock[data-face]:not([data-material='auto'])::before,
 #desktop.freeboard #right .graph[data-face][data-material='clear']::before {
@@ -481,6 +489,89 @@ body {
   color: var(--light);
   font-size: 12px;
   text-align: right;
+}
+#frame-inspector .fr-nav {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--edge);
+  background: #020b172b;
+}
+#frame-inspector .fr-nav button {
+  flex: 1;
+  font-size: 12px;
+  min-height: 26px;
+  padding: 3px;
+}
+#frame-inspector .fr-nav button:hover {
+  color: var(--light);
+}
+#frame-inspector .fr-rotation {
+  margin-top: 9px;
+}
+#frame-inspector .fr-rotation [data-turn='0'] {
+  font-size: 12px;
+  width: 43px;
+  margin-left: 2px;
+}
+#frame-inspector .fr-rotation + .fr-track {
+  margin-top: 6px;
+}
+#frame-inspector .fr-rotation + .fr-track :is(span, output) {
+  display: none;
+}
+#frame-inspector .fr-effect {
+  margin-top: 17px;
+  padding-top: 15px;
+  border-top: 1px solid var(--edge);
+}
+#frame-inspector .fr-effect h3 {
+  gap: 5px;
+}
+#frame-inspector .fr-effect [data-native] {
+  font-size: 12px;
+  min-height: 26px;
+}
+#frame-inspector .fr-effect .fr-track output {
+  width: 46px;
+}
+#frame-inspector .fr-colour {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: auto;
+  margin-right: 5px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: #061321a6;
+  gap: 6px;
+}
+#frame-inspector .fr-colour:focus-within {
+  border-color: var(--light);
+}
+#frame-inspector [data-picker] {
+  width: 21px;
+  height: 18px;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+#frame-inspector [data-picker]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+#frame-inspector [data-picker]::-webkit-color-swatch {
+  border: 1px solid #c9e3ff40;
+  border-radius: 5px;
+}
+#frame-inspector [data-hex] {
+  width: 56px;
+  outline: none;
+  color: #ccdbec;
+  font:
+    12px Consolas,
+    monospace;
 }
 #frame-inspector p {
   color: var(--muted);

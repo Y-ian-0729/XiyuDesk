@@ -1,7 +1,8 @@
-import { layoutFields } from './workspace.js'
+import { layoutFields, encodeLook, decodeLook } from './workspace.js'
+import { validSwitches } from './conditions.js'
 
 const idPattern = /^[a-f0-9]{64}$/
-function readLayout(text) {
+export function readLayout(text) {
   if (text === null) return { version: 1, profiles: [null, null, null] }
   if (typeof text !== 'string' || text.length > 262144) throw Error()
   const data = JSON.parse(text)
@@ -9,11 +10,19 @@ function readLayout(text) {
     data?.version !== 1 ||
     !Array.isArray(data.profiles) ||
     data.profiles.length !== 3 ||
-    Object.keys(data).length !== 2
+    Object.keys(data).some(
+      (k) => !['version', 'profiles', 'active', 'looks', 'switches'].includes(k),
+    ) ||
+    ('active' in data && ![0, 1, 2].includes(data.active)) ||
+    ('switches' in data && !validSwitches(data.switches)) ||
+    ('looks' in data &&
+      (!Array.isArray(data.looks) ||
+        data.looks.length !== 3 ||
+        data.looks.some((look) => look !== null && !decodeLook(look))))
   )
     throw Error()
   return {
-    version: 1,
+    ...data,
     profiles: data.profiles.map((value) => {
       if (value === null) return null
       const clean = layoutFields(value)
@@ -23,8 +32,8 @@ function readLayout(text) {
   }
 }
 
-// Only the window's geometry and styling vary by physical display. Other
-// settings and live content keep their existing, single workspace identity.
+// Display files contain page layouts, visual options, rule conditions and active preset only.
+// Shared documents such as notes and project data stay outside this store.
 export function displayWorkspace(base, { request, busy, notify, changed }) {
   let selected = null,
     pending = false,
@@ -33,10 +42,19 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
     disposed = false,
     unreachable = false
   const screens = new Map()
-  const current = () => {
-    const global = base.current(),
-      local = selected?.document.profiles[base.state.active]
-    return local ? { ...global, ...local } : global
+  let epoch = 0,
+    leaderKnown = false
+  const state = new Proxy(base.state, {
+    get(target, key) {
+      if (key === 'active') return selected?.document.active ?? target.active
+      if (key === 'switches' && selected) return selected.document.switches
+      return target[key]
+    },
+  })
+  const current = (index = state.active) => {
+    if (!selected) return base.current(index)
+    const local = selected.document
+    return { ...base.current(index), ...decodeLook(local.looks?.[index]), ...local.profiles[index] }
   }
   function describe() {
     return {
@@ -46,9 +64,19 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         : unreachable
           ? '未能识别当前屏幕'
           : selected
-            ? selected.width + ' × ' + selected.height + ' · 独立保存'
+            ? selected.width +
+              ' × ' +
+              selected.height +
+              (selected.multi
+                ? selected.leader
+                  ? ' · 多屏主窗口'
+                  : ' · 独立工作台'
+                : ' · 独立保存')
             : '此屏幕使用通用布局',
       pending,
+      epoch,
+      multi: selected?.multi === true,
+      leader: leaderKnown,
     }
   }
   async function flush(screen) {
@@ -60,8 +88,13 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         screen.next = null
         try {
           if ((await request('display.save', { id: screen.id, value })) !== true) throw Error()
-        } catch {
-          notify(screen.name + ' 的布局未写入磁盘，请检查保存权限后重新保存。')
+        } catch (error) {
+          notify(
+            screen.name +
+              (error?.message?.includes('其他窗口')
+                ? ' 的布局已被其他窗口更新，请重新加载。'
+                : ' 的布局未写入磁盘，请检查保存权限后重新保存。'),
+          )
         }
       }
     } finally {
@@ -70,29 +103,50 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
   }
   function save(screen, document) {
     const serialized = JSON.stringify(document)
-    if (new TextEncoder().encode(serialized).length > 262144) return false
+    if (new TextEncoder().encode(serialized).length > 262144) {
+      notify('屏幕布局超出 256 KiB，请减少组件或效果后再试。')
+      return false
+    }
     screen.document = document
     screen.next = serialized
     void flush(screen)
     return true
   }
-  function edit(patch) {
-    if (!('frames' in patch || 'forms' in patch)) return base.edit(patch)
-    if (unreachable) {
-      notify('当前屏幕的布局读取失败，已暂停保存。请返回原屏幕或等待读取恢复后再试。')
+  function writable() {
+    if (!unreachable) return true
+    notify('当前屏幕的布局读取失败，已暂停保存。请返回原屏幕或等待读取恢复后再试。')
+    return false
+  }
+  function update(patch) {
+    if (!('active' in patch || 'switches' in patch)) return base.update(patch)
+    if (!writable()) return false
+    if (!selected) return base.update(patch)
+    const { active = state.active, switches, ...shared } = patch
+    if (![0, 1, 2].includes(active) || (switches !== undefined && !validSwitches(switches)))
       return false
-    }
-    if (!selected) return base.edit(patch)
-    const { frames = current().frames, forms = current().forms, ...options } = patch
+    if (Object.keys(shared).length && !base.update(shared)) return false
+    const next = { ...selected.document, active }
+    if (switches !== undefined) next.switches = structuredClone(switches)
+    return save(selected, next)
+  }
+  function edit(patch, index = state.active) {
+    if (!writable()) return false
+    if (!selected) return base.edit(patch, index)
+    const style = { ...current(index), ...patch }
+    const { frames, forms } = style
     const pair = layoutFields({ frames, forms })
-    if (!pair) {
+    const look = encodeLook(style)
+    if (!pair || !look) {
       notify('布局数据有误，已保留原有设置。')
       return false
     }
-    const profiles = selected.document.profiles.slice()
-    profiles[base.state.active] = pair
-    if (Object.keys(options).length && !base.edit(options)) return false
-    return save(selected, { version: 1, profiles })
+    const next = { ...selected.document, profiles: selected.document.profiles.slice() }
+    if ('frames' in patch || 'forms' in patch) next.profiles[index] = pair
+    if (Object.keys(patch).some((k) => k !== 'frames' && k !== 'forms')) {
+      next.looks = next.looks?.slice() ?? [null, null, null]
+      next.looks[index] = look
+    }
+    return save(selected, next)
   }
   function removeDisplayWidget(id) {
     for (const screen of screens.values()) {
@@ -108,7 +162,7 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         }
         return layoutFields(next)
       })
-      if (dirty) save(screen, { version: 1, profiles })
+      if (dirty) save(screen, { ...screen.document, profiles })
     }
   }
   function indicator() {
@@ -128,11 +182,18 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         !Number.isInteger(display.height))
     )
       throw Error()
+    const multi = display?.multi === true,
+      leader = display?.leader !== false
+    leaderKnown = leader
+    if (multi || selected?.multi)
+      for (const id of screens.keys()) if (id !== selected?.id) screens.delete(id)
     if (display?.id === selected?.id) {
       unreachable = false
       if (selected)
         Object.assign(selected, {
           name: display.name,
+          multi,
+          leader,
           width: display.width,
           height: display.height,
         })
@@ -159,7 +220,13 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         next = { id: display.id, document: content }
         screens.set(display.id, next)
       }
-      Object.assign(next, { name: display.name, width: display.width, height: display.height })
+      Object.assign(next, {
+        name: display.name,
+        multi,
+        leader,
+        width: display.width,
+        height: display.height,
+      })
     }
     if (disposed) return
     if (busy()) {
@@ -168,7 +235,9 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
       return
     }
     unreachable = false
+    if (multi || selected?.multi) screens.delete(selected?.id)
     selected = next
+    epoch++
     pending = false
     changed(describe())
   }
@@ -199,7 +268,22 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
     clearTimeout(timer)
     if (!disposed) timer = setTimeout(checkDisplay, 160)
   }
+  function message({ data }) {
+    if (data?.type === 'xiyu.displays') schedule()
+    if (data?.type !== 'xiyu.updated') return
+    if (data.method === 'display.save') {
+      if (data.id !== selected?.id) screens.delete(data.id)
+      return
+    }
+    if (
+      selected?.multi &&
+      ['studio.save', 'widgets.save', 'personal.save', 'market.save'].includes(data.method)
+    ) {
+      notify('其他屏幕已修改共用内容。请先保存本屏布局，再从托盘重新加载以查看最新内容。')
+    }
+  }
   function start() {
+    window.chrome?.webview?.addEventListener('message', message)
     for (const event of ['resize', 'focus', 'visibilitychange'])
       window.addEventListener(event, schedule)
     poll = setInterval(() => {
@@ -209,6 +293,7 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
   }
   function dispose() {
     disposed = true
+    window.chrome?.webview?.removeEventListener?.('message', message)
     clearTimeout(timer)
     clearInterval(poll)
     for (const event of ['resize', 'focus', 'visibilitychange'])
@@ -216,6 +301,8 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
   }
   return {
     ...base,
+    state,
+    update,
     edit,
     current,
     describe,

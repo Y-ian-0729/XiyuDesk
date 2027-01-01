@@ -22,7 +22,7 @@ internal sealed class DesktopLayer
     private const uint Hide = 0x0080;
     private static readonly nint Top = 0;
     private readonly nint window, view;
-    private readonly string? monitor;
+    private string? monitor;
     private readonly uint originalStyle;
     private readonly Rect originalBounds;
     private Rectangle lastArea;
@@ -51,11 +51,12 @@ internal sealed class DesktopLayer
         var screen = Screen.FromHandle(window);
         if (restoreDisplay != null)
         {
-            var matches = Screen.AllScreens.Where(s => DisplayKey(s) == restoreDisplay).ToArray();
+            var matches = Screen.AllScreens.Where(s => string.Equals(DisplayKey(s, unique: true), restoreDisplay,
+                StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length != 1) throw new Win32Exception("上次固定的显示器不可用。");
             screen = matches[0];
         }
-        var key = DisplayKey(screen);
+        var key = DisplayKey(screen, unique: true);
         var layer = AttachTo(window, view, screen.WorkingArea, screen.DeviceName);
         layer.DisplayId = key;
         return layer;
@@ -76,6 +77,14 @@ internal sealed class DesktopLayer
             if (EnumDisplayDevicesW(screen.DeviceName, 1, ref other, 1)) return null;
         }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(device.Id.ToUpperInvariant())));
+    }
+
+    internal static DisplayLayouts.Target[] Connected()
+    {
+        var screens = Screen.AllScreens;
+        return DisplayLayouts.Targets(screens.Select(s => new DisplayLayouts.Candidate(
+                s.DeviceName, DisplayKey(s, unique: true), s.Bounds.Size, s.Primary)).ToArray(),
+            screens.Select(s => s.WorkingArea).ToArray());
     }
 
     internal static DisplayLayouts.Info? CurrentDisplay(nint window, DesktopLayer? pinned)
@@ -135,8 +144,14 @@ internal sealed class DesktopLayer
         // changing the target screen's work area. Retain the selected monitor.
         if (monitor == null) { Refresh(lastArea); return; }
         var screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == monitor);
-        if (screen == null || (DisplayId != null && DisplayKey(screen) != DisplayId))
-            throw new Win32Exception("目标显示器已断开或更换。");
+        if (screen == null || (DisplayId != null && DisplayKey(screen, unique: true) != DisplayId))
+        {
+            var matches = DisplayId == null ? [] :
+                Screen.AllScreens.Where(s => DisplayKey(s, unique: true) == DisplayId).ToArray();
+            if (matches.Length != 1) throw new Win32Exception("目标显示器已断开或更换。");
+            screen = matches[0];
+            monitor = screen.DeviceName;
+        }
         if (FindDesktopView() != view ||
             !AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(view), GetWindowDpiAwarenessContext(window)))
             throw new Win32Exception("桌面视图或 DPI 模式已变化。");
@@ -155,7 +170,15 @@ internal sealed class DesktopLayer
         {
             // Explorer may recreate its icon list after a display change.
             var icons = FindWindowExW(view, 0, "SysListView32", null);
-            if (icons != 0 && GetTopWindow(view) == icons) Place(area, NoMoveOrSize);
+            // A sibling workbench may already have been raised above the
+            // icon list. Test this window's relative position, not just HWND_TOP.
+            if (icons != 0)
+            {
+                const uint previous = 3;
+                var sibling = window;
+                for (var i = 0; i < 128 && (sibling = GetWindow(sibling, previous)) != 0; i++)
+                    if (sibling == icons) { Place(area, NoMoveOrSize); break; }
+            }
         }
     }
 
@@ -262,7 +285,7 @@ internal sealed class DesktopLayer
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SetWindowLongW(nint window, int index, uint style);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetParent(nint window, nint parent);
     [DllImport("user32.dll")] private static extern nint GetParent(nint window);
-    [DllImport("user32.dll")] private static extern nint GetTopWindow(nint window);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

@@ -88,6 +88,30 @@ internal static class LayerChecks
                 layer.Restore();
                 Check(GetParent(surface) == 0 && Bounds(surface) == initial, "recover orphaned window");
             }
+            // Two simultaneous interactive clients share one private view.
+            // Neither this view nor the icon proxy belongs to the shell.
+            var second = Create(0, Frame, new(-7900, -6150, 680, 480));
+            try
+            {
+                var left = new Rectangle(-6600, -4700, 700, 760);
+                var right = new Rectangle(-5900, -4700, 700, 760);
+                var one = DesktopLayer.AttachTo(surface, view, left);
+                var two = DesktopLayer.AttachTo(second, view, right);
+                Check(Bounds(surface) == left && Bounds(second) == right, "two distinct attached work areas");
+                Check(At(view, 70, 400) == surface && At(view, 1070, 400) == second, "both receive clicks");
+                two.SetPaused(true);
+                Check(At(view, 70, 400) == surface && At(view, 1070, 400) == icons, "pause second only");
+                two.SetPaused(false);
+                one.SetPaused(true);
+                Check(At(view, 70, 400) == icons && At(view, 1070, 400) == second, "pause first only");
+                one.Restore();
+                Check(GetParent(surface) == 0 && GetParent(second) == view, "restore first only");
+                two.Refresh(left);
+                Check(Bounds(second) == left && At(view, 70, 400) == second, "remaining display changed origin");
+                two.Restore();
+                Check(GetParent(second) == 0 && GetTopWindow(view) == icons, "no orphaned clients");
+            }
+            finally { DestroyWindow(second); }
             Console.WriteLine($"Passed {count} interactive desktop checks.");
         }
         finally

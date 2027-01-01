@@ -1,0 +1,226 @@
+{
+  "format": "xiyu-theme",
+  "version": 1,
+  "name": "潮汐矩阵",
+  "author": "汐屿桌面",
+  "description": "日历和待办构成子组，与便签共同组成下层工作区。专注计时期间自动隐藏便签。",
+  "profile": {
+    "palette": "tide",
+    "scene": "planet",
+    "shade": 0,
+    "layout": "overview",
+    "compact": false,
+    "player": true,
+    "timer": true,
+    "cost": true,
+    "dockSize": "normal",
+    "dense": false,
+    "largeText": false,
+    "period": "day",
+    "chart": "line",
+    "order": "state",
+    "opening": "last",
+    "frames": {
+      "home": {
+        "usage": [
+          2088,
+          1080,
+          4863,
+          4260
+        ],
+        "dial": [
+          7075,
+          1080,
+          2663,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      },
+      "live": {
+        "usage": [
+          2088,
+          1080,
+          4012,
+          4260
+        ],
+        "dial": [
+          6260,
+          1080,
+          3478,
+          4260
+        ],
+        "cards": 0,
+        "calendar": [
+          2088,
+          5580,
+          2000,
+          3200
+        ],
+        "tasks": [
+          4225,
+          5580,
+          2650,
+          3200
+        ],
+        "notes": [
+          7025,
+          5580,
+          2713,
+          3200
+        ]
+      }
+    },
+    "forms": {
+      "home": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000,
+          "material": "mist",
+          "opacity": 96,
+          "group": 1,
+          "parents": [
+            2
+          ],
+          "rotate": -5,
+          "stroke": 2,
+          "strokeColor": "#78eee4",
+          "shadow": 42,
+          "shadowColor": "#26bcd7",
+          "blur": 28,
+          "offsetX": 0,
+          "offsetY": 2
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass",
+          "opacity": 95,
+          "group": 1,
+          "parents": [
+            2
+          ],
+          "stroke": 1,
+          "strokeColor": "#389492",
+          "shadow": 42,
+          "blur": 20,
+          "offsetY": 10,
+          "shadowColor": "#00111f"
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9,
+          "material": "solid",
+          "opacity": 92,
+          "zoom": 86,
+          "group": 2,
+          "stroke": 1,
+          "strokeColor": "#548ba6",
+          "visibleWhen": "quiet"
+        },
+        "dial": {
+          "shape": "circle",
+          "material": "glass",
+          "opacity": 96,
+          "shadow": 44,
+          "blur": 46,
+          "shadowColor": "#248fc7",
+          "offsetY": 0,
+          "strokeColor": "#488098",
+          "stroke": 1
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7,
+          "material": "ink",
+          "opacity": 94,
+          "locked": true
+        }
+      },
+      "live": {
+        "calendar": {
+          "shape": "round",
+          "ratio": 10000,
+          "material": "mist",
+          "opacity": 96,
+          "group": 1,
+          "parents": [
+            2
+          ],
+          "rotate": -5,
+          "stroke": 2,
+          "strokeColor": "#78eee4",
+          "shadow": 42,
+          "shadowColor": "#26bcd7",
+          "blur": 28,
+          "offsetX": 0,
+          "offsetY": 2
+        },
+        "tasks": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass",
+          "opacity": 95,
+          "group": 1,
+          "parents": [
+            2
+          ],
+          "stroke": 1,
+          "strokeColor": "#389492",
+          "shadow": 42,
+          "blur": 20,
+          "offsetY": 10,
+          "shadowColor": "#00111f"
+        },
+        "notes": {
+          "shape": "custom",
+          "radius": 9,
+          "material": "solid",
+          "opacity": 92,
+          "zoom": 86,
+          "group": 2,
+          "stroke": 1,
+          "strokeColor": "#548ba6",
+          "visibleWhen": "quiet"
+        },
+        "dial": {
+          "shape": "round",
+          "fit": "flow",
+          "material": "glass",
+          "shadow": 44,
+          "blur": 46,
+          "shadowColor": "#248fc7",
+          "offsetY": 0,
+          "strokeColor": "#488098",
+          "stroke": 1
+        },
+        "usage": {
+          "shape": "custom",
+          "radius": 7,
+          "material": "ink",
+          "opacity": 94,
+          "locked": true
+        }
+      }
+    }
+  },
+  "extensions": {},
+  "wallpaper": null
+}

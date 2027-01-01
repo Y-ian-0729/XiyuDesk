@@ -27,7 +27,7 @@ internal sealed partial class Workbench
         recoverOnLaunch = recover;
         wakeTimer.Tick += (_, _) =>
         {
-            if (instance.WakeRequested() && Enabled && !closing) RestoreWindow();
+            if (instance.WakeRequested() && Enabled && !closing) AccessibleWindow().RestoreWindow();
         };
         wakeTimer.Start();
         if (ticket == null || !Environment.UserInteractive) return;
@@ -45,6 +45,7 @@ internal sealed partial class Workbench
         {
             Warn("未读取固定偏好", "将使用普通窗口。可通过托盘重新设置。");
         }
+        if (!recover) ConfigureScreens();
         try
         {
             startup = LoginStartup.Installed(local);
@@ -110,13 +111,23 @@ internal sealed partial class Workbench
     private void Warn(string title, string detail)
     {
         if (IsDisposed || Disposing || closing) return;
-        try { tray.ShowBalloonTip(5000, title, detail, ToolTipIcon.Warning); }
+        try { OwnerWindow.tray.ShowBalloonTip(5000, title, detail, ToolTipIcon.Warning); }
         catch (Win32Exception) { Text = title; }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
+        if (!e.Cancel && e.CloseReason == CloseReason.UserClosing &&
+            bound != null && !quitting && !OwnerWindow.quitting && !DesktopWindowLost)
+        {
+            // Closing an individual workspace must not discard its draft or
+            // stop the local server that is serving the other screens.
+            e.Cancel = true;
+            if (layer == null) Hide();
+            else if (!layer.Paused) ToggleIcons();
+            Warn("已隐藏当前工作台", "可从托盘的「多屏工作台」找回窗口。使用「退出汐屿」关闭所有窗口。");
+        }
         closing = !e.Cancel;
     }
 

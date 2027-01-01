@@ -167,7 +167,8 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   }
   const engine = createAutomation({
     items,
-    rules: () => (store.state.paused ? [] : store.state.rules),
+    rules: () =>
+      store.state.paused || prefs.describe?.().leader === false ? [] : store.state.rules,
     run(rule, event) {
       const job = queued.then(() => perform(rule, event))
       queued = job.catch(() => {})

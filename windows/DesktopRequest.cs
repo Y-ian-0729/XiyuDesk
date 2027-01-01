@@ -11,6 +11,17 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
     internal string? ChosenFolder { get; init; }
     // Populated by the host on the UI thread, never by the WebView.
     internal DisplayLayouts.Info? Display { get; init; }
+    internal PageRevision? Page { get; init; }
+    internal string? BoundDisplay { get; init; }
+
+    // Only document metadata may cross windows. In particular, don't send
+    // the serialized values, any session token or a local path.
+    internal string? Notification() => !Method.EndsWith(".save", StringComparison.Ordinal) ? null : Method switch
+    {
+        "personal.save" => JsonSerializer.Serialize(new { type = "xiyu.updated", method = Method, kind = Params.GetProperty("kind").GetString() }),
+        "display.save" => JsonSerializer.Serialize(new { type = "xiyu.updated", method = Method, id = Params.GetProperty("id").GetString() }),
+        _ => JsonSerializer.Serialize(new { type = "xiyu.updated", method = Method })
+    };
 
     public static bool Token(string? token) => DockLayout.IsApp(token);
 

@@ -75,9 +75,34 @@ internal sealed record WindowPreference(bool Remember = false, string? Display =
     public bool Valid() => Display == null || (Remember && Display.Length == 64 && Display.All(char.IsAsciiHexDigit));
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record ScreenPreference(int Version, bool Enabled, string? Anchor, string[] Pins)
+{
+    internal static ScreenPreference Off => new(1, false, null, []);
+    internal bool Valid() => Version == 1 &&
+        (Anchor == null ? !Enabled : DisplayLayouts.ValidId(Anchor)) &&
+        Pins is { Length: <= 64 } && Pins.All(DisplayLayouts.ValidId) && Pins.Distinct().Count() == Pins.Length;
+
+    internal static ScreenPreference Parse(byte[] bytes)
+    {
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 3 });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.EnumerateObject().Count() != 4)
+            throw new InvalidDataException();
+        var value = doc.RootElement.Deserialize<ScreenPreference>();
+        return value?.Valid() == true ? value : throw new InvalidDataException();
+    }
+
+    internal ScreenPreference Pin(string id, bool enabled) => this with
+    {
+        Pins = enabled ? Pins.Append(id).Distinct().ToArray() : Pins.Where(key => key != id).ToArray()
+    };
+}
+
 internal sealed class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
+    private readonly string screens = Path.Combine(directory, "multiscreen-v1.json");
+    private const int ScreenLimit = 8192;
     private readonly string background = Path.Combine(directory, "background-v1.json");
     private readonly string workspace = Path.Combine(directory, "workspace-v1.json");
     private readonly string layout = Path.Combine(directory, "workspace-v2.json");
@@ -115,6 +140,20 @@ internal sealed class WindowSettings(string directory)
     {
         if (!value.Valid()) throw new InvalidDataException();
         SaveFile(path, JsonSerializer.SerializeToUtf8Bytes(value));
+    }
+
+    private static bool WellFormedScreens(byte[] data) => ScreenPreference.Parse(data).Valid();
+
+    internal ScreenPreference LoadScreens()
+    {
+        var json = ReadDocument(screens, ScreenLimit, validate: WellFormedScreens);
+        return json == null ? ScreenPreference.Off : ScreenPreference.Parse(Utf8.GetBytes(json));
+    }
+
+    internal void SaveScreens(ScreenPreference value)
+    {
+        if (!value.Valid()) throw new InvalidDataException();
+        SaveDocument(screens, JsonSerializer.SerializeToUtf8Bytes(value), ScreenLimit, validate: WellFormedScreens);
     }
 
     public static string? BackgroundMode(JsonElement args)

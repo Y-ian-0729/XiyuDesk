@@ -101,18 +101,88 @@ export function alignBox(box, W, position, margin = 0) {
     h,
   ]
 }
+// Absence follows the material's own rim and elevation. Zero explicitly hides them.
+export const finishDefaults = Object.freeze({
+  material: 'auto',
+  opacity: 100,
+  stroke: null,
+  strokeColor: '#72eadb',
+  shadow: null,
+  shadowColor: '#06101e',
+  blur: 28,
+  offsetX: 0,
+  offsetY: 10,
+})
+
+export function applyFinish(node, model) {
+  const { style } = node
+  node.toggleAttribute('data-rotated', !!model.rotate)
+  if (model.rotate) style.setProperty('--frame-angle', model.rotate + 'deg')
+  else style.removeProperty('--frame-angle')
+  if (!node.hasAttribute('data-surface')) return
+  Object.assign(style, finishEffects(model))
+}
+
+// Miniatures and live components share the same accent colours and alpha.
+// The miniatures derive pixel distances from their own container height.
+export function finishEffects(model, unit = (n) => n + 'px') {
+  const { stroke, shadow, blur, offsetX, offsetY } = model
+  const colour = (key) => (/^#[\da-f]{6}$/i.test(model[key]) ? model[key] : finishDefaults[key])
+  const alpha = Math.round((shadow * 255) / 100)
+    .toString(16)
+    .padStart(2, '0')
+  return {
+    border:
+      stroke == null
+        ? ''
+        : stroke === 0
+          ? 'none'
+          : unit(stroke) + ' solid ' + colour('strokeColor'),
+    boxShadow:
+      shadow == null
+        ? ''
+        : shadow === 0
+          ? 'none'
+          : [unit(offsetX), unit(offsetY), unit(blur), colour('shadowColor') + alpha].join(' '),
+  }
+}
+
+// Keep the allocated slot stable while controls and backing rotate together.
+// Smoothly exchange its dimensions over a quarter turn so even long bars can
+// use the full frame at ±90°. A circle needs no extra space at any angle.
+export function rotatedBox(box, angle, circle) {
+  if (angle % 180 === 0 || circle) return box
+  const [x, y, w, h] = box
+  if (Math.abs(angle) === 90) return [x + (w - h) / 2, y + (h - w) / 2, h, w]
+  const a = (angle * Math.PI) / 180
+  const c = Math.abs(Math.cos(a)),
+    s = Math.abs(Math.sin(a))
+  const width = w * c * c + h * s * s,
+    height = h * c * c + w * s * s
+  const limit = Math.min(w / (width * c + height * s), h / (height * c + width * s))
+  const u = width * limit,
+    v = height * limit
+  return [x + (w - u) / 2, y + (h - v) / 2, u, v]
+}
+
 // A rounded shell has an inscribed rectangular safe area. Keep the original
 // component (including all inputs) intact and centred inside it. No mask may
 // cut off a control, no wrapper may change its event or container ancestry.
 export function presentation(item, box, form = {}) {
-  const [x, y, w, h] = box
-  const { shape = 'auto', fit = 'auto', zoom = 100, material = 'auto', opacity = 100 } = form
+  const { shape = 'auto', fit = 'auto', zoom = 100, rotate = 0 } = form
+  const { material, opacity, stroke, strokeColor, shadow, shadowColor, blur, offsetX, offsetY } = {
+    ...finishDefaults,
+    ...form,
+  }
+  const faceBox = rotatedBox(box, rotate, shape === 'circle')
+  const [x, y, w, h] = faceBox
   const radius =
     Math.min(w, h) *
     { auto: 0, square: 0, round: 0.116, pill: 0.5, circle: 0.5, custom: (form.radius ?? 0) / 100 }[
       shape
     ]
-  const pad = radius * (1 - Math.SQRT1_2)
+  const rim = Math.min(stroke ?? 0, Math.min(w, h) * 0.24)
+  const pad = rim + Math.max(0, radius - rim) * (1 - Math.SQRT1_2)
   const iw = w - 2 * pad,
     ih = h - 2 * pad
   const { mw, mh, cap } = item
@@ -132,7 +202,21 @@ export function presentation(item, box, form = {}) {
     format: w / h >= 1.65 ? 'wide' : w / h <= 0.92 ? 'tall' : 'balanced',
     material,
     opacity: clamp(opacity, 10, 100) / 100,
-    surface: shape !== 'auto' || fit === 'contain' || material !== 'auto',
+    faceBox,
+    rotate,
+    stroke: stroke === null ? null : rim,
+    strokeColor,
+    shadow,
+    shadowColor,
+    blur,
+    offsetX,
+    offsetY,
+    surface:
+      shape !== 'auto' ||
+      fit === 'contain' ||
+      material !== 'auto' ||
+      stroke !== null ||
+      shadow !== null,
     rect: [x + (w - width) / 2, y + (h - height) / 2, width / z, height / z],
   }
 }

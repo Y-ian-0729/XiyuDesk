@@ -1,4 +1,5 @@
 import { aspect, dragBox, squareOnly } from './frame-geometry.js'
+import { unitKey } from './layers.js'
 
 const EPS = 1e-7
 const alignments = {
@@ -119,6 +120,7 @@ export function transformSelection({
   items = [],
   W,
   primary,
+  scope,
   action,
   dx = 0,
   dy = 0,
@@ -152,14 +154,13 @@ export function transformSelection({
         item.minH <= 0)
     )
       return fail('无法读取所选组件的尺寸限制。')
-    const key = forms[id]?.group || id
+    const key = unitKey(forms[id], scope) ?? id
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(id)
   }
   if (
     Object.keys(boxes).some(
-      (id) =>
-        boxes[id] && forms[id]?.group && groups.has(forms[id].group) && !selected.includes(id),
+      (id) => boxes[id] && groups.has(unitKey(forms[id], scope)) && !selected.includes(id),
     )
   )
     return fail('请先选中整个组合。')
@@ -207,4 +208,111 @@ export function transformSelection({
     next[id] = clean
   }
   return { boxes: next }
+}
+
+// Freeze only the other units at pointer-down. Alignment uses the active
+// nesting level, and never compares a moving group to its own children.
+export function guideTargets(ids, boxes, forms, scope) {
+  const omit = new Set(ids),
+    groups = new Map()
+  for (const [id, box] of Object.entries(boxes)) {
+    if (!box || omit.has(id)) continue
+    const unit = unitKey(forms[id], scope) ?? id
+    if (!groups.has(unit)) groups.set(unit, [])
+    groups.get(unit).push(id)
+  }
+  const units = Array.from(groups.values(), (ids) => selectionBounds(ids, boxes))
+  return [0, 1].map((axis) =>
+    units.map((r) => ({
+      from: r[axis],
+      to: r[axis] + r[axis + 2],
+      start: r[1 - axis],
+      end: r[1 - axis] + r[3 - axis],
+    })),
+  )
+}
+
+// Use actual, edge-to-edge whitespace, not centre distances. Only neighbours
+// in the same row/column participate. Centre a card between two neighbours,
+// or repeat an existing gap at either end of a row.
+export function snapAxis(targets, axis, limit, rect, edge, dx, dy, tolerance = 6) {
+  const moving = !edge
+  const low = edge.includes(axis ? 'n' : 'w'),
+    high = edge.includes(axis ? 's' : 'e')
+  if (!moving && !low && !high) return null
+  const delta = axis ? dy : dx
+  const from = rect[axis] + (moving || low ? delta : 0),
+    to = rect[axis] + rect[axis + 2] + (moving || high ? delta : 0)
+  const start = rect[1 - axis] + (moving ? (axis ? dx : dy) : 0),
+    end = start + rect[3 - axis]
+  const shared = (a, b, c, d) => Math.min(b, d) - Math.max(a, c) > Math.min(b - a, d - c) * 0.2
+  const axisNames = axis ? ['顶边', '水平中线', '底边'] : ['左边', '垂直中线', '右边']
+  const span = to - from
+  let best = null
+  function offer(at, anchor, kind, label, priority = 0, segments = []) {
+    const offset = at - (from + anchor * span),
+      distance = Math.abs(offset)
+    if (
+      distance > tolerance ||
+      from + (moving || low ? offset : 0) < -EPS ||
+      to + (moving || high ? offset : 0) > limit + EPS
+    )
+      return
+    const score = distance - priority
+    if (!best || score < best.score) best = { at, anchor, kind, label, offset, score, segments }
+  }
+  const before = [],
+    after = []
+  const anchors = moving ? [0, 0.5, 1] : low ? [0] : [1]
+  for (const anchor of anchors)
+    offer(anchor * limit, anchor, 'canvas', '画布' + axisNames[anchor * 2], 1)
+  for (const target of targets) {
+    const { from: a, to: b, start: c, end: d } = target
+    const aligned = shared(start, end, c, d)
+    if (aligned) {
+      if (b <= from + tolerance) before.push(target)
+      if (a >= to - tolerance) after.push(target)
+    }
+    for (const k of anchors) {
+      offer(a + (b - a) * k, k, 'align', axisNames[k * 2] + '对齐', aligned ? 0.5 : 0)
+      if (k === 0.5) continue
+      offer(k ? a : b, k, 'adjacent', '边缘对齐')
+      if (aligned) offer(k ? a - 12 : b + 12, k, 'gutter', '间距 12')
+      if (!moving)
+        offer(
+          k ? from + (b - a) : to - (b - a),
+          k,
+          'size',
+          (axis ? '同高 ' : '同宽 ') + Math.round(b - a),
+          0.8,
+        )
+    }
+  }
+  if (moving) {
+    before.sort((a, b) => b.to - a.to)
+    after.sort((a, b) => a.from - b.from)
+    const [l, ll] = before,
+      [r, rr] = after
+    const equal = (a, b, at, gap, first, second) => {
+      if (gap < 1 || Math.abs(at - from) > tolerance) return
+      const lo = Math.max(start, a.start, b.start),
+        hi = Math.min(end, a.end, b.end)
+      if (hi <= lo) return
+      const marks = [first, second].map((x) => ({ from: x, to: x + gap, cross: (lo + hi) / 2 }))
+      offer(at, 0, 'equal', '等距 ' + Math.round(gap), 2, marks)
+    }
+    if (l && r) {
+      const gap = (r.from - l.to - span) / 2
+      equal(l, r, l.to + gap, gap, l.to, r.from - gap)
+    }
+    if (l && ll) {
+      const gap = l.from - ll.to
+      equal(l, ll, l.to + gap, gap, ll.to, l.to)
+    }
+    if (r && rr) {
+      const gap = rr.from - r.to
+      equal(r, rr, r.from - gap - span, gap, r.from - gap, r.to)
+    }
+  }
+  return best
 }

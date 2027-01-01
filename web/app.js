@@ -1,6 +1,7 @@
 import { paintTranslation, stopTranslation } from './tutor.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
 import { openMarket, clearThemeUndo } from './market.js'
+import { sceneWorkspace } from './scenes.js'
 import { displayWorkspace } from './display-layout.js'
 import { market } from './market-store.js'
 import { createStudio } from './studio.js'
@@ -1722,7 +1723,7 @@ function applyPreferences() {
   backdrop.footer()
 }
 function switchPreset(active) {
-  prefs.update({ active })
+  if (!prefs.update({ active })) return
   applyPreferences()
   notify('已切换到「' + slots[active] + '」')
 }
@@ -1812,6 +1813,16 @@ function commandMenu() {
   )
   for (const item of canvas.utilities())
     add('打开' + item.name, item.glyph, '组件速览', () => canvas.peek.open(item.id), item.desc)
+  add(
+    '动态布局',
+    'sliders',
+    '按时间、项目状态或屏幕比例切换方案',
+    () => {
+      act('settings')
+      document.querySelector('[data-studio-tab=scenes]')?.click()
+    },
+    '场景 切换 规则 多屏',
+  )
   add('个性化', 'sliders', '外观、布局与组件偏好', () => act('settings'), '设置 主题 颜色')
   add('应用库', 'home', '固定、移动和管理 Dock 应用', () => desktopTools.launch('0'))
   add('整理桌面', 'model', '查看分类与整理预览', () => desktopTools.launch('7'))
@@ -1917,13 +1928,43 @@ async function startWorkspace() {
       changed: ({ name }) => {
         if (!canvas) return
         clearThemeUndo()
-        canvas.refresh()
+        prefs.resetScreen?.()
+        applyPreferences()
         notify('已切换到' + name + '的布局')
       },
     })
     await prefs.checkDisplay()
     prefs.start()
   }
+  prefs = sceneWorkspace(prefs, {
+    context: () => {
+      const now = new Date(),
+        clock = prefs.state.clock
+      const has = (state) =>
+        projects.some((project) => (controlBadge(project) ?? project).state === state)
+      return {
+        now,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        focus: clock?.phase === 'focus' && clock.until > now.getTime(),
+        running: has(1),
+        waiting: has(0) || pendingReviews().length > 0,
+      }
+    },
+    busy: () =>
+      !!(
+        canvas?.editing ||
+        composing ||
+        document.querySelector('dialog[open],#pop > *') ||
+        document.body.classList.contains('watching') ||
+        document.activeElement?.matches('input,textarea,[contenteditable=true]')
+      ),
+    apply: () => {
+      clearThemeUndo()
+      applyPreferences()
+    },
+    notify,
+  })
   await market.ready()
   focusTimer = createFocus({
     icon,
@@ -1952,6 +1993,7 @@ async function startWorkspace() {
     footer: backdrop.footer,
     insertDraft,
     software: studio.software,
+    visibility: prefs.visibility,
   })
   studio.start()
   void restorePhotos(prefs, notify)
@@ -1961,6 +2003,7 @@ async function startWorkspace() {
   if (prefs.current().compact) rail(true)
   dock()
   root.inert = false
+  prefs.startScenes()
   void desktopTools.start()
 }
 void startWorkspace()

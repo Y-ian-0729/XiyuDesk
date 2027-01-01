@@ -1,5 +1,6 @@
 import { palettes, presets, slots, shareCode, readCode, shareLimit } from './workspace.js'
 import { mediaStore } from './media.js'
+import { scenePanel } from './scenes.js'
 
 // Photo files live in their own per-profile media slots. They never become
 // part of the JSON preferences or the appearance code. Only the visible slot
@@ -294,11 +295,12 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
   pane.addEventListener('photo-state', reflectPhoto)
   function paint(focusTarget) {
     const previous = pane.querySelector('.studioPage')?.scrollTop || 0
-    pane.innerHTML = `<div class="studioSlots">${slots.map((name, i) => `<button data-slot="${i}" title="Ctrl + Alt + ${i + 1}" aria-pressed="${prefs.state.active === i}"><i style="background:${palettes[prefs.state.profiles[i].palette][1]}"></i>${name}</button>`).join('')}</div>
+    pane.innerHTML = `<div class="studioSlots">${slots.map((name, i) => `<button data-slot="${i}" title="Ctrl + Alt + ${i + 1}" aria-pressed="${prefs.state.active === i}"><i style="background:${palettes[prefs.current(i).palette][1]}"></i>${name}</button>`).join('')}</div>
       <p class="slotHint">每套方案独立保存 · Ctrl + Alt + 1 / 2 / 3 切换</p>
       <nav class="row">${[
         ['look', '外观布局'],
         ['tools', '组件与习惯'],
+        ['scenes', '动态布局'],
         ['code', '分享方案'],
       ]
         .map(
@@ -306,9 +308,10 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
             `<button data-studio-tab="${key}" aria-pressed="${key === page}">${label}</button>`,
         )
         .join('')}</nav>
-      <div class="studioPage">${page === 'look' ? look() : page === 'tools' ? options() : transfer()}</div>
+      <div class="studioPage">${page === 'look' ? look() : page === 'tools' ? options() : page === 'scenes' ? '<div id="scene-settings"></div>' : transfer()}</div>
       <div class="row sb studioEnd"><button id="restoreProfile" class="row">${icon('reset', 17)}重置当前方案</button><button class="btn cta" data-act="close">完成</button></div>`
     if (page === 'look') reflectPhoto()
+    if (page === 'scenes') scenePanel(pane.querySelector('#scene-settings'), prefs, notify)
     if (page === 'code') {
       pane.querySelector('#shareOut').value = shareCode(prefs.current())
       pane.querySelector('#undoStyle').disabled = !imports.has(prefs.state.active)

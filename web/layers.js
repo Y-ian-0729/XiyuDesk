@@ -28,10 +28,97 @@ export function reordered(order, ids, action, target) {
     if (keep(next[i]) && !keep(next[i + dir])) [next[i], next[i + dir]] = [next[i + dir], next[i]]
   return next
 }
-export function expandGroups(ids, order, forms) {
-  const groups = new Set(ids.map((id) => forms[id]?.group).filter(Boolean))
+// Paths run from the innermost group to the root. Old one-level groups
+// remain unchanged on disk. Identifiers are local to a single page.
+export const groupPath = (form) => (form?.group ? [form.group, ...(form.parents ?? [])] : [])
+export const inScope = (form, scope) => !scope || groupPath(form).includes(scope)
+export function unitKey(form, scope) {
+  if (!scope) return form?.parents?.at(-1) ?? form?.group
+  const path = groupPath(form)
+  const i = path.indexOf(scope)
+  return i < 0 ? path.at(-1) : path[i - 1]
+}
+export function expandGroups(ids, order, forms, scope) {
+  const groups = new Set(ids.map((id) => unitKey(forms[id], scope)).filter(Boolean))
   const pick = new Set(ids)
-  return order.filter((id) => pick.has(id) || groups.has(forms[id]?.group))
+  return order.filter((id) => pick.has(id) || groups.has(unitKey(forms[id], scope)))
+}
+function writePath(forms, id, [group, ...parents]) {
+  const form = { ...forms[id] }
+  if (group) form.group = group
+  else delete form.group
+  if (parents.length) form.parents = parents
+  else delete form.parents
+  if (Object.keys(form).length) forms[id] = form
+  else delete forms[id]
+}
+// Every group must have a single parent, and at least two direct children.
+// Removing local widgets during export can leave multiple nested singletons.
+// Flatten only those wrappers and preserve valid subgroups and style fields.
+export function cleanGroups(forms) {
+  const children = new Map(),
+    parent = new Map()
+  let valid = true
+  for (const [id, form] of Object.entries(forms)) {
+    if (form.parents && (!form.group || !Array.isArray(form.parents) || !form.parents.length)) {
+      valid = false
+      break
+    }
+    const path = groupPath(form)
+    if (path.length > 8 || new Set(path).size !== path.length) valid = false
+    path.forEach((group, i) => {
+      const p = path[i + 1]
+      if (parent.has(group) && parent.get(group) !== p) valid = false
+      parent.set(group, p)
+      if (!children.has(group)) children.set(group, new Set())
+      children.get(group).add(i ? path[i - 1] : id)
+    })
+  }
+  for (const [id, form] of Object.entries(forms)) {
+    if (form.group || form.parents)
+      writePath(forms, id, valid ? groupPath(form).filter((g) => children.get(g).size > 1) : [])
+  }
+  return valid
+}
+export function changeGroup(forms, ids, scope, ungroup = false) {
+  const key = (id) => unitKey(forms[id], scope)
+  const selected = new Set(ids.map((id) => key(id) ?? id))
+  if (ids.some((id) => !inScope(forms[id], scope))) return { error: '请选择同一层级下的组件。' }
+  const next = { ...forms }
+  const members = [
+    ...new Set([...ids, ...Object.keys(forms).filter((id) => selected.has(key(id)))]),
+  ]
+  let newKey = 1
+  if (!ungroup) {
+    if (selected.size < 2) return { error: '请选择至少两个组件或组合。' }
+    if (
+      scope &&
+      !Object.keys(forms).some((id) => inScope(forms[id], scope) && !members.includes(id))
+    )
+      return { error: '已经选中本组全部成员，无需重复组合。' }
+    if (members.some((id) => groupPath(forms[id]).length >= 8))
+      return { error: '组合最多嵌套八层。' }
+    const used = new Set(Object.values(forms).flatMap(groupPath))
+    while (used.has(newKey)) newKey++
+    if (newKey > 47) return { error: '本页组合数量已达上限。' }
+  } else if (!ids.some(key)) return { error: '请选择需要解开的组合。' }
+  for (const id of members) {
+    const path = groupPath(forms[id])
+    const end = scope ? path.indexOf(scope) : path.length
+    if (ungroup) {
+      if (!end) continue
+      path.splice(end - 1, 1)
+    } else path.splice(end, 0, newKey)
+    writePath(next, id, path)
+  }
+  return { forms: next }
+}
+export function groupOrder(order, ids, action, target, forms, scope) {
+  if (!scope) return reordered(order, ids, action, target)
+  const active = order.filter((id) => inScope(forms[id], scope))
+  const next = reordered(active, ids, action, target)
+  let i = 0
+  return order.map((id) => (inScope(forms[id], scope) ? next[i++] : id))
 }
 const strokes = {
   layers: 'M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
@@ -107,9 +194,9 @@ export function layerPanel({ command, select, describe }) {
     <div class="ly-tools">${button('width', '以主项为准统一宽度', '同宽')}${button('height', '以主项为准统一高度', '同高')}${button('size', '以主项为准统一尺寸', '同尺寸')}</div>
     <div class="ly-hint" role="status"></div>
   </div>
-  <div class="ly-line ly-order"><b>图层</b>${stack.map(([k, v]) => button(k, v)).join('')}</div>
+  <div class="ly-line ly-order"><b>图层</b>${button('leave', '返回上一层组合', '↑ 返回')}${button('enter', '进入选中组，单独编辑内部组件或子组', '进入组')}${stack.map(([k, v]) => button(k, v)).join('')}</div>
   <div class="ly-list" role="group" aria-label="从前到后排列"></div>
-  <footer>拖动图层调序　·　Ctrl 点选或从空白处框选</footer>`
+  <footer>拖动图层调序　·　按住 Alt 暂停吸附</footer>`
   const $ = (s) => panel.querySelector(s)
   const api = (k) => $('[data-layer-action="' + k + '"]')
   const list = $('.ly-list')
@@ -157,7 +244,7 @@ export function layerPanel({ command, select, describe }) {
   function message(text) {
     $('.ly-hint').textContent = text
   }
-  function update({ ids, primary, order, forms, items, multi }) {
+  function update({ ids, primary, order, forms, items, multi, scope }) {
     if (panel.hidden) return
     const screen = describe?.()
     $('[data-display]').textContent = screen
@@ -166,7 +253,7 @@ export function layerPanel({ command, select, describe }) {
     const selected = new Set(ids),
       locked = ids.some((id) => forms[id]?.locked)
     const n = ids.length,
-      units = new Set(ids.map((id) => forms[id]?.group || id)).size,
+      units = new Set(ids.map((id) => unitKey(forms[id], scope) ?? id)).size,
       grouped = units < n
     const name = items.find((item) => item.id === primary)?.name
     const data = JSON.stringify([
@@ -174,14 +261,19 @@ export function layerPanel({ command, select, describe }) {
       primary,
       multi,
       order,
-      items.map((p) => [p.name, forms[p.id]?.locked, forms[p.id]?.group]),
+      scope,
+      items.map((p) => [p.name, forms[p.id]?.locked, forms[p.id]?.group, forms[p.id]?.parents]),
     ])
     if (data === previous) return
     previous = data
-    $('.ly-line strong').textContent = '已选 ' + n + ' / ' + items.length
+    const available = scope ? order.filter((id) => inScope(forms[id], scope)).length : items.length
+    $('.ly-line strong').textContent =
+      (scope ? '组 ' + scope + ' · ' : '') + '已选 ' + n + ' / ' + available
+    api('enter').disabled = !grouped || units !== 1
+    api('leave').hidden = !scope
     api('multi').setAttribute('aria-pressed', String(multi))
     api('all').disabled = !items.length
-    api('group').disabled = units < 2
+    api('group').disabled = units < 2 || (!!scope && n === available)
     api('ungroup').disabled = !grouped
     api('lock').disabled = !n
     api('lock').innerHTML = locked ? glyph('unlock') + '解锁' : glyph('lock') + '锁定'
@@ -191,14 +283,17 @@ export function layerPanel({ command, select, describe }) {
     for (const key of ['distributeX', 'distributeY']) api(key).disabled = locked || units < 3
     for (const key of ['width', 'height', 'size']) api(key).disabled = locked || grouped || n < 2
     for (const [key] of stack)
-      api(key).disabled = !n || reordered(order, ids, key).every((id, i) => order[i] === id)
+      api(key).disabled =
+        !n || groupOrder(order, ids, key, undefined, forms, scope).every((id, i) => order[i] === id)
     message(
       locked
         ? '位置已锁定，可调整图层、材质和透明度。'
         : n < 2
           ? '选中两项可对齐，三项及以上可等距分布。'
           : grouped
-            ? '组合按整体对齐和分布，解组后可统一尺寸。'
+            ? units === 1
+              ? '进入组可单独调整成员。解组只拆开当前一层。'
+              : '对齐按组计算。再次组合可保留各子组。'
             : '以「' + name + '」为主项统一尺寸。',
     )
     const names = new Map(items.map((p) => [p.id, p.name]))
@@ -216,15 +311,23 @@ export function layerPanel({ command, select, describe }) {
       rows.delete(id)
       const pick = row.querySelector('[data-pick]'),
         pin = row.querySelector('[data-pin]')
-      const group = forms[id]?.group
+      const path = groupPath(forms[id]).reverse()
+      const group = unitKey(forms[id], scope)
+      row.toggleAttribute('data-outside', !inScope(forms[id], scope))
+      row.style.setProperty('--depth', Math.min(path.length, 5))
+      if (path.length) row.dataset.path = path.join('/')
+      else delete row.dataset.path
       row.toggleAttribute('data-selected', selected.has(id))
       row.toggleAttribute('data-lead', id === primary)
       pick.setAttribute('aria-pressed', String(selected.has(id)))
       pick.querySelector('span').textContent = names.get(id)
-      pick.title = names.get(id)
+      pick.title = [names.get(id), ...path.map((k) => '组 ' + k)].join(' · ')
       pick.querySelector('small').textContent = [
         id === primary ? '主项' : '',
-        group ? '组 ' + group : '',
+        path.length
+          ? '组 ' +
+            (path.length > 4 ? path[0] + ' › … › ' + path.slice(-2).join(' › ') : path.join(' › '))
+          : '',
       ]
         .filter(Boolean)
         .join(' · ')

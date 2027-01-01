@@ -1,4 +1,5 @@
 import { palettes } from './workspace.js'
+import { finishDefaults, finishEffects, rotatedBox } from './frame-geometry.js'
 const chart =
   '<path d="M1 77C11 77 14 70 20 72S31 80 36 61S40 18 44 42S49 74 54 59S61 53 65 43S69 7 74 29S79 64 84 57S93 44 99 48"/><path opacity=".5" d="M1 84Q13 82 20 78T35 80T44 67T54 70T67 56T75 61T88 65T99 62"/>'
 const panelPaths = {
@@ -84,14 +85,54 @@ function draw(key, profile) {
     return '<b class="skin-item"></b>'.repeat(key === 'side' ? 5 : 3)
   return '<b class="skin-lines"></b>'
 }
+const materialSamples = {
+  clear: 'none',
+  ink: '#0a1320',
+  glass: 'linear-gradient(145deg,#79acc958,#1732528a)',
+  solid: '#142c41',
+  mist: 'linear-gradient(115deg,#4b91b26b,#64669855)',
+}
+function previewEffects(form) {
+  const { border, boxShadow } = finishEffects(
+    { ...finishDefaults, ...form },
+    (n) => Number(n) * 0.09 + 'cqh',
+  )
+  const background = Object.hasOwn(materialSamples, form.material)
+    ? materialSamples[form.material]
+    : ''
+  return (
+    (background ? ';background:' + background : '') +
+    (border ? ';border:' + border : form.material === 'clear' ? ';border:none' : '') +
+    (boxShadow ? ';box-shadow:' + boxShadow : '')
+  )
+}
 // The preview board is inset by 5% on each side. Preserve locked ratios on
 // differently shaped thumbnails, including the relative horizontal anchor.
 function miniBounds([x, y, w, h], form) {
   if (!form) return `left:${x / 100}%;top:${y / 100}%;width:${w / 100}%;height:${h / 100}%`
   const aspect = form.shape === 'circle' ? 1 : (form.ratio || 0) / 10000
   const anchor = w === 10000 ? 50 : (100 * x) / (10000 - w)
-  const width = aspect ? `min(90cqw,${(90 * h * aspect) / 10000}cqh)` : `${(90 * w) / 10000}cqw`
-  const height = aspect ? `min(${90 / aspect}cqw,${(90 * h) / 10000}cqh)` : `${(90 * h) / 10000}cqh`
+  let width = aspect ? `min(90cqw,${(90 * h * aspect) / 10000}cqh)` : `${(90 * w) / 10000}cqw`
+  let height = aspect ? `min(${90 / aspect}cqw,${(90 * h) / 10000}cqh)` : `${(90 * h) / 10000}cqh`
+  const angle = Number.isInteger(form.rotate) ? form.rotate : 0
+  let left = anchor + '%',
+    origin = anchor
+  if (angle % 180 && form.shape !== 'circle') {
+    // Preserve the pre-rotation centre. Use the detail view aspect for
+    // reflow, then fit to each smaller card's exact width and height.
+    left = `calc(${anchor}% + (0.5 - ${anchor / 100}) * ${width})`
+    origin = 50
+    if (Math.abs(angle) === 90) [width, height] = [height, width]
+    else {
+      const [, , u, v] = rotatedBox([0, 0, aspect || (1.68 * w) / h, 1], angle)
+      const rad = (angle * Math.PI) / 180,
+        c = Math.abs(Math.cos(rad)),
+        s = Math.abs(Math.sin(rad))
+      const ratio = u / v
+      height = `min(${width} / ${ratio * c + s},${height} / ${ratio * s + c})`
+      width = `calc(${height} * ${ratio})`
+    }
+  }
   const round = {
     square: 0,
     round: 0.116,
@@ -104,7 +145,8 @@ function miniBounds([x, y, w, h], form) {
     (form.level ? ';z-index:' + form.level : '')
   const radius =
     typeof round === 'number' ? `;border-radius:calc(min(${width},${height}) * ${round})` : ''
-  return `left:${anchor}%;top:${(y + h / 2) / 100}%;transform:translate(-${anchor}%,-50%);width:${width};height:${height}${radius}${style}`
+  const turn = angle ? ' rotate(' + angle + 'deg)' : ''
+  return `left:${left};top:${(y + h / 2) / 100}%;transform:translate(-${origin}%,-50%)${turn};width:${width};height:${height}${radius}${style}${previewEffects(form)}`
 }
 export function miniature(theme, page = 'home') {
   const { profile, wallpaper } = theme

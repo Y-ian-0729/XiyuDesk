@@ -108,7 +108,8 @@ internal static class DisplayChecks
             Call("display.save", new { id = a, value = appearance }, error: true);
             Check(!Directory.Exists(root), "unknown monitor never writes");
             var info = Call("display.current", empty, first);
-            Check(info.EnumerateObject().Count() == 5 && info.GetProperty("id").GetString() == a &&
+            Check(info.EnumerateObject().Count() == 7 && !info.GetProperty("multi").GetBoolean() &&
+                info.GetProperty("leader").GetBoolean() && info.GetProperty("id").GetString() == a &&
                 info.GetProperty("name").GetString() == first.Name && info.GetProperty("width").GetInt32() == 1920 &&
                 info.GetProperty("height").GetInt32() == 1080 && info.GetProperty("primary").GetBoolean(), "public metadata");
             Check(Call("display.load", new { id = a }).ValueKind == JsonValueKind.Null, "new screen");

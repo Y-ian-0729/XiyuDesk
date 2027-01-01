@@ -1,3 +1,5 @@
+import { cleanGroups } from './layers.js'
+import { labels, minute, validSwitches, validCondition } from './conditions.js'
 // Personal preferences contain no session text, file paths, tokens or permissions.
 export const palettes = {
   tide: ['潮汐青', '#65efd3', '#8daaff', 0],
@@ -150,6 +152,7 @@ function copyFrames(value) {
 // Only declarative visual controls can cross the profile boundary. The page
 // and widget must already have a visible rectangle, including after a reset,
 // uninstall or profile-wide toggle. Slot reuse never inherits an orphan style.
+const color = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)
 const formRules = {
   ratio: (v) => int(v, 100, 1000000),
   shape: oneOf('auto', 'square', 'round', 'pill', 'circle', 'custom'),
@@ -159,6 +162,23 @@ const formRules = {
   opacity: (v) => int(v, 10, 100),
   material: oneOf('auto', 'glass', 'solid', 'mist', 'ink', 'clear'),
   group: (v) => int(v, 1, widgets.length),
+  parents: (v) =>
+    Array.isArray(v) &&
+    v.length >= 1 &&
+    v.length <= 7 &&
+    new Set(v).size === v.length &&
+    v.every((n) => int(n, 1, widgets.length)),
+  rotate: (v) => int(v, -180, 180),
+  stroke: (v) => int(v, 0, 12),
+  strokeColor: color,
+  shadowColor: color,
+  shadow: (v) => int(v, 0, 100),
+  blur: (v) => int(v, 0, 96),
+  offsetX: (v) => int(v, -64, 64),
+  offsetY: (v) => int(v, -64, 64),
+  visibleWhen: (v) => typeof v === 'string' && Object.hasOwn(labels, v),
+  fromMinute: minute,
+  toMinute: minute,
   locked: (v) => v === true,
   level: (v) => int(v, 1, widgets.length),
 }
@@ -174,6 +194,7 @@ function copyForms(value, frames, strict) {
       if (
         !widgets.includes(id) ||
         !validFields(form) ||
+        !validCondition(form) ||
         !Object.entries(form).every(([k, v]) => Object.hasOwn(formRules, k) && formRules[k](v))
       ) {
         if (strict) return null
@@ -181,19 +202,13 @@ function copyForms(value, frames, strict) {
       }
       if (!frames[page]?.[id] || !Object.keys(form).length) continue
       forms[page] ??= {}
-      forms[page][id] = { ...form }
+      forms[page][id] = form.parents ? { ...form, parents: [...form.parents] } : { ...form }
     }
   }
   // Do not leave orphaned groups after removing a member or stripping local
   // software cards from a shared theme.
   for (const [page, group] of Object.entries(forms)) {
-    const counts = new Map()
-    for (const f of Object.values(group))
-      if (f.group) counts.set(f.group, (counts.get(f.group) || 0) + 1)
-    for (const [id, f] of Object.entries(group)) {
-      if (f.group && counts.get(f.group) === 1) delete f.group
-      if (!Object.keys(f).length) delete group[id]
-    }
+    if (!cleanGroups(group) && strict) return null
     if (!Object.keys(group).length) delete forms[page]
   }
   return forms
@@ -282,6 +297,36 @@ const optionKeys = [
   'order',
   'opening',
 ]
+
+// Screen-local preferences never include wallpaper paths, bookmarks, snippets or widget contents.
+// Keep these indices stable across versions. Only the shade is stored as its numeric value.
+const enums = {
+  palette: ['tide', 'blue', 'iris', 'rose', 'gold', 'leaf'],
+  scene: ['planet', 'aurora', 'grid', 'ink'],
+  layout: ['overview', 'reverse', 'projects'],
+  dockSize: ['normal', 'small', 'large'],
+  period: ['day', 'week'],
+  chart: ['bars', 'line'],
+  order: ['state', 'usage'],
+  opening: ['last', 'flow', 'detail'],
+}
+export function encodeLook(style) {
+  const result = optionKeys.map((key) =>
+    key === 'shade' ? style[key] : (enums[key] || [false, true]).indexOf(style[key]),
+  )
+  return decodeLook(result) ? result : null
+}
+export function decodeLook(data) {
+  if (!Array.isArray(data) || data.length !== optionKeys.length) return null
+  const out = {}
+  for (const [i, key] of optionKeys.entries()) {
+    const index = data[i],
+      options = enums[key] || [false, true]
+    if (!int(index, 0, key === 'shade' ? 80 : options.length - 1)) return null
+    out[key] = key === 'shade' ? index : options[index]
+  }
+  return out
+}
 
 // Keep the usual JSON readable. Only a full workspace needs a denser representation
 // to fit the 16 KiB host limit alongside 64 bookmarks and eight long Chinese snippets.
@@ -459,6 +504,10 @@ export function cleanSettings(value) {
     snippets: [],
     clock: null,
   }
+  if (validSwitches(data.switches) && data.switches.length) {
+    result.switches = data.switches.map((r) => ({ ...r }))
+    result.version = 2
+  }
   let bookmarks = data.bookmarks
   if (!bookmarks && Array.isArray(data.bookmarks64))
     bookmarks = data.bookmarks64
@@ -567,10 +616,10 @@ export async function workspace(storage, notify) {
     }
     return true
   }
-  const current = () => state.profiles[state.active]
-  function edit(patch) {
+  const current = (index = state.active) => state.profiles[index]
+  function edit(patch, index = state.active) {
     const profiles = state.profiles.slice()
-    profiles[state.active] = { ...current(), ...patch }
+    profiles[index] = { ...current(index), ...patch }
     return update({ profiles })
   }
   return { state, current, edit, update }

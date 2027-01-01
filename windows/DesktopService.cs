@@ -3,12 +3,38 @@ using System.Text.Json;
 
 namespace XiyuDesk;
 
+// Created per page navigation by the native host. Used exclusively by the
+// shared STA to reject writes based on an out-of-date view of another screen.
+internal sealed class PageRevision
+{
+    private readonly Dictionary<string, long> reads = [];
+    private readonly HashSet<string> displays = [];
+
+    internal void Observe(string id) => displays.Add(id);
+
+    internal string? Key(DesktopRequest request)
+    {
+        if (!request.Method.EndsWith(".load", StringComparison.Ordinal) &&
+            !request.Method.EndsWith(".save", StringComparison.Ordinal)) return null;
+        var name = request.Method[..^5];
+        if (name == "personal") return name + ":" + WindowSettings.PersonalFile(request.Params);
+        if (name != "display") return name;
+        var id = request.Params.GetProperty("id").GetString();
+        if (id == null || !displays.Contains(id) || (request.BoundDisplay != null && id != request.BoundDisplay))
+            throw new InvalidDataException();
+        return name + ":" + id;
+    }
+
+    internal bool Outdated(string key, long current) => reads.GetValueOrDefault(key) != current;
+    internal void Seen(string key, long current) => reads[key] = current;
+}
+
 // Shell items belong to a single STA. Keep scans and file operations off the UI thread
 // and serialize mutations so two clicks cannot consume the same preview simultaneously.
 internal sealed class DesktopService : IDisposable
 {
     private sealed record Job(DesktopRequest Request, TaskCompletionSource<string> Reply);
-    private readonly BlockingCollection<Job> jobs = new(32);
+    private readonly BlockingCollection<Job> jobs = new(96);
     private readonly Thread worker;
     private int disposed;
     private readonly SystemPlayers players;
@@ -101,6 +127,7 @@ internal sealed class DesktopService : IDisposable
 
     private void Work()
     {
+        Dictionary<string, long> revisions = [];
         var settings = new DockSettings(Path.Combine(local, "XiyuDesk"));
         var window = new WindowSettings(Path.Combine(local, "XiyuDesk"));
         var downloads = new DownloadFolders(window);
@@ -112,7 +139,8 @@ internal sealed class DesktopService : IDisposable
             Path.Combine(local, "XiyuDesk", "Organizer"));
         foreach (var (request, reply) in jobs.GetConsumingEnumerable())
         {
-            if (jobs.IsAddingCompleted)
+            // Finish queued local saves on shutdown. Never replay shell actions.
+            if (jobs.IsAddingCompleted && !request.Method.EndsWith(".save", StringComparison.Ordinal))
             {
                 reply.TrySetCanceled();
                 continue;
@@ -120,6 +148,13 @@ internal sealed class DesktopService : IDisposable
             try
             {
                 var p = request.Params;
+                var key = request.Page?.Key(request);
+                var writing = request.Method.EndsWith(".save", StringComparison.Ordinal);
+                if (key != null && writing && request.Page!.Outdated(key, revisions.GetValueOrDefault(key)))
+                {
+                    reply.SetResult(Error(request.Id, "其他窗口已更新此数据。请重新加载后再编辑，已保留磁盘版本。"));
+                    continue;
+                }
                 object? result = request.Method switch
                 {
                     "ports.sample" => new WidgetPorts(local).Read(p.GetProperty("id").GetString()!),
@@ -156,6 +191,13 @@ internal sealed class DesktopService : IDisposable
                     "organize.undo" when local.Length > 0 => Organizer().Undo(p.GetProperty("token").GetString()!),
                     _ => throw new InvalidDataException()
                 };
+                if (result is DisplayLayouts.Info info) request.Page?.Observe(info.Id);
+                if (key != null)
+                {
+                    var current = revisions.GetValueOrDefault(key);
+                    if (writing) revisions[key] = ++current;
+                    request.Page!.Seen(key, current);
+                }
                 reply.SetResult(JsonSerializer.Serialize(new { request.Id, result }, DesktopRequest.Json));
             }
             catch (Exception)

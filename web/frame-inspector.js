@@ -1,4 +1,5 @@
-import { aspect, squareOnly, presentation } from './frame-geometry.js'
+import { visibilityEditor } from './conditions.js'
+import { aspect, squareOnly, presentation, finishDefaults } from './frame-geometry.js'
 
 const directions = [
   '左上',
@@ -74,6 +75,15 @@ const slider = (key, name, min, max) =>
   '" max="' +
   max +
   '"><output></output></label>'
+const colour = (key, name) => `
+  <div class="fr-colour"><input type="color" data-picker="${key}" aria-label="${name}颜色">
+  <input type="text" data-hex="${key}" aria-label="${name}色值" spellcheck="false" maxlength="7" placeholder="混合"></div>`
+const shadowKeys = ['shadow', 'shadowColor', 'blur', 'offsetX', 'offsetY']
+const presets = {
+  soft: [32, '#040c1b', 32, 0, 10],
+  raised: [55, '#020715', 48, 0, 22],
+  glow: [50, '#5ce7e2', 34, 0, 0],
+}
 const active = (element, state) => {
   if (element.getAttribute('aria-pressed') !== String(state))
     element.setAttribute('aria-pressed', String(state))
@@ -86,6 +96,13 @@ export function frameInspector({ icon, edit, hide }) {
   panel.innerHTML = `
   <header><div class="fr-heading"><span>${icon('sliders', 18)}</span><div><small>位置与外观</small><b></b></div></div>
     <button type="button" data-fr="close" aria-label="关闭属性面板" title="关闭 (Esc)">${icon('x', 17)}</button></header>
+  <nav class="fr-nav" aria-label="属性快捷定位">
+    <button type="button" data-jump="geometry">定位</button>
+    <button type="button" data-jump="finish">材质</button>
+    <button type="button" data-jump="rim">描边</button>
+    <button type="button" data-jump="shadow">阴影</button>
+    <button type="button" data-jump="condition">显示</button>
+  </nav>
   <div class="fr-context" role="status" hidden></div>
   <div class="fr-warning" hidden><span role="status"></span><button data-fr="avoid">就近避让</button></div>
   <div class="fr-scroll">
@@ -96,14 +113,39 @@ export function frameInspector({ icon, edit, hide }) {
     <div class="fr-scale"><span>等比缩放</span><button data-fr="smaller" title="缩小 10%" aria-label="缩小 10%">−</button>
     <label><input type="number" data-field="scale" aria-label="缩放百分比" min="10" max="500" value="100">%</label>
     <button data-fr="larger" title="放大 10%" aria-label="放大 10%">+</button></div>
+    <div class="fr-scale fr-rotation" title="绕中心旋转并适配原区域，保持布局与对齐不变">
+      <span>旋转</span>
+      <button data-turn="-90" title="逆时针旋转 90°" aria-label="逆时针旋转 90°">↶</button>
+      <label><input type="number" data-field="rotate" aria-label="旋转角度" min="-180" max="180" value="0">°</label>
+      <button data-turn="90" title="顺时针旋转 90°" aria-label="顺时针旋转 90°">↷</button>
+      <button data-turn="0" title="归零" aria-label="旋转归零">归零</button>
+    </div>
+    ${slider('rotate', '旋转角度', -180, 180)}
   </section>
   <section class="fr-geometry"><h3>外框形状 <small data-format-name></small></h3>
     <div class="fr-group fr-shapes" role="group" aria-label="外框形状">${group('shape', shapes)}</div>
     ${slider('radius', '圆角大小', 0, 50)}
   </section>
-  <section class="fr-finish"><h3>背景材质 <small data-single>当前组件</small><span data-scope role="group" aria-label="材质与不透明度的应用范围" hidden><button type="button" data-target="single">仅主项</button><button type="button" data-target="all"></button></span></h3>
+  <section class="fr-finish"><h3>背景材质 <small data-single>当前组件</small><span data-scope role="group" aria-label="材质、描边和阴影的应用范围" hidden><button type="button" data-target="single">仅主项</button><button type="button" data-target="all"></button></span></h3>
     <div class="fr-group fr-materials" role="group" aria-label="背景材质">${group('material', materials)}</div>
     ${slider('opacity', '不透明度', 10, 100)}
+    <div class="fr-rim fr-effect">
+      <h3>描边 ${colour('strokeColor', '描边')}<button data-native="stroke" title="恢复材质原有的描边">跟随材质</button></h3>
+      ${slider('stroke', '线宽', 0, 12)}
+    </div>
+    <div class="fr-shadow fr-effect">
+      <h3>阴影 ${colour('shadowColor', '阴影')}<button data-native="shadow" title="恢复材质原有的阴影">跟随材质</button></h3>
+      <div class="fr-group" role="group" aria-label="阴影预设">${group('preset', [
+        ['off', '无'],
+        ['soft', '柔和'],
+        ['raised', '悬浮'],
+        ['glow', '微光'],
+      ])}</div>
+      ${slider('shadow', '强度', 0, 100)}
+      ${slider('blur', '模糊', 0, 96)}
+      ${slider('offsetX', '横向偏移', -64, 64)}
+      ${slider('offsetY', '纵向偏移', -64, 64)}
+    </div>
   </section>
   <section><h3>内容适配 <small data-actual></small></h3>
     <div class="fr-group" role="group" aria-label="内容适配">${group('fit', fits)}</div>
@@ -124,6 +166,8 @@ export function frameInspector({ icon, edit, hide }) {
   const paste = $('[data-fr=paste]')
   const context = $('.fr-context')
   const scroll = $('.fr-scroll')
+  const visibility = visibilityEditor(edit)
+  scroll.append(visibility.section)
   const finish = $('.fr-finish')
   const fitOptions = finish.nextElementSibling
   const scope = $('[data-scope]')
@@ -132,6 +176,64 @@ export function frameInspector({ icon, edit, hide }) {
   one.onclick = () => edit('scope', 'single')
   all.onclick = () => edit('scope', 'all')
   let lastId, copied, current, lastLock, lastCount, pinned
+  let targets = []
+  for (const button of panel.querySelectorAll('[data-jump]')) {
+    button.onclick = () => {
+      const target = $('.fr-' + button.dataset.jump)
+      if (target)
+        scroll.scrollTop += target.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+    }
+  }
+  // All changes in a preset belong to one undo step.
+  function batch(entries, phase = 'commit') {
+    entries.forEach(([key, value], i) =>
+      edit(key, value, i === entries.length - 1 ? phase : 'preview'),
+    )
+  }
+  function adjust(key, value, phase) {
+    const toggle =
+      key === 'strokeColor' ? 'stroke' : shadowKeys.slice(1).includes(key) ? 'shadow' : null
+    if (toggle && targets.every((t) => !t[toggle])) {
+      batch(
+        [
+          [toggle, toggle === 'stroke' ? 2 : 42],
+          [key, value],
+        ],
+        phase,
+      )
+    } else edit(key, value, phase)
+  }
+  for (const button of panel.querySelectorAll('[data-turn]')) {
+    button.onclick = () => {
+      const step = Number(button.dataset.turn)
+      const next = (current.rotate ?? 0) + step
+      edit('rotate', !step ? 0 : next > 180 ? next - 360 : next < -180 ? next + 360 : next)
+    }
+  }
+  for (const button of panel.querySelectorAll('[data-native]')) {
+    button.onclick = () => {
+      const keys = button.dataset.native === 'stroke' ? ['stroke', 'strokeColor'] : shadowKeys
+      batch(keys.map((k) => [k, finishDefaults[k]]))
+    }
+  }
+  for (const button of panel.querySelectorAll('[data-preset]')) {
+    button.onclick = () => {
+      const mode = button.dataset.preset
+      if (mode === 'off') edit('shadow', 0)
+      else batch(shadowKeys.map((k, i) => [k, presets[mode][i]]))
+    }
+  }
+  for (const picker of panel.querySelectorAll('[data-picker]')) {
+    const key = picker.dataset.picker,
+      hex = $('[data-hex=' + key + ']')
+    picker.onchange = () => adjust(key, picker.value)
+    hex.onfocus = () => hex.select()
+    hex.onchange = () => {
+      const value = hex.value.trim().replace(/^#/, '')
+      if (/^[a-f0-9]{6}$/i.test(value)) adjust(key, '#' + value.toLowerCase())
+      hex.value = hex.dataset.actual
+    }
+  }
   for (const btn of panel.querySelectorAll(
     '[data-fit],[data-material],[data-shape],[data-aspect],[data-align]',
   )) {
@@ -147,12 +249,14 @@ export function frameInspector({ icon, edit, hide }) {
     else if (action === 'copy') {
       // Group membership, z-order and pinning belong to the destination.
       copied = Object.fromEntries(
-        Object.entries(current).filter(([name]) =>
-          ['ratio', 'radius', 'zoom', 'shape', 'fit', 'material', 'opacity'].includes(name),
+        Object.entries(current).filter(
+          ([name]) =>
+            ['ratio', 'radius', 'zoom', 'shape', 'fit', 'rotate'].includes(name) ||
+            Object.hasOwn(finishDefaults, name),
         ),
       )
       paste.disabled = !!pinned
-      paste.title = '将外框、比例、内容适配、材质和不透明度应用到主项'
+      paste.title = '将外框、旋转、比例、内容适配、材质、描边和阴影应用到主项'
       $('[data-fr=copy]').textContent = '已复制'
     } else if (action === 'paste') edit('paste', copied)
     else if (action === 'smaller' || action === 'larger')
@@ -169,8 +273,8 @@ export function frameInspector({ icon, edit, hide }) {
     }
   }
   for (const track of panel.querySelectorAll('[data-track]')) {
-    track.oninput = () => edit(track.dataset.track, track.valueAsNumber, 'preview')
-    track.onchange = () => edit(track.dataset.track, track.valueAsNumber, 'commit')
+    track.oninput = () => adjust(track.dataset.track, track.valueAsNumber, 'preview')
+    track.onchange = () => adjust(track.dataset.track, track.valueAsNumber, 'commit')
   }
   return {
     panel,
@@ -204,10 +308,10 @@ export function frameInspector({ icon, edit, hide }) {
         context.hidden = !locked && count < 2
         context.textContent = locked
           ? count > 1
-            ? '选区含锁定项。可为主项或整个选区设置材质与不透明度。'
-            : '位置和尺寸已锁定。可调整材质、不透明度和内容适配。'
+            ? '选区含锁定项。材质、描边与阴影可单独或批量设置。'
+            : '位置、尺寸和旋转已锁定。仍可调整材质、描边与阴影。'
           : count > 1
-            ? '位置和尺寸只改主项。材质与不透明度可选择应用范围。'
+            ? '定位与旋转只改主项。材质、描边和阴影可批量设置。'
             : ''
         scope.hidden = count < 2
         $('[data-single]').hidden = count > 1
@@ -219,6 +323,7 @@ export function frameInspector({ icon, edit, hide }) {
         !single &&
         count > 1 &&
         styles.some((style) => (style[key] ?? fallback) !== (form[key] ?? fallback))
+      targets = count > 1 && !single && styles.length ? styles : [form]
       const varied = mixed('material', 'auto')
       $('.fr-materials').setAttribute(
         'aria-label',
@@ -232,9 +337,11 @@ export function frameInspector({ icon, edit, hide }) {
         scale.value = '100'
         lastId = item.id
       }
+      visibility.update(form)
       current = form
       const [x, y, w, h] = box
       for (const [key, value, min, max] of [
+        ['rotate', form.rotate ?? 0, -180, 180],
         ['x', x, 0, W - w],
         ['y', y, 0, 1000 - h],
         ['w', w, item.minW, W],
@@ -289,26 +396,50 @@ export function frameInspector({ icon, edit, hide }) {
       for (const b of panel.querySelectorAll('[data-fit]')) active(b, b.dataset.fit === model.fit)
       for (const b of panel.querySelectorAll('[data-material]'))
         active(b, !varied && b.dataset.material === model.material)
+      const style = { ...finishDefaults, ...form }
+      for (const key of ['strokeColor', 'shadowColor']) {
+        const picker = $('[data-picker=' + key + ']')
+        const hex = $('[data-hex=' + key + ']')
+        picker.value = style[key]
+        hex.dataset.actual = mixed(key, finishDefaults[key]) ? '' : style[key].toUpperCase()
+        if (document.activeElement !== hex) hex.value = hex.dataset.actual
+      }
+      for (const el of panel.querySelectorAll('[data-native]')) {
+        const key = el.dataset.native
+        active(el, style[key] === null && !mixed(key, null))
+      }
+      for (const el of panel.querySelectorAll('[data-preset]')) {
+        const mode = el.dataset.preset
+        active(
+          el,
+          mode === 'off'
+            ? style.shadow === 0 && !mixed('shadow', null)
+            : shadowKeys.every(
+                (k, i) => !mixed(k, finishDefaults[k]) && style[k] === presets[mode][i],
+              ),
+        )
+      }
+      const unit = { rotate: '°', stroke: ' px', blur: ' px', offsetX: ' px', offsetY: ' px' }
       for (const el of panel.querySelectorAll('[data-track]')) {
         const track = el.dataset.track
         if (track === 'zoom') {
           el.max = model.fit === 'contain' ? 100 : 160
           el.value = form.zoom ?? 100
-        } else if (track === 'opacity') {
-          el.value = Math.round(model.opacity * 100)
-        } else {
-          el.value = Math.round((model.radius / Math.min(w, h)) * 100)
-        }
+        } else if (track === 'radius') {
+          el.value = Math.round((model.radius / Math.min(model.faceBox[2], model.faceBox[3])) * 100)
+        } else el.value = style[track] ?? 0
         el.style.setProperty(
           '--progress',
           ((el.valueAsNumber - Number(el.min)) / (el.max - el.min)) * 100 + '%',
         )
         const label =
-          track === 'opacity' && mixed('opacity', 100)
+          Object.hasOwn(finishDefaults, track) && mixed(track, finishDefaults[track])
             ? '混合'
             : track === 'radius' && model.shape === 'auto'
               ? '自动'
-              : el.value + '%'
+              : style[track] === null
+                ? '跟随'
+                : el.value + (unit[track] ?? '%')
         el.closest('label').querySelector('output').textContent = label
         el.setAttribute('aria-valuetext', label)
       }

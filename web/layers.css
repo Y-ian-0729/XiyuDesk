@@ -345,3 +345,116 @@ body.layers-open #board-help .key-tip {
     min-height: 170px;
   }
 }
+
+#board-layers .ly-order button[hidden] {
+  display: none;
+}
+#board-layers .ly-order [data-layer-action='enter']:enabled,
+#board-layers .ly-order [data-layer-action='leave'] {
+  font-size: 12px;
+  padding-inline: 5px;
+  background: #70edd214;
+  color: var(--a);
+}
+#board-layers [data-row][data-path] [data-pick] {
+  padding-left: calc(5px + var(--depth) * 6px);
+}
+#board-layers [data-row][data-path] small {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: #8ac6ee10;
+}
+#board-layers [data-outside] {
+  opacity: 0.48;
+}
+#board-edit .frame[data-outside] {
+  background: #060c1b47;
+  border-style: dotted;
+  border-color: #aec7ee40;
+}
+#board-edit .frame[data-outside] [data-remove-widget],
+#board-edit .frame[data-outside] .grip {
+  display: none;
+}
+@media (max-width: 1290px) {
+  #board-layers .ly-order {
+    padding-inline: 8px;
+  }
+  #board-layers .ly-order button {
+    padding-inline: 4px;
+  }
+}
+
+#board-edit .guide::after {
+  content: attr(data-label);
+  position: absolute;
+  padding: 4px 9px;
+  background: #0b1b2cf7;
+  color: var(--pin);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font:
+    500 15px/1.2 'Microsoft YaHei UI',
+    sans-serif;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 14px #0005;
+}
+#board-edit .line-x::after {
+  left: 6px;
+  bottom: 16px;
+}
+#board-edit .line-x[data-edge-flip]::after {
+  right: 6px;
+  left: auto;
+}
+#board-edit .line-y::after {
+  top: 6px;
+  left: 17px;
+}
+#board-edit .line-y[data-edge-flip]::after {
+  bottom: 6px;
+  top: auto;
+}
+#board-edit .guide[data-kind='equal'],
+#board-edit .guide[data-kind='size'] {
+  --pin: #ffd28c;
+  background: var(--pin);
+}
+#board-edit .gap-lines i {
+  position: absolute;
+  z-index: 60;
+  background: #ffd28c;
+  color: #ffd28c;
+  pointer-events: none;
+  box-shadow: 0 0 6px #2c1909;
+}
+#board-edit .gap-lines i::before {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
+  border-left: 2px solid;
+  border-right: 2px solid;
+}
+#board-edit .gap-lines i[data-axis='y']::before {
+  inset: 0 -7px;
+  border: 0;
+  border-block: 2px solid;
+}
+
+#board-edit .gap-lines i[data-gap]::after {
+  content: attr(data-gap);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font:
+    600 15px/1.2 ui-monospace,
+    monospace;
+  padding: 3px 4px;
+  border: 1px solid #ffcf8599;
+  color: #ffda9d;
+  background: #30271b;
+  box-shadow: 0 2px 9px #0004;
+  border-radius: 5px;
+}

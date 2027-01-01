@@ -103,7 +103,11 @@ internal sealed partial class Workbench : Form
     private bool choosing;
 
     public Workbench(LocalSite site, string? token, string? syncToken = null)
+        : this(site, token, syncToken, null) { }
+
+    private Workbench(LocalSite site, string? token, string? syncToken, Workbench? leader)
     {
+        this.leader = leader;
         this.site = site;
         ticket = DesktopRequest.Token(token) ? token : null;
         sessionKey = DesktopRequest.Token(syncToken) ? syncToken : null;
@@ -124,6 +128,7 @@ internal sealed partial class Workbench : Form
         menu.Items.Add(pause);
         menu.Items.Add(detach);
         menu.Items.Add(remember);
+        menu.Items.Add(multiMenu);
         menu.Items.Add(startAtLogin);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(reload);
@@ -132,19 +137,23 @@ internal sealed partial class Workbench : Form
         reload.Click += (_, _) => Reload();
         loading.Tick += (_, _) => BrowserFailed("连接工作台超时，请确认本地服务仍在运行。");
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出汐屿", null, (_, _) => Close());
+        menu.Items.Add("退出汐屿", null, (_, _) => { quitting = true; Close(); });
         tray = new NotifyIcon
         {
             Icon = trayIcon,
             ContextMenuStrip = menu,
             Text = "汐屿桌面 · 右键管理桌面，双击还原窗口",
-            Visible = true
+            Visible = leader == null
         };
-        tray.DoubleClick += (_, _) => Unpin();
+        tray.DoubleClick += (_, _) => AccessibleWindow().Unpin();
         Shown += (_, _) =>
         {
             if (recoverOnLaunch) BrowserFailed("桌面进程已中断，已还原普通窗口。");
-            else InitializeBrowser(this, EventArgs.Empty);
+            else
+            {
+                if (leader == null && mode.Enabled) ReconcileScreens();
+                InitializeBrowser(this, EventArgs.Empty);
+            }
         };
     }
 
@@ -191,6 +200,7 @@ internal sealed partial class Workbench : Form
                 if (!args.Cancel)
                 {
                     navigation = args.NavigationId;
+                    revision = new();
                     lastMotion = null;
                 }
             };
@@ -218,7 +228,7 @@ internal sealed partial class Workbench : Form
                 SendMotionHint(initial: true);
                 reload.Enabled = true;
                 attach.Enabled = layer is null;
-                Text = "汐屿桌面";
+                Text = ScreenTitle;
                 if (restoreDisplay != null)
                 {
                     var display = restoreDisplay;
@@ -281,8 +291,7 @@ internal sealed partial class Workbench : Form
                         {
                             var folder = DownloadFolders.Choose(detachedOwner ?? this);
                             if (!Current()) return;
-                            desktop ??= new DesktopService();
-                            reply = await desktop.Handle(request with { ChosenFolder = folder });
+                            reply = await SharedService.Handle(request with { ChosenFolder = folder });
                         }
                     }
                     catch (Exception)
@@ -295,10 +304,13 @@ internal sealed partial class Workbench : Form
             }
             else
             {
-                desktop ??= new DesktopService();
+                request = request with { Page = revision, BoundDisplay = bound?.Info.Id };
                 if (request.Method == "display.current")
-                    request = request with { Display = DesktopLayer.CurrentDisplay(Handle, layer) };
-                reply = await desktop.Handle(request);
+                    request = request with { Display = bound?.Info ?? DesktopLayer.CurrentDisplay(Handle, layer) };
+                reply = await SharedService.Handle(request);
+                if (request.Notification() is { } note && OwnerWindow.mode.Enabled &&
+                    !JsonSerializer.Deserialize<JsonElement>(reply).TryGetProperty("error", out _))
+                    OwnerWindow.NotifyScreens(note, this);
             }
             if (Current()) activeWeb!.PostWebMessageAsJson(reply);
         }
@@ -346,6 +358,11 @@ internal sealed partial class Workbench : Form
         catch (Win32Exception)
         {
             layoutTimer.Stop();
+            if (bound != null)
+            {
+                OwnerWindow.ReconcileScreens();
+                if (layer == null || parked) return;
+            }
             if (RestoreWindow())
                 Warn("桌面布局已变化", "已还原普通窗口，可重新固定。");
         }
@@ -370,8 +387,12 @@ internal sealed partial class Workbench : Form
 
     private void Pin()
     {
-        if (layer != null) return;
-        if (MessageBox.Show(this, "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？",
+        if (layer != null || parked) return;
+        if (bound != null) RestoreWindow();
+        var text = bound == null
+            ? "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？"
+            : $"将工作台固定到{bound.Info.Name}并记住此屏幕的固定状态？\n\n桌面图标会被遮住，可在托盘「多屏工作台」中分别显示图标或还原窗口。";
+        if (MessageBox.Show(this, text,
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             != DialogResult.Yes) return;
         Mount(null);
@@ -379,18 +400,22 @@ internal sealed partial class Workbench : Form
 
     private void Mount(string? display)
     {
-        if (!attach.Enabled || layer != null || IsDisposed || Disposing) return;
+        if (!attach.Enabled || layer != null || IsDisposed || Disposing || parked) return;
         wasMaximized = WindowState == FormWindowState.Maximized;
         try
         {
             WindowState = FormWindowState.Normal;
-            layer = DesktopLayer.Attach(Handle, display);
+            layer = DesktopLayer.Attach(Handle, bound?.Info.Id.ToUpperInvariant() ?? display);
             attach.Enabled = false;
             detach.Enabled = true;
             pause.Text = "暂时显示桌面图标";
             pause.Visible = true;
             layoutTimer.Start();
-            if (display == null && remember.Checked) SavePreference(true);
+            if (display == null)
+            {
+                if (bound != null) OwnerWindow.RememberPin(bound.Info.Id, true);
+                else if (remember.Checked) SavePreference(true);
+            }
         }
         catch (Win32Exception ex)
         {
@@ -401,17 +426,18 @@ internal sealed partial class Workbench : Form
 
     private void Unpin()
     {
-        if (RestoreWindow() && remember.Checked) SavePreference(true);
+        if (parked || !RestoreWindow()) return;
+        if (bound != null) OwnerWindow.RememberPin(bound.Info.Id, false);
+        else if (remember.Checked) SavePreference(true);
     }
 
-    private bool RestoreWindow()
+    private bool RestoreWindow(bool activate = true)
     {
         restoreDisplay = null;
         if (layer == null)
         {
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show();
-            Activate();
+            if (activate) { Show(); Activate(); }
             return true;
         }
         try
@@ -424,7 +450,7 @@ internal sealed partial class Workbench : Form
             detach.Enabled = false;
             pause.Visible = false;
             if (wasMaximized) WindowState = FormWindowState.Maximized;
-            Activate();
+            if (activate) { Show(); Activate(); }
             return true;
         }
         catch (Win32Exception ex)
@@ -443,6 +469,7 @@ internal sealed partial class Workbench : Form
             loading.Dispose();
             wakeTimer.Dispose();
             layoutTimer.Dispose();
+            DisposeScreens();
             desktop?.Dispose();
             tray.Dispose();
             trayIcon.Dispose();
