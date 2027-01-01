@@ -44,10 +44,21 @@ async function sandbox(t) {
       return false
     } catch (error) {
       if (error.code === 'ENOENT') return true
+      // An unlink in progress on Windows can still deny access to the name.
+      if (file === request && process.platform === 'win32' && error.code === 'EPERM') return false
       throw error
     }
   }
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  const children = new Set()
+  t.after(async () => {
+    for (const child of children) {
+      if (child.exitCode !== null || child.signalCode) continue
+      const stopped = once(child, 'exit')
+      child.kill('SIGKILL')
+      await stopped
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
 
   function launch() {
     // Windows treats environment keys as case insensitive. Never inherit
@@ -65,12 +76,7 @@ async function sandbox(t) {
       stderr += data
     })
     const done = once(child, 'exit')
-    t.after(async () => {
-      if (child.exitCode === null && !child.signalCode) {
-        child.kill('SIGKILL')
-        await done
-      }
-    })
+    children.add(child)
     return {
       async ready() {
         await waitFor(async () => {

@@ -7,6 +7,7 @@ namespace XiyuDesk;
 internal sealed partial class Workbench
 {
     private readonly ToolStripMenuItem performanceMenu = new("性能模式");
+    private readonly ToolStripMenuItem systemDesktop = new("系统桌面 · 保留 Windows 图标");
     private readonly ToolStripMenuItem backToNative = new("返回轻量主页");
     private string speed = "lean";
     private string? homeSeed, startAction;
@@ -50,6 +51,12 @@ internal sealed partial class Workbench
         Add("smooth", "高帧率", "保留材质，动态壁纸最高 90 帧，常用图标可多留在缓存中。");
         Add("studio", "高性能", "保留材质和热缓存，动态壁纸最高 120 帧，尊重省电和减少动态效果。");
         performanceMenu.DropDownItems.Add(new ToolStripSeparator());
+        performanceMenu.DropDownItems.Add(systemDesktop);
+        systemDesktop.Click += async (_, _) =>
+        {
+            if (overview == null) await ReturnHome(system: true);
+            else NativeRoute("islands");
+        };
         performanceMenu.DropDownItems.Add(backToNative);
         backToNative.Click += async (_, _) => await ReturnHome();
         menu.Opening += (_, _) =>
@@ -57,6 +64,9 @@ internal sealed partial class Workbench
             foreach (ToolStripItem item in performanceMenu.DropDownItems)
                 if (item is ToolStripMenuItem child && child.Tag is string key) child.Checked = key == speed;
             backToNative.Visible = speed == "lean" && !mode.Enabled && !string.IsNullOrEmpty(homeSeed);
+            systemDesktop.Visible = backToNative.Visible;
+            systemDesktop.Enabled = !tryingReturn && !activating && !failed && board == null && overview?.Monitoring != true;
+            systemDesktop.Checked = board?.Islands == true;
             backToNative.Enabled = activeWeb != null && !activating && !tryingReturn && !failed;
             backToNative.Text = overview != null ? "轻量主页运行中" : "返回轻量主页";
         };
@@ -64,7 +74,12 @@ internal sealed partial class Workbench
 
     private void ChooseSpeed(string value)
     {
-        if (closing || preferences == null || value == speed) return;
+        if (closing || preferences == null || value == speed || NativeBusy()) return;
+        if (board?.Item("sessions") is NativeSessions { Connected: true } session)
+        {
+            session.RequestLeave(() => ChooseSpeed(value));
+            return;
+        }
         try { preferences.SaveSpeed(value); }
         catch (Exception ex) when (SettingError(ex))
         {
@@ -83,7 +98,8 @@ internal sealed partial class Workbench
 
     private void ApplyVisibility(bool background)
     {
-        overview?.SetPaused(background);
+        overview?.SetPaused(background || board != null);
+        board?.SetPaused(background);
         if (activeWeb is not { } web) { minimizedMemory = false; return; }
         bool low = background && OwnerWindow.speed is "lean" or "balanced";
         if (minimizedMemory == low) return;
@@ -101,19 +117,34 @@ internal sealed partial class Workbench
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", ExactSpelling = true)]
     private static extern bool SystemScreenReader(uint code, uint size, out int enabled, uint flags);
 
-    private bool StartOverview()
+    private OverviewModel? ModelFor(DisplayLayouts.Info? screen, bool system)
+    {
+        if (preferences == null) return null;
+        var model = OverviewModel.Open(homeSeed, preferences, screen);
+        if (model != null) return model;
+        try { return system || preferences.ActiveDesktop(screen?.Id)
+            ? OverviewModel.Open(homeSeed, preferences, screen, detached: true) : null; }
+        catch (Exception ex) when (SettingError(ex)) { LayoutWarning(); return null; }
+    }
+
+    private bool StartOverview(bool system = false)
     {
         if (OwnerWindow.speed != "lean" || ticket == null || preferences == null || leader != null ||
             mode.Enabled || failed || recoverOnLaunch || SystemInformation.HighContrast || !SystemScreenReader(0x0046, 0, out int reader, 0) || reader != 0)
             return false;
-        var model = OverviewModel.Open(homeSeed, preferences, DesktopLayer.CurrentDisplay(Handle, layer));
+        var model = ModelFor(DesktopLayer.CurrentDisplay(Handle, layer), system);
         if (model == null) return false;
-        var panel = new OverviewSurface(model, ActivateWeb);
+        var panel = new OverviewSurface(model, action =>
+        {
+            if (action == "resources") ActivateWeb("resources");
+            else NativeRoute(action);
+        });
         overview = panel;
         Controls.Add(panel);
         panel.BringToFront();
-        browser.Visible = false;
+        if (webControl != null) webControl.Visible = false;
         panel.Focus();
+        OpenBoard(true, restoreOnly: !system);
         attach.Enabled = layer == null;
         reload.Enabled = true;
         SendMotionHint();
@@ -127,18 +158,33 @@ internal sealed partial class Workbench
 
     private void CheckOverviewScreen()
     {
-        if (closing || moving || activating || overview == null || preferences == null || !IsHandleCreated ||
+        if (changingMount || mountingBoard || closing || moving || activating || overview == null || preferences == null || !IsHandleCreated ||
             IsDisposed || Disposing || WindowState == FormWindowState.Minimized) return;
         var screen = DesktopLayer.CurrentDisplay(Handle, layer);
         if (screen?.Id == overview.DisplayId) return;
-        var next = OverviewModel.Open(homeSeed, preferences, screen);
+        bool islands = board is { Islands: true };
+        if (board != null && (!islands || !board.CanLeave || board.Item("sessions") is NativeSessions { Connected: true })) return;
+        var next = ModelFor(screen, islands);
         if (next == null) ActivateWeb(overview.Monitoring ? "resources" : null);
-        else overview.SwitchScreen(next);
+        else
+        {
+            if (islands) CloseBoard(false);
+            overview.SwitchScreen(next);
+            OpenBoard(true, restoreOnly: !islands);
+        }
     }
 
     private void ActivateWeb(string? action)
     {
         if (activating || overview == null || closing || IsDisposed || Disposing) return;
+        if (board?.Item("sessions") is NativeSessions { Connected: true } session)
+        {
+            session.RequestLeave(() => ActivateWeb(action));
+            return;
+        }
+        if (NativeBusy()) return;
+        if (!LeaveMount()) return;
+        CloseBoard(false);
         activating = true;
         startAction = action;
         overview.BeginActivation();
@@ -150,6 +196,9 @@ internal sealed partial class Workbench
     {
         activating = false;
         startAction = null;
+        board?.Dispose();
+        board = null;
+        ClipDesktop();
         overview?.Dispose();
         overview = null;
     }
@@ -163,7 +212,7 @@ internal sealed partial class Workbench
         browser.Focus();
     }
 
-    private async Task ReturnHome()
+    private async Task ReturnHome(bool system = false)
     {
         if (activeWeb is not { } web || mode.Enabled || tryingReturn || activating || choosing ||
             speed != "lean" || string.IsNullOrEmpty(homeSeed) || closing || failed) return;
@@ -184,7 +233,7 @@ internal sealed partial class Workbench
             if (IsDisposed || Disposing || closing || page != navigation || activeWeb != web ||
                 web.Source != site.Root.AbsoluteUri || choosing || failed || mode.Enabled || speed != "lean") return;
             if (raw != "null") homeSeed = raw;
-            if (raw == "null" || !StartOverview())
+            if (raw == "null" || !StartOverview(system))
             {
                 Warn("已保留完整工作台", "自定义布局、活动组件或草稿需要完整界面。可在标准项目总览返回轻量主页。");
                 return;
@@ -192,10 +241,8 @@ internal sealed partial class Workbench
             activeWeb = null;
             environment = null;
             minimizedMemory = false;
-            browser.Dispose();
-            browser = NewBrowser();
-            browser.Visible = false;
-            Controls.Add(browser);
+            webControl?.Dispose();
+            webControl = null;
             navigation = 0;
             loading.Stop();
         }

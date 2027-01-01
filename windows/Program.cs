@@ -40,6 +40,10 @@ internal static class Program
         var automatic = Environment.GetEnvironmentVariable("XIYU_AUTOSTART") == "1";
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_MODE", null);
         Environment.SetEnvironmentVariable("XIYU_AUTOSTART", null);
+        var tutorKey = Environment.GetEnvironmentVariable("XIYU_TUTOR_TICKET");
+        Environment.SetEnvironmentVariable("XIYU_TUTOR_TICKET", null);
+        var marketToken = Environment.GetEnvironmentVariable("XIYU_COMPONENT_TICKET");
+        Environment.SetEnvironmentVariable("XIYU_COMPONENT_TICKET", null);
         var overview = Environment.GetEnvironmentVariable("XIYU_NATIVE_HOME");
         Environment.SetEnvironmentVariable("XIYU_NATIVE_HOME", null);
         var mode = !DesktopRequest.Token(token) ? "preview" : live ? "live" : "desktop";
@@ -66,7 +70,7 @@ internal static class Program
             // never loop, never replay a click or reconnect an existing session.
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                using var window = new Workbench(site, token, syncToken);
+                using var window = new Workbench(site, token, syncToken) { MarketToken = marketToken, TutorKey = tutorKey };
                 window.ConfigureHost(instance, attempt != 0);
                 window.ConfigurePerformance(live ? null : overview);
                 Application.Run(window);
@@ -88,7 +92,17 @@ internal sealed partial class Workbench : Form
     private readonly Icon windowIcon = LoadIcon(SystemInformation.IconSize);
     private readonly Icon trayIcon = LoadIcon(SystemInformation.SmallIconSize);
     private static WebView2 NewBrowser() => new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
-    private WebView2 browser = NewBrowser();
+    private WebView2? webControl;
+    private WebView2 browser
+    {
+        get
+        {
+            if (webControl != null) return webControl;
+            webControl = NewBrowser();
+            Controls.Add(webControl);
+            return webControl;
+        }
+    }
     private CoreWebView2? activeWeb;
     private readonly ToolStripMenuItem attach = new("固定到桌面并交互") { Enabled = false };
     private readonly ToolStripMenuItem pause = new("暂时显示桌面图标") { Visible = false };
@@ -121,7 +135,6 @@ internal sealed partial class Workbench : Form
         var area = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1280, 800);
         ClientSize = new Size(Math.Min(1440, area.Width * 9 / 10), Math.Min(900, area.Height * 9 / 10));
         MinimumSize = new Size(640, 420);
-        Controls.Add(browser);
 
         attach.Click += (_, _) => Pin();
         detach.Click += (_, _) => Unpin();
@@ -390,8 +403,8 @@ internal sealed partial class Workbench : Form
     {
         base.OnGotFocus(e);
         if (overview != null && overview.CanFocus) overview.Focus();
-        else if (layer is { Paused: false } && browser.CanFocus && !browser.ContainsFocus)
-            browser.Focus();
+        else if (layer is { Paused: false } && webControl is { CanFocus: true, ContainsFocus: false })
+            webControl.Focus();
     }
 
     private void RefreshLayer()
@@ -431,7 +444,9 @@ internal sealed partial class Workbench : Form
     {
         if (layer != null || parked) return;
         if (bound != null) RestoreWindow();
-        var text = bound == null
+        var text = board is { Islands: true }
+            ? "只把组件固定到系统桌面？空白区域保留 Windows 壁纸和图标，可在组件标题栏拖动，或从托盘还原。"
+            : bound == null
             ? "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？"
             : $"将工作台固定到{bound.Info.Name}并记住此屏幕的固定状态？\n\n桌面图标会被遮住，可在托盘「跨屏工作台」中分别显示图标或还原窗口。";
         if (MessageBox.Show(this, text,
@@ -449,6 +464,7 @@ internal sealed partial class Workbench : Form
             WindowState = FormWindowState.Normal;
             layer = DesktopLayer.Attach(Handle, bound?.Info.Id.ToUpperInvariant() ?? display);
             CheckOverviewScreen();
+            ClipDesktop();
             attach.Enabled = false;
             detach.Enabled = true;
             pause.Text = "暂时显示桌面图标";
@@ -487,6 +503,7 @@ internal sealed partial class Workbench : Form
         {
             layer.Restore();
             layer = null;
+            ClipDesktop();
             CheckOverviewScreen();
             SendMotionHint();
             layoutTimer.Stop();
@@ -511,6 +528,7 @@ internal sealed partial class Workbench : Form
         {
             activeWeb = null;
             environment = null;
+            board?.Dispose();
             overview?.Dispose();
             loading.Dispose();
             wakeTimer.Dispose();

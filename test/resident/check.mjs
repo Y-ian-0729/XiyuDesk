@@ -18,6 +18,8 @@ const { values } = parseArgs({
     seconds: { type: 'string', default: '10' },
     resources: { type: 'boolean' },
     all: { type: 'boolean' },
+    board: { type: 'boolean' },
+    turns: { type: 'string', default: '0' },
     switch: { type: 'boolean' },
     cycles: { type: 'string', default: '0' },
     shot: { type: 'string' },
@@ -39,9 +41,12 @@ const width = integer(values.width, 640, 5120)
 const height = integer(values.height, 420, 2880)
 const seconds = integer(values.seconds, 3, 180)
 const cycles = integer(values.cycles, 0, 60)
+const turns = integer(values.turns, 0, 2000)
+if (turns) values.board = true
+if (values.board) values.all = true
 assert(!cycles || values.resources, '--cycles needs --resources')
 assert(
-  !values.all || !(values.resources || values.switch || values.shot),
+  !values.all || !(values.resources || values.switch || (values.shot && !values.board)),
   '--all tests only the fully installed home',
 )
 const probe = join(import.meta.dirname, 'bin/Release/net10.0-windows10.0.17763.0/ResidentProbe.exe')
@@ -127,6 +132,8 @@ try {
     launcher,
     runtime,
     all: !!values.all,
+    board: !!values.board,
+    turns,
     resources: !!values.resources,
     switch: !!values.switch,
     shot: !!values.shot,
@@ -144,6 +151,8 @@ try {
       cycles,
       resources: run.resources,
       all: run.all,
+      board: run.board,
+      turns,
       switch: run.switch,
       shot: run.shot,
       release: !!values.release,

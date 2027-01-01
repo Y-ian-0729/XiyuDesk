@@ -15,6 +15,43 @@ const send = (res, status, data) => {
   res.end(JSON.stringify(data))
 }
 
+// The selected history can be much larger than the catalogue. Bound the
+// serialized copy and respect backpressure instead of materializing a second
+// multi-megabyte UTF-16 document and its encoded copy in the Node heap.
+async function sendHistory(res, snapshot) {
+  const { detail, ...catalogue } = snapshot
+  const { events, ...header } = detail
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  let part =
+    JSON.stringify(catalogue).slice(0, -1) +
+    ',"detail":' +
+    JSON.stringify(header).slice(0, -1) +
+    ',"events":['
+  for (let i = 0; i < events.length; i++) {
+    part += (i ? ',' : '') + JSON.stringify(events[i])
+    if (part.length < 32768) continue
+    if (!res.write(part)) {
+      await new Promise((resolve) => {
+        const done = () => {
+          res.off('close', done)
+          res.off('drain', done)
+          resolve()
+        }
+        res.once('close', done)
+        res.once('drain', done)
+        if (res.destroyed || !res.writableNeedDrain) done()
+      })
+      if (res.destroyed) return
+    }
+    part = ''
+  }
+  res.end(part + ']}}')
+}
+
 async function selection(req) {
   const parts = []
   const action = req.url === '/api/sessions/act'
@@ -329,9 +366,12 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
           )
           if (before !== generation) return send(res, 409, { code: 'STALE' })
         }
-        if (!res.destroyed) send(res, snapshot ? 200 : 409, snapshot ?? { code: 'BUSY' })
+        if (res.destroyed) return
+        if (snapshot?.detail?.events?.length) await sendHistory(res, snapshot)
+        else send(res, snapshot ? 200 : 409, snapshot ?? { code: 'BUSY' })
       } catch (err) {
         control.revoke()
+        if (res.headersSent) return res.destroy()
         send(res, 503, { code: err?.code === 'ENOENT' ? 'MISSING' : 'UNAVAILABLE' })
       } finally {
         busy = false

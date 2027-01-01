@@ -24,6 +24,7 @@ internal sealed class OverviewModel
     private JsonObject document;
     private int[] look;
     internal string? DisplayId { get; }
+    internal bool Detached { get; private init; }
     internal string Palette => Palettes[look[0]];
     internal Project[] Projects { get; }
     internal HashSet<string> Installed { get; }
@@ -102,21 +103,26 @@ internal sealed class OverviewModel
         return true;
     }
 
-    internal static OverviewModel? Open(string? text, WindowSettings settings, DisplayLayouts.Info? screen = null)
+    internal static OverviewModel? Open(string? text, WindowSettings settings, DisplayLayouts.Info? screen = null, bool detached = false)
     {
         if (string.IsNullOrEmpty(text) || text.Length > 8192) return null;
         try
         {
             var seed = JsonSerializer.Deserialize<Seed>(text, Json);
             if (seed?.Projects is not { Length: 4 } || seed.Components is not { Length: <= 32 } ||
-                seed.Components.Any(id => id is not ("resources" or "sessions" or "archive" or "notes" or
-                    "tasks" or "calendar" or "countdown" or "weather" or "designer" or "organizer" or
-                    "market" or "extensions" or "translation" or "crossScreen")) ||
+                seed.Components.Distinct().Count() != seed.Components.Length ||
+                seed.Components.Any(id => id == null || !NativeCatalog.Titles.ContainsKey(id)) ||
+                settings.NeedsFullRenderer(seed.Components, detached) ||
                 seed.Projects.Any(p => p == null || p.Max is <= 0 or > 1000 || p.Done < 0 || p.Done > p.Max ||
                     p.State is < 0 or > 2 || p.Day is <= 0 or > 10000000 || p.Days is <= 0 or > 10000000 ||
                     p.Name is not { Length: > 0 and <= 24 } || p.Task is not { Length: > 0 and <= 64 } ||
                     p.Color is not { Length: 7 } || p.Color[0] != '#' || !p.Color.Skip(1).All(char.IsAsciiHexDigit))) return null;
 
+            // Explicit system-desktop mode may coexist with a styled web
+            // workspace. Never deserialize it as a default layout or write
+            // temporary project filters back over that workspace.
+            if (detached)
+                return new(settings, seed, null, new JsonObject(), screen?.Id, null, [..Standard]) { Detached = true };
             var stored = settings.ReadForOverview();
             var doc = stored == null
                 ? new JsonObject { ["version"] = 1, ["active"] = 0, ["profiles"] = new JsonArray(new JsonObject()) }
@@ -152,6 +158,13 @@ internal sealed class OverviewModel
                 case "bars": case "line": updated[12] = action == "bars" ? 0 : 1; break;
                 case "order": updated[13] = ByUsage ? 0 : 1; break;
                 default: if (!star) return false; break;
+            }
+            if (Detached)
+            {
+                look = updated;
+                var key = "sample-" + action[^1];
+                if (star && !Bookmarks.Remove(key)) Bookmarks.Add(key);
+                return true;
             }
             if (!star && DisplayId != null)
             {

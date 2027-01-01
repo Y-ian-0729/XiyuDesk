@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../WidgetPorts.cs" Link="WidgetPorts.cs" />
     <Compile Include="../OverviewModel.cs" Link="OverviewModel.cs" />
+    <Compile Include="../NativeLayout.cs" Link="NativeLayout.cs" />
     <Compile Include="../HostOptions.cs" Link="HostOptions.cs" />
     <Compile Include="../DesktopLayer.cs" Link="DesktopLayer.cs" />
     <Compile Include="../DisplayLayouts.cs" Link="DisplayLayouts.cs" />

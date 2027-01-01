@@ -116,8 +116,24 @@ internal static class HostChecks
             Reject(() => s.SaveSpeed("lean"), "corrupt preference preserved");
             Check(File.ReadAllText(preferencePath) == invalid, "invalid preference intact");
             Check(OverviewModel.Open(null, s) == null && OverviewModel.Open("{}", s) == null &&
-                OverviewModel.Open(seed.Replace("resources", "music"),s) == null &&
+                OverviewModel.Open(seed.Replace("resources", "music"),s) != null &&
+                OverviewModel.Open(seed.Replace("resources", "unknown"),s) == null &&
                 OverviewModel.Open(seed.Replace("#123abc","#12ZZZZ"), s) == null, "reject unsafe overview data");
+            var displayKey = new string('a', 64);
+            var rect = new NativeBox("notes", 500, 700, 3100, 3100);
+            var layout = new NativeLayout(1, true, [rect]);
+            var storedBoard = s.StoreNative(displayKey, null, layout);
+            Check(new WindowSettings(store).NativeText(displayKey) == storedBoard &&
+                s.NativeText(null) == null, "separate native geometry per screen");
+            Reject(() => s.StoreNative(displayKey, null, layout), "stale card placement");
+            Reject(() => s.NativeText("../profile"), "untrusted screen id");
+            Reject(() => s.StoreNative(displayKey, storedBoard, layout with { Tiles = [rect, rect] }), "duplicate resident");
+            Reject(() => s.StoreNative(displayKey, storedBoard, layout with { Tiles = [rect with { X = int.MaxValue }] }), "overflow");
+            Reject(() => s.StoreNative(displayKey, storedBoard, layout with { Tiles = [rect with { Id = "sessions" }] }), "no saved DSH connections");
+            var boardPath = Path.Combine(store, "native-" + displayKey + "-v1.json");
+            File.WriteAllText(boardPath, """{"version":2,"tiles":[]}""");
+            Reject(() => s.StoreNative(displayKey, storedBoard, layout), "keep unsupported board intact");
+            Check(File.ReadAllText(boardPath).Contains("version\":2"), "unknown board preserved");
             var model = OverviewModel.Open(seed, s)!;
             Check(model.Edit("week") && model.Edit("bars") && model.Edit("order") &&
                   model.Edit("star1") && model.IsStar(1), "edit directly in native overview");
@@ -187,6 +203,11 @@ internal static class HostChecks
             File.Delete(v1);
             File.WriteAllText(Path.Combine(store,"workspace-v2.json"), "{}");
             Check(OverviewModel.Open(seed,s) == null, "newer layouts remain in web");
+            var detached = OverviewModel.Open(seed, s, detached: true);
+            var existing = Path.Combine(store, "workspace-v2.json");
+            var before = File.ReadAllText(existing);
+            Check(detached is { Detached: true } && detached.Edit("week") && detached.Edit("star0") &&
+                before == File.ReadAllText(existing), "opt-in system desktop preserves designer documents");
 
             var local = Path.Combine(temp.FullName, "User Profile");
             var root = Path.Combine(local, "Programs", "XiyuDesk");

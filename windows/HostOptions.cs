@@ -178,7 +178,7 @@ internal sealed class ScreenSwitch
     }
 }
 
-internal sealed class WindowSettings(string directory)
+internal sealed partial class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
     internal string WebProfile => Path.Combine(directory, "WebView2");

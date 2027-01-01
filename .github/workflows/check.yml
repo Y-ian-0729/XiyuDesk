@@ -35,6 +35,11 @@ jobs:
       - run: dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
       - run: dotnet run --project windows/tests/EndpointTests.csproj -c Release
       - run: dotnet build test/resident/Resident.csproj -c Release -warnaserror
+      - run: dotnet run --project test/native-cards/NativeCards.csproj -c Release
+      - run: dotnet run --project test/native-apps/NativeApps.csproj -c Release
+      - run: dotnet build test/native-sessions/NativeSessions.csproj -c Release -warnaserror
+      - run: node test/native-sessions/check.mjs
+      - run: node test/resident/check.mjs --board --seconds 3
       - run: ./windows/package.ps1
       - name: Verify the shipped Windows package and exercise rollback
         shell: pwsh

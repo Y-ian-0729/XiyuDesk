@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("汐屿桌面")]
 [assembly: AssemblyProduct("XiyuDesk")]
-[assembly: AssemblyVersion("0.26.0.0")]
+[assembly: AssemblyVersion("0.27.0.0")]
 
 internal static class Launcher
 {
@@ -25,6 +25,12 @@ internal static class Launcher
             "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE", "DEEPSEEK_API_KEY",
             "XIYU_DESKTOP_TOKEN", "XIYU_SYNC_TOKEN", "DOTNET_ROLL_FORWARD" }) env.Remove(key);
         if (!arguments.StartsWith("server/start.js ", StringComparison.Ordinal)) env.Remove("XIYU_TUTOR_API_KEY");
+        if (arguments.StartsWith("server/start.js ", StringComparison.Ordinal))
+        {
+            options.Arguments = "--max-semi-space-size=1 " + arguments;
+            if (String.IsNullOrEmpty(env["UV_THREADPOOL_SIZE"]))
+                env["UV_THREADPOOL_SIZE"] = env["XIYU_PRIVATE_POOL"] = "1";
+        }
         env["DOTNET_ROOT"] = env["DOTNET_ROOT_X64"] = Path.Combine(Root, @"runtime\dotnet");
         env["DOTNET_MULTILEVEL_LOOKUP"] = "0";
         env["DOTNET_DISABLE_GUI_ERRORS"] = "1";

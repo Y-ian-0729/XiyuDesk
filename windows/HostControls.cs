@@ -66,7 +66,7 @@ internal sealed partial class Workbench
     private void ToggleRemember()
     {
         if (!remember.Checked && MessageBox.Show(
-            "以后启动时，如果上次选择了固定，汐屿会在同一显示器上覆盖桌面图标。\n\n只记录固定偏好和显示器标识，不保存草稿、会话凭据或操作。确定开启吗？",
+            "以后启动时，如果上次选择了固定，汐屿会在同一显示器上恢复固定。整屏工作台会覆盖图标，系统桌面模式只覆盖组件区域。\n\n只记录固定偏好和显示器标识，不保存草稿、会话凭据或操作。确定开启吗？",
             "记住固定状态", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             != DialogResult.Yes) return;
         SavePreference(!remember.Checked);
@@ -118,6 +118,21 @@ internal sealed partial class Workbench
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
+        if (!e.Cancel && e.CloseReason == CloseReason.UserClosing && board != null && !DesktopWindowLost)
+        {
+            if (board.Item("sessions") is NativeSessions session && (session.Connected || !session.CanLeave))
+            {
+                e.Cancel = true;
+                session.RequestLeave(() => { if (!IsDisposed) BeginInvoke(Close); });
+            }
+            else if (board.Item("archive") is NativeSessions { CanLeave: false } archive)
+            {
+                e.Cancel = true;
+                archive.RequestLeave(() => { if (!IsDisposed) BeginInvoke(Close); });
+            }
+            else if (NativeBusy()) e.Cancel = true;
+            if (e.Cancel) quitting = false;
+        }
         if (!e.Cancel && e.CloseReason == CloseReason.UserClosing &&
             bound != null && !quitting && !OwnerWindow.quitting && !DesktopWindowLost)
         {
@@ -205,6 +220,7 @@ internal sealed partial class Workbench
     private void BrowserFailed(string reason)
     {
         if (failed || IsDisposed || Disposing || closing || !IsHandleCreated) return;
+        bool fallback = activating && overview != null && speed == "lean" && !mode.Enabled;
         failed = true;
         DropOverview();
         environment = null;
@@ -217,8 +233,18 @@ internal sealed partial class Workbench
         {
             if (IsDisposed || Disposing || closing) return;
             if (layer != null) RestoreWindow();
-            Controls.Remove(browser);
-            browser.Dispose();
+            webControl?.Dispose();
+            webControl = null;
+            if (fallback)
+            {
+                failed = false;
+                if (StartOverview())
+                {
+                    Warn("已恢复原生工作台", reason + " 需要完整界面的操作未重试。");
+                    return;
+                }
+                failed = true;
+            }
             Text = "汐屿桌面 · 工作台已中断";
             var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             panel.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
@@ -259,11 +285,10 @@ internal sealed partial class Workbench
         restoreDisplay = null;
         recovery?.Dispose();
         recovery = null;
-        browser.Dispose();
-        browser = NewBrowser();
+        webControl?.Dispose();
+        webControl = null;
         navigation = 0;
         failed = false;
-        Controls.Add(browser);
         InitializeBrowser(this, EventArgs.Empty);
     }
 }

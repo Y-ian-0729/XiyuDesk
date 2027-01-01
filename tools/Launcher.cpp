@@ -24,6 +24,11 @@ bool Prepare(const std::wstring& root, bool check) {
         if (!SetEnvironmentVariableW(key, nullptr) && GetLastError() != ERROR_ENVVAR_NOT_FOUND)
             return false;
     }
+    // Limit the stack commit of the local file pool. Never change user or
+    // machine environment. The service drops this override before spawning UI.
+    if (!GetEnvironmentVariableW(L"UV_THREADPOOL_SIZE", nullptr, 0) &&
+        (!SetEnvironmentVariableW(L"UV_THREADPOOL_SIZE", L"1") ||
+         !SetEnvironmentVariableW(L"XIYU_PRIVATE_POOL", L"1"))) return false;
     const auto runtime = root + L"runtime";
     const auto dotnet = runtime + L"\\dotnet";
     const DWORD size = GetEnvironmentVariableW(L"PATH", nullptr, 0);
@@ -65,8 +70,8 @@ int Run(bool check, bool automatic) {
         if (!Start(root, node, L"--input-type=module -e \"import './server/http.js'\"", code)) return 1;
         if (code != 0) return 3;
         if (!Start(root, L"windows\\XiyuDesk.exe", L"--check", code)) return 1;
-    } else if (!Start(root, node, automatic ? L"server/start.js --desktop --autostart"
-                                            : L"server/start.js --desktop", code)) return 1;
+    } else if (!Start(root, node, automatic ? L"--max-semi-space-size=1 server/start.js --desktop --autostart"
+                                            : L"--max-semi-space-size=1 server/start.js --desktop", code)) return 1;
     return static_cast<int>(code);
 }
 } // namespace

@@ -90,6 +90,50 @@ export function createWorkbench(options = {}) {
       res.end()
       return
     }
+    if (
+      options.sampleToken &&
+      req.url === '/api/native/archive' &&
+      components?.store.version('archive')
+    ) {
+      require('./native-archive.js')
+        .nativeArchive(req, res, options.sampleToken)
+        .catch(() => res.destroy())
+      return
+    }
+    if (options.sampleToken && req.url === '/api/native/examples') {
+      req.resume()
+      if (
+        req.method !== 'POST' ||
+        req.headers['x-xiyu-sync'] !== options.sampleToken ||
+        !/^(127\.0\.0\.1|localhost):[0-9]+$/.test(req.headers.host) ||
+        req.headers.origin !== 'http://' + req.headers.host ||
+        req.headers['sec-fetch-site'] !== 'same-origin'
+      ) {
+        res.writeHead(403).end()
+        return
+      }
+      // Reuse the same local examples as the browser. Never resolve DSH here.
+      const { sampleWorkspace, sampleColors } = require('../web/examples.js')
+      const sample = sampleWorkspace(sampleColors)
+      const { projects, content, sessions } = sample
+      const graphs = projects.map((p, i) => sample.graphData(p, i))
+      const revised = projects.map((p, i) => sample.graphData({ ...p, rev: 1 }, i))
+      const turns = projects.map((p, i) => {
+        const start = sessions[i].length
+        sample.appendTurn({ ...p, rev: 1, log: [{}] }, i, {
+          text: content[i].example,
+          node: 0,
+          step: '',
+          model: p.model,
+          mode: p.mode,
+          custom: false,
+        })
+        return sessions[i].splice(start).slice(1)
+      })
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ projects, content, sessions, graphs, revised, turns }))
+      return
+    }
     if (components && req.url === '/api/components') {
       components.handle(req, res).catch(() => res.destroy())
       return
@@ -133,6 +177,8 @@ export function createWorkbench(options = {}) {
     }
     handler(req, res)
   })
+  Object.defineProperty(server, 'nativeTutorKey', { value: tutorKey })
+  Object.defineProperty(server, 'nativeComponentKey', { value: components?.key })
   if (api) server.once('close', () => void api.close())
   server.shutdown = async () => {
     server.close()

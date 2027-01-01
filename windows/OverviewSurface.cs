@@ -11,6 +11,20 @@ internal sealed partial class OverviewSurface : Control
 {
     private OverviewModel model;
     internal string? DisplayId => model.DisplayId;
+    internal bool Detached => model.Detached;
+    internal IReadOnlySet<string> Installed => model.Installed;
+    internal void UpdateInstalled(IEnumerable<string> ids)
+    {
+        model.Installed.Clear();
+        model.Installed.UnionWith(ids);
+        Invalidate();
+    }
+    internal void SetCovered(bool value)
+    {
+        Visible = !value;
+        if (value) bands.Invalidate();
+        SetPaused(value);
+    }
     internal bool Monitoring => monitor != null;
     internal void SwitchScreen(OverviewModel value)
     {
@@ -497,6 +511,17 @@ internal sealed partial class OverviewSurface : Control
         TextAt("示例项目", 46, 911, 175, 36, 18, white, true);
         Circle(status[0], 50, 957, 3);
         TextAt("模拟交互", 61, 940, 190, 35, 15, muted);
+        Chip("系统桌面", "islands", 225, 919, 130, true);
+        if (!transferring && error == null)
+        {
+            int offset = 389;
+            foreach (var id in new[] { "dock", "apps", "organizer", "music", "focus", "tasks", "notes", "calendar" })
+                if (model.Installed.Contains(id))
+                {
+                    Chip(NativeCatalog.Titles[id], id, offset, 919, 114);
+                    offset += 126;
+                }
+        }
         if (model.Installed.Contains("resources")) Chip("资源监控", "monitor", 1434, 919, 120);
         if (transferring)
         {

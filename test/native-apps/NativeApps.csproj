@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.17763.57</WindowsSdkPackageVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../windows/NativeApps*.cs" />
+    <Compile Include="../../windows/NativeSoftware.cs" />
+    <Compile Include="../../windows/DockSettings.cs" />
+    <Compile Include="../../windows/DesktopOrganizer.cs" />
+    <Compile Include="../../windows/AppCatalog.cs" />
+  </ItemGroup>
+</Project>

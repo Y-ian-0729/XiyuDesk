@@ -12,6 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
     <Compile Include="../../windows/*.cs" />
     <EmbeddedResource Include="../../windows/XiyuDesk.ico" LogicalName="XiyuDesk.ico" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />

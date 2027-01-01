@@ -77,7 +77,7 @@ try {
         'bridge/package.json', 'bridge/cordis.patch.yml', 'bridge/LICENSE', 'bridge/index.js',
         'bridge/catalog.js', 'bridge/compatibility.js', 'bridge/public-events.js', 'bridge/channel.js', 'bridge/protocol.js', 'bridge/controller.js',
         'server/control.js', 'server/install-bridge.js',
-        'server/tutor.js', 'server/links.js', 'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
+        'server/tutor.js', 'server/links.js', 'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/native-archive.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'server/component-store.js', 'server/component-traffic.js', 'server/component-files.js', 'server/component-host.js', 'server/component-api.js',
         'docs/component-market.md', 'docs/resource-monitor.md', 'docs/performance.md'

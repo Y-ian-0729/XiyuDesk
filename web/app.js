@@ -2786,6 +2786,9 @@ async function attachPerformance() {
   // only navigate or open a known panel. No execution, approvals or sends.
   if (/^project[0-3]$/.test(action) && projects === sample.projects) return navigate(+action.at(-1))
   if (/^slot[0-2]$/.test(action)) return switchPreset(+action.at(-1))
+  if (action.startsWith('component:') && installed(action.slice(10))) {
+    return openComponent(action.slice(10))
+  }
   if (action === 'resources') {
     await openComponent('resources')
     // The monitor script is lazy. Only expand the same card that opened

@@ -11,7 +11,7 @@ namespace XiyuDesk;
 internal static class TreeSampler
 {
     private const int IntervalMs = 100;
-    private sealed record Sample(long Launcher, long Node, long Native, long WebView, long Other, long Commit, int Count)
+    private sealed record Sample(long Launcher, long Node, long Native, long WebView, long Other, long Commit, long NodeCommit, long NativeCommit, int Count)
     {
         internal long Total => Launcher + Node + Native + WebView + Other;
     }
@@ -28,7 +28,12 @@ internal static class TreeSampler
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = !run.Launcher
         };
-        if (!run.Launcher) info.ArgumentList.Add(entry);
+        if (!run.Launcher)
+        {
+            info.Environment.TryAdd("UV_THREADPOOL_SIZE", "1");
+            info.ArgumentList.Add("--max-semi-space-size=1");
+            info.ArgumentList.Add(entry);
+        }
         using var service = new Process { StartInfo = info };
         service.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
         var phaseFile = Path.Combine(run.Folder, "phase");
@@ -73,6 +78,8 @@ internal static class TreeSampler
         var valid = service.ExitCode == 0 && Phase("") == "complete" &&
             !File.Exists(Path.Combine(run.Folder, "failed"));
         var expected = new List<string> { run.All ? "all" : "home" };
+        if (run.Board) expected.AddRange(["library", "desktop", "flow", "messages", "reopened"]);
+        if (run.Turns > 0) expected.Add("history");
         if (run.Resources) expected.Add("monitor");
         if (run.Cycles > 0) expected.Add("afterCycles");
         if (run.Switch) expected.AddRange(["web", "restored"]);
@@ -92,7 +99,7 @@ internal static class TreeSampler
             bool stable = expected.Remove(stage.Name);
             bool consistent = rows.Count >= run.Seconds * 4 && stage.Incomplete == 0 &&
                 steady.All(s => s.Node > 0 && s.Native > 0 && (!run.Launcher || s.Launcher > 0) &&
-                    (stage.Name is "web" or "all" ? s.WebView > 0 : s.WebView == 0));
+                    (stage.Name == "web" ? s.WebView > 0 : s.WebView == 0));
             if (stable && !consistent)
             {
                 valid = false;
@@ -111,6 +118,7 @@ internal static class TreeSampler
                 launcherMiB = MiB(mid.Launcher), nodeMiB = MiB(mid.Node), hostMiB = MiB(mid.Native),
                 webViewMiB = MiB(mid.WebView), otherMiB = MiB(mid.Other),
                 peakPrivateCommitMiB = MiB(peakCommit),
+                nodeCommitMiB = MiB(mid.NodeCommit), hostCommitMiB = MiB(mid.NativeCommit),
                 steadyPrivateCommitMiB = stable ? MiB(steady.OrderBy(x => x.Commit).ElementAt(steady.Length / 2).Commit) : (double?)null,
                 within100MiB = withinBudget,
                 commitWithin100MiB = commitWithinBudget,
@@ -138,7 +146,7 @@ internal static class TreeSampler
         } while (Process32NextW(snapshot, ref row));
         if (Marshal.GetLastWin32Error() != 18) return null; // ERROR_NO_MORE_FILES
 
-        long launcher = 0, node = 0, native = 0, webView = 0, other = 0, commit = 0;
+        long launcher = 0, node = 0, native = 0, webView = 0, other = 0, commit = 0, nodeCommit = 0, nativeCommit = 0;
         Dictionary<int, long> births = [];
         bool Read(int pid, long parentTime, Role role, long priorBirth = 0)
         {
@@ -152,8 +160,8 @@ internal static class TreeSampler
             switch (role)
             {
                 case Role.Launcher: launcher += (long)m.PrivateSet; break;
-                case Role.Node: node += (long)m.PrivateSet; break;
-                case Role.Native: native += (long)m.PrivateSet; break;
+                case Role.Node: nodeCommit += (long)m.PrivateBytes; node += (long)m.PrivateSet; break;
+                case Role.Native: nativeCommit += (long)m.PrivateBytes; native += (long)m.PrivateSet; break;
                 case Role.WebView: webView += (long)m.PrivateSet; break;
                 default: other += (long)m.PrivateSet; break;
             }
@@ -175,7 +183,7 @@ internal static class TreeSampler
                     !Read(pid, oldest, role)) return null;
         } while (count != births.Count);
         tracked = births;
-        return new(launcher, node, native, webView, other, commit, births.Count);
+        return new(launcher, node, native, webView, other, commit, nodeCommit, nativeCommit, births.Count);
     }
 
     // Do not marshal process names, paths or window titles into managed strings.

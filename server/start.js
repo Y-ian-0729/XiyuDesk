@@ -43,6 +43,7 @@ if (native && !live && componentStore.installedSummary) {
 }
 const app = createWorkbench({
   componentStore,
+  sampleToken: syncToken,
   desktopToken,
   market: native,
   links,
@@ -87,6 +88,9 @@ app.listen(port, '127.0.0.1', () => {
   if (!native) return
   const exe = fileURLToPath(new URL('../windows/XiyuDesk.exe', import.meta.url))
   const packaged = existsSync(exe)
+  const childEnv = { ...process.env }
+  if (childEnv.XIYU_PRIVATE_POOL === '1') delete childEnv.UV_THREADPOOL_SIZE
+  delete childEnv.XIYU_PRIVATE_POOL
   child = spawn(
     packaged ? exe : 'dotnet',
     packaged ? [url] : ['run', '--project', 'windows/XiyuDesk.csproj', '--', url],
@@ -94,9 +98,11 @@ app.listen(port, '127.0.0.1', () => {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
       stdio: 'inherit',
       env: {
-        ...process.env,
+        ...childEnv,
         XIYU_DESKTOP_TOKEN: desktopToken,
         XIYU_COMPONENT_ROOT: config.root,
+        XIYU_TUTOR_TICKET: app.nativeTutorKey ?? '',
+        XIYU_COMPONENT_TICKET: app.nativeComponentKey ?? '',
         XIYU_NATIVE_HOME: home,
         XIYU_SCREEN_COMPONENT: componentStore.version('crossScreen') ? '1' : '0',
         XIYU_SYNC_TOKEN: syncToken,

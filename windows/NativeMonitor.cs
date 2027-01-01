@@ -304,13 +304,14 @@ internal sealed class NativeMonitor : Control
         {
             scale = next;
             var previous = body;
-            Font = body = new Font("Microsoft YaHei UI", U(13), FontStyle.Regular, GraphicsUnit.Pixel);
+            Font = body = new Font("Microsoft YaHei UI", scale * 13, FontStyle.Regular, GraphicsUnit.Pixel);
             previous?.Dispose();
             title?.Dispose();
-            small?.Dispose();
-            title = new Font(body.FontFamily, U(18), FontStyle.Bold, GraphicsUnit.Pixel);
-            small = new Font(body.FontFamily, U(12), FontStyle.Regular, GraphicsUnit.Pixel);
+            var oldHeader = small;
+            title = new Font(body.FontFamily, scale * 18, FontStyle.Bold, GraphicsUnit.Pixel);
+            small = new Font(body.FontFamily, scale * 12, FontStyle.Regular, GraphicsUnit.Pixel);
             foreach (var button in headers) button.Font = small;
+            oldHeader?.Dispose();
         }
 
         int x = Math.Max(U(16), (w - U(1512)) / 2), width = Math.Max(1, w - x * 2);
