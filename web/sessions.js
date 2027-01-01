@@ -52,15 +52,16 @@ const messageText = (blocks) =>
         .join('\n')
         .trim()
     : ''
-const clockFormat = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-})
+// All session clocks have the same 24-hour HH:mm format. Local Date handles
+// timezone offsets and daylight saving. Reuse labels within the same minute.
+const clockLabels = []
 function clock(time) {
+  if (!Number.isFinite(time)) return '—'
   const date = new Date(time)
-  if (!Number.isFinite(time) || !Number.isFinite(date.getTime())) return '—'
-  return clockFormat.format(date)
+  const h = date.getHours()
+  if (!Number.isFinite(h)) return '—'
+  const m = date.getMinutes()
+  return (clockLabels[h * 60 + m] ??= (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m)
 }
 const endLabels = {
   completed: '已完成',

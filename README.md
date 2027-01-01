@@ -5,17 +5,19 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.27.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
+**0.28.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
 
 ![项目总览与分时用量，图中为示例数据](docs/overview.png)
 
-## 0.27 原生工作台与系统桌面
+## 0.28 Windows 原生工作台
 
 默认使用「极致轻量」。在主页点「系统桌面」，选择「＋ 组件库」，打开需要的组件，再点「固定到桌面」。Windows 负责绘制壁纸和桌面图标，汐屿只占用浮动工具栏和卡片的范围。拖动标题栏移动卡片，拖动下沿调整大小。关闭卡片会将它移出当前布局，卸载组件需在组件库另行确认。若希望分类和移动文件，可单独安装「桌面整理」。
 
-标准主页、组件库、DSH 会话总览、流程图、消息详情、离线归档和常用组件可以直接在 Windows 窗口中工作。首次打开「同步 DSH」须选择只读或双向模式。恢复桌面不自动恢复会话授权。高级设计、跨屏同时运行、复杂自动化和部分编辑器仍使用完整工作台。
+Windows 版的项目总览、流程、详情、归档与组件均由原生控件绘制。壁纸、布局设计、场景、联动工作室、主题市场和跨屏工作台已迁移，宿主与安装包没有 WebView2 依赖。工具栏打开组件库后可单独添加所需组件。工作台启动时不会恢复 DSH 授权。
 
-**100 MiB 是整棵进程树的目标。** 专用工作集与专用提交量分别验收。打开完整界面、长会话或大量媒体时仍可能超出。各模式的适用条件、回收保护和复测命令见[内存与性能模式](docs/performance.md)。
+每块扩展屏可以独立保存布局、切换场景和固定。需要在固定时显示自选背景，可在托盘的「性能模式」切换，默认保留 Windows 图标。新布局优先使用原生记录，首次读取旧版主页时，合并到同一卡片的旧子视图只沿用首个可见位置。原文件保留。
+
+内存预算以整棵进程树计。基础常驻工作集目标为 50 MiB，常用组件为 70 MiB，重载时专用工作集与专用提交峰值分别为 100 MiB。应用没有硬性内存上限。复测命令、渲染差异与测量范围见[内存与性能模式](docs/performance.md)。
 
 ## 0.25 系统资源监控
 
@@ -339,12 +341,12 @@ Windows 版将方案、指令、星标、计时和播放器偏好保存在 `%LOC
 
 ### Windows x64 免编译版
 
-从 [GitHub Actions](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/check.yml) 选择成功的运行记录，下载 `XiyuDesk-windows-x64`。解压外层构建产物，检查内部 ZIP 和同名 `.sha256`，再完整解压 ZIP。目标系统为 Windows 10 22H2 / 11 x64，建议保留系统自带的 .NET Framework 4.x，完整界面需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。包内已附 Node.js 24.24.0 和 .NET 10.0.16 桌面运行时。
+从 [GitHub Actions](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/check.yml) 选择成功的运行记录，下载 `XiyuDesk-windows-x64`。解压外层构建产物，检查内部 ZIP 和同名 `.sha256`，再完整解压 ZIP。目标系统为 Windows 10 22H2 / 11 x64，建议保留系统自带的 .NET Framework 4.x。包内已附 Node.js 24.24.0 和 .NET 10.0.16 桌面运行时。
 
 - **便携使用**　双击根目录的 `XiyuDesk.exe`。默认模式无需提供 API 密钥。`windows\XiyuDesk.exe` 由根目录启动器调用。
 - **安装和升级**　退出旧工作台，双击 `install.cmd`。逐文件校验成功后，应用会安装到 `%LOCALAPPDATA%\Programs\XiyuDesk` 并加入开始菜单。卸载可运行 `uninstall.cmd`。安装器保留设置和整理记录。详见 [Windows 宿主说明](windows/README.md)。
 - **独立实时项目**　`start-live.cmd` 可额外启用需要自己提供 API 密钥的独立对话。操作 DSH 原会话只需下文的桥接插件。
-- **无窗口自检**　在解压目录中用 PowerShell 执行 `(Start-Process .\XiyuDesk.exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru).ExitCode`。返回 0 表示私有运行环境、服务模块和 WebView2 检查通过，4 表示缺少 WebView2。检查不会打开 DSH。
+- **无窗口自检**　在解压目录中用 PowerShell 执行 `(Start-Process .\XiyuDesk.exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru).ExitCode`。返回 0 表示私有运行环境、服务模块和 Windows 媒体程序集检查通过。检查不会打开 DSH。
 
 此版未做发布者代码签名。包内 `SHA256SUMS.txt` 可检出文件损坏。部署前还应核对可信来源的 ZIP 摘要和对应提交。随包运行时独立于系统安装，请通过升级发行包或重新构建应用来更新。
 
@@ -360,7 +362,7 @@ npm start
 
 打开 [本地工作台](http://127.0.0.1:47185/)。按 Ctrl+C 停止服务。端口冲突时可先设置环境变量 `XIYU_PORT`。
 
-Windows 10/11 另需 .NET 10 SDK 和 WebView2 Runtime。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。第一次运行需要还原 WebView2 的 NuGet 依赖。
+Windows 10/11 源码构建另需 .NET 10 SDK。双击根目录的 [`start.cmd`](start.cmd) 或运行 `npm run desktop`，本地服务会分配独立端口，宿主退出时一起关闭。发行版启动器按需启动本地服务。
 
 ## 固定到桌面并交互
 
@@ -505,7 +507,7 @@ dsh plugin --profile web add "link:$((Get-Location).Path)"
 
 ## 本地测试
 
-自动化测试使用合成数据、模拟 SDK 进程与本机临时端口，无需 API 密钥。Windows 联调使用官方 DSH 0.3.0-rc.4 的 SDK 和独立宿主配置，模型服务只监听本机。在模拟桌面层中用 WebView2 验证了原会话追问、工具审批与停止。测试还覆盖宿主重启后恢复历史、排队、失败续跑和用量统计。尚未用付费 API 做公网验证。
+自动化测试使用合成数据、模拟 SDK 进程与本机临时端口，无需 API 密钥。Windows 联调使用官方 DSH 0.3.0-rc.4 的 SDK 和独立宿主配置，模型服务只监听本机。旧版曾在模拟桌面层中用 WebView2 验证了原会话追问、工具审批与停止。测试还覆盖宿主重启后恢复历史、排队、失败续跑和用量统计。尚未用付费 API 做公网验证。
 
 ```powershell
 npm test
@@ -518,13 +520,13 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 ./windows/package.ps1
 ```
 
-Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.27.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.27.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.28.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.28.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
 
 [上游兼容测试](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/compat.yml) 每周二检查 npm 的 `latest` 和 `alpha` 两个发布通道，也可手动触发。它在 Windows 临时配置中安装同版本的官方 `dsh`、`dsh-base` 和 `dsh-web-app`，验证真实插件的会话读取、上下文追问、审批、停止和队列恢复。只使用本机模拟模型，不访问用户账号。测试环境对临时存储的刷盘做了模拟，结果仅代表运行时接口。上游检查失败不会自动更改用户的 DSH 安装。
 
 | DSH 版本 | 本地隔离验证 | 使用边界 |
 | --- | --- | --- |
-| 0.3.0-rc.4 | 桌面版随附的宿主与插件管理器，模拟桌面上的 WebView2 操作 | 使用独立配置验证允许、拒绝、停止及上下文追问。 |
+| 0.3.0-rc.4 | 历史联调记录，旧版嵌入界面与插件管理器 | 使用独立配置验证允许、拒绝、停止及上下文追问。 |
 | 0.4.0-rc.2 | 官方 npm 宿主，标准服务依赖 | 已验证会话列表和历史、追问、审批、停止及恢复队列。 |
 | 0.4.1-alpha.1 | 官方 npm 宿主，需要在测试配置中明确声明审批服务依赖 | 默认测试配置下审批服务未完成启动。显式声明依赖后通过接口检查，尚不建议在生产环境使用该预发布版。 |
 

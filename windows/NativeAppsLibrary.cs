@@ -256,7 +256,7 @@ internal sealed partial class NativeApps
         if (!Active || launching || !CanLeave || !Available(id)) return;
         if (Tools.Contains(id))
         {
-            open(id switch { "0" => "apps", "1" => "home", "2" => "web:archive", "3" => "project0", "7" => "organizer", _ => "music" });
+            open(id switch { "0" => "apps", "1" => "home", "2" => "archive", "3" => "project0", "7" => "organizer", _ => "music" });
             return;
         }
         if (!catalog.ContainsKey(id)) { Say("应用不可用，请在应用库中刷新。", true); return; }

@@ -19,10 +19,11 @@ internal sealed partial class NativeTutor : UserControl
     private int modeIndex;
     private readonly record struct Turn(string question, string answer);
     private readonly List<Turn> history = new(3);
-    private readonly string? token;
-    private readonly Uri root;
+    internal Func<Task<(Uri, string)>>? ConnectService = null;
+    private string? token;
+    private Uri root;
     private readonly bool translate;
-    private readonly HttpClient? client;
+    private HttpClient? client;
     private readonly Font body;
     private string? version;
     private bool connected, checking, paused, sent, disposed, inspected, stale;
@@ -113,8 +114,16 @@ internal sealed partial class NativeTutor : UserControl
         if (paused || !IsHandleCreated || !Visible) { pending?.Cancel(); return; }
         if (inspected) return;
         inspected = true;
-        if (client == null) { status.Text = "独立模型未连接，请打开设置。"; return; }
+        if (client == null) { status.Text = ConnectService == null ? "独立模型未连接，请打开设置。" : "点击连接检查独立模型配置。"; RefreshState(); return; }
         _ = Send(true); // local configuration only, never starts generation
+    }
+
+    internal void ProviderChanged()
+    {
+        connected = false;
+        stale = history.Count != 0;
+        status.Text = stale ? "配置已变更，请复制追问后清空。" : "配置已变更，请重新连接。";
+        RefreshState();
     }
 
     private void ResetPanel()
@@ -144,8 +153,8 @@ internal sealed partial class NativeTutor : UserControl
         setup.Enabled = !busy;
         excerpt.ReadOnly = !connected || busy || follow;
         question.ReadOnly = !connected || busy;
-        submit.Enabled = !stale && client != null && (!connected || busy || (follow ? question : excerpt).TextLength != 0);
-        submit.Text = busy ? "停止" : !connected ? "重新连接" : follow ? "发送追问" : translate ? "发送并翻译" : "发送选文";
+        submit.Enabled = !stale && (client != null || ConnectService != null) && (!connected || busy || (follow ? question : excerpt).TextLength != 0);
+        submit.Text = busy ? "停止" : client == null ? "连接" : !connected ? "重新连接" : follow ? "发送追问" : translate ? "发送并翻译" : "发送选文";
         if (wasFollowing != question.Visible) Arrange();
     }
 
@@ -233,7 +242,7 @@ internal sealed partial class NativeTutor : UserControl
 
     private async Task Send(bool info)
     {
-        if (disposed || paused || stale || pending != null || client == null || !info && !connected) return;
+        if (disposed || paused || stale || pending != null || client == null && ConnectService == null || !info && !connected) return;
         var bytes = Payload(info);
         if (bytes == null) return;
         using var cts = pending = new CancellationTokenSource(TimeSpan.FromSeconds(info ? 8 : translate ? 50 : 95));
@@ -244,6 +253,15 @@ internal sealed partial class NativeTutor : UserControl
         string previous = output.Text;
         try
         {
+            if (ConnectService != null && info)
+            {
+                (root, token) = await ConnectService();
+                cts.Token.ThrowIfCancellationRequested();
+                if (!NativeCard.CanRequest(root, token)) throw new IOException();
+                client ??= new HttpClient(new HttpClientHandler
+                    { UseCookies = false, UseProxy = false, AllowAutoRedirect = false });
+            }
+            if (client == null) throw new IOException();
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(root, "/api/tutor"));
             request.Headers.Add("Origin", root.GetLeftPart(UriPartial.Authority));
             request.Headers.Add("X-Xiyu-Tutor", token);

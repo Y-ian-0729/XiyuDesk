@@ -14,6 +14,10 @@ internal sealed partial class NativeSessions
     {
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        // File mtimeNs converted to milliseconds can retain a sub-millisecond
+        // fraction. A bridge usually supplies an integer instead.
+        var local = System.Text.Json.JsonSerializer.Deserialize<Project>("""{"modified":1798773313417.8071}""", Json);
+        Require(local?.Modified == 1798773313417.8071, "fractional local file timestamp");
         var root = new Uri(args.Single());
         var token = Environment.GetEnvironmentVariable("XIYU_TEST_TOKEN")!;
         using var process = Process.GetCurrentProcess();

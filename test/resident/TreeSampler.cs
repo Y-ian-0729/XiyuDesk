@@ -24,16 +24,12 @@ internal static class TreeSampler
 
     internal static int Observe(string node, string entry, Scenario run)
     {
-        var info = new ProcessStartInfo(run.Launcher ? Path.Combine(run.Folder, "XiyuDesk.exe") : node)
+        var info = new ProcessStartInfo(run.Launcher ? Path.Combine(run.Folder, "XiyuDesk.exe") : Environment.ProcessPath!)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = !run.Launcher
         };
-        if (!run.Launcher)
-        {
-            info.Environment.TryAdd("UV_THREADPOOL_SIZE", "1");
-            info.ArgumentList.Add("--max-semi-space-size=1");
-            info.ArgumentList.Add(entry);
-        }
+        info.Environment["XIYU_PROBE_NODE"] = run.Launcher ? Path.Combine(run.Folder, "runtime", "node.exe") : node;
+        info.Environment["XIYU_PROBE_ENTRY"] = entry;
         using var service = new Process { StartInfo = info };
         service.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
         var phaseFile = Path.Combine(run.Folder, "phase");
@@ -61,9 +57,15 @@ internal static class TreeSampler
                 if (name == "complete") break;
                 if (stages.Count == 0 || stages[^1].Name != name) stages.Add(new(name));
                 var sample = ReadTree(service.Id, run.Launcher, ref tracked);
+                // Process creation may cross the phase marker during enumeration.
+                // Retain the sample and its peaks, but attribute the transition to
+                // the newly requested action, not the preceding idle screen.
+                var after = Phase(name);
+                if (after != name && after is "openProject" or "openAll" or "activate" or "mount" or "unloadLibrary" or "unloadAll")
+                    stages.Add(new(after));
                 if (sample != null) stages[^1].Samples.Add(sample);
                 else stages[^1].Incomplete++;
-                if (start > 150000 + 4000 * run.Seconds) throw new TimeoutException();
+                if (start > 150000 + 24000 * run.Seconds + 1000 * run.Hold) throw new TimeoutException();
                 service.WaitForExit(Math.Max(1, IntervalMs - (int)(watch.ElapsedMilliseconds - start)));
             }
             if (!service.WaitForExit(12000)) throw new TimeoutException();
@@ -78,11 +80,11 @@ internal static class TreeSampler
         var valid = service.ExitCode == 0 && Phase("") == "complete" &&
             !File.Exists(Path.Combine(run.Folder, "failed"));
         var expected = new List<string> { run.All ? "all" : "home" };
-        if (run.Board) expected.AddRange(["library", "desktop", "flow", "messages", "reopened"]);
-        if (run.Turns > 0) expected.Add("history");
+        if (run.Board) expected.AddRange(["library", "common", "desktop", "advanced", "screens", "flow", "messages", "reopened"]);
+        if (run.Turns > 0) expected.AddRange(["history", "combined"]);
         if (run.Resources) expected.Add("monitor");
         if (run.Cycles > 0) expected.Add("afterCycles");
-        if (run.Switch) expected.AddRange(["web", "restored"]);
+        if (run.Switch) expected.AddRange(["project", "restored"]);
         foreach (var stage in stages)
         {
             var rows = stage.Samples;
@@ -97,9 +99,12 @@ internal static class TreeSampler
             var mid = steady[steady.Length / 2];
             var peak = rows.MaxBy(s => s.Total)!;
             bool stable = expected.Remove(stage.Name);
-            bool consistent = rows.Count >= run.Seconds * 4 && stage.Incomplete == 0 &&
-                steady.All(s => s.Node > 0 && s.Native > 0 && (!run.Launcher || s.Launcher > 0) &&
-                    (stage.Name == "web" ? s.WebView > 0 : s.WebView == 0));
+            bool network = stage.Name is "library" or "flow" or "messages" or "history" or "project" or "combined";
+            bool consistent = rows.Count >= run.Duration(stage.Name) * 4 && stage.Incomplete == 0 &&
+                steady.All(s => (s.Node > 0) == network && s.Native > 0 && (!run.Launcher || s.Launcher > 0));
+            if (rows.Any(s => s.WebView != 0)) valid = false;
+            int target = stage.Name switch { "home" => 50, "common" => 70, _ => 100 };
+            if (stable && run.Enforce && mid.Total > target * 1048576L) valid = false;
             if (stable && !consistent)
             {
                 valid = false;
@@ -112,7 +117,7 @@ internal static class TreeSampler
             if (run.EnforceCommit && commitWithinBudget != true) valid = false;
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                phase = stage.Name, samples = rows.Count, incomplete = stage.Incomplete, intervalMs = IntervalMs,
+                phase = stage.Name, steadyTargetMiB = target, samples = rows.Count, incomplete = stage.Incomplete, intervalMs = IntervalMs,
                 maxProcesses = rows.Max(x => x.Count), peakPrivateWorkingSetMiB = MiB(peak.Total),
                 steadyPrivateWorkingSetMiB = stable ? MiB(mid.Total) : (double?)null,
                 launcherMiB = MiB(mid.Launcher), nodeMiB = MiB(mid.Node), hostMiB = MiB(mid.Native),
@@ -124,6 +129,8 @@ internal static class TreeSampler
                 commitWithin100MiB = commitWithinBudget,
             }));
         }
+        if (!valid && File.Exists(Path.Combine(run.Folder, "failed")))
+            Console.Error.WriteLine(File.ReadAllText(Path.Combine(run.Folder, "failed")));
         return valid && expected.Count == 0 ? 0 : 1;
     }
 
@@ -140,7 +147,7 @@ internal static class TreeSampler
             int end = name.IndexOf('\0');
             if (end >= 0) name = name[..end];
             var role = name.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase) ? Role.WebView :
-                name.Equals("ResidentProbe.exe", StringComparison.OrdinalIgnoreCase) ? Role.Native :
+                name.Equals("XiyuDesk.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("ResidentProbe.exe", StringComparison.OrdinalIgnoreCase) ? Role.Native :
                 name.Equals("node.exe", StringComparison.OrdinalIgnoreCase) ? Role.Node : Role.Other;
             processes.Add((row.Id, row.Parent, role));
         } while (Process32NextW(snapshot, ref row));
@@ -168,7 +175,7 @@ internal static class TreeSampler
             commit += (long)m.PrivateBytes;
             return true;
         }
-        if (!Read(root, 0, withLauncher ? Role.Launcher : Role.Node)) return null;
+        if (!Read(root, 0, withLauncher ? Role.Launcher : Role.Native)) return null;
         // A renderer can outlive its immediate browser parent. Keep charging
         // it until it exits. A reused PID with a different birth time is new.
         foreach (var (pid, _, role) in processes)

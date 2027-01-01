@@ -10,7 +10,7 @@ internal sealed partial class NativeSessions
 {
     private sealed record Project(string Id, string Bookmark, string Version, string Name, string Model,
         int Done, int Max, int State, string Status, int Calls, Usage? Usage, bool Pinned, bool Busy,
-        bool Partial, bool Truncated, long Modified, string? Title, string? Mode, long Day, long Days)
+        bool Partial, bool Truncated, double Modified, string? Title, string? Mode, long Day, long Days)
     {
         internal long? Tokens => Usage is null ? null : Usage.Input + Usage.Output;
     }
@@ -68,6 +68,33 @@ internal sealed partial class NativeSessions
 
     private sealed class RowReader : JsonConverter<Row>
     {
+        // Reuse only short labels already seen in this read context. Never intern
+        // transcripts or hold onto user content via a static string dictionary.
+        private static string Label(ref Utf8JsonReader r)
+        {
+            if (r.TokenType != JsonTokenType.String) return r.GetString() ?? "";
+            if (r.ValueTextEquals(""u8)) return "";
+            if (r.ValueTextEquals("plan"u8)) return "plan";
+            if (r.ValueTextEquals("read"u8)) return "read";
+            if (r.ValueTextEquals("ok"u8)) return "ok";
+            if (r.ValueTextEquals("me"u8)) return "me";
+            if (r.ValueTextEquals("ai"u8)) return "ai";
+            if (r.ValueTextEquals("end"u8)) return "end";
+            if (r.ValueTextEquals("info"u8)) return "info";
+            return r.GetString() ?? "";
+        }
+        private static readonly string?[] Times = new string[1440];
+        private static string Clock(ref Utf8JsonReader r)
+        {
+            var b = r.ValueSpan;
+            if (r.TokenType == JsonTokenType.String && !r.HasValueSequence && b.Length == 5 && b[2] == ':' &&
+                (uint)(b[0]-48) < 3 && (uint)(b[1]-48) < 10 && (uint)(b[3]-48) < 6 && (uint)(b[4]-48) < 10)
+            {
+                int minute = ((b[0]-48)*10+b[1]-48)*60+(b[3]-48)*10+b[4]-48;
+                if (minute < Times.Length) return Times[minute] ??= r.GetString()!;
+            }
+            return r.GetString() ?? "";
+        }
         public override Row Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
             if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException();
@@ -78,8 +105,8 @@ internal sealed partial class NativeSessions
             {
                 switch (column++)
                 {
-                    case 0: time = reader.GetString() ?? ""; break;
-                    case 1: kind = reader.GetString() ?? ""; break;
+                    case 0: time = Clock(ref reader); break;
+                    case 1: kind = Label(ref reader); break;
                     case 2: node = reader.GetInt32(); break;
                     case 3: body = reader.GetString() ?? ""; break;
                     case 4: hint = reader.GetString() ?? ""; break;
@@ -110,8 +137,25 @@ internal sealed partial class NativeSessions
         MaxDepth = 24, AllowDuplicateProperties = false
     };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly HttpClient client;
-    private readonly string key;
+    private HttpClient client;
+    private string key;
+    internal Func<Task<(Uri, string)>>? ResolveService = null;
+
+    // Only a fresh read can rebind. A write always uses its original grant and
+    // never gets repeated, including on connection loss after an approval.
+    private async Task EnsureReadEndpoint()
+    {
+        if (ResolveService == null) return;
+        var (root, token) = await ResolveService();
+        if (IsDisposed || leaving) throw new OperationCanceledException();
+        if (key == token && client.BaseAddress == root) return;
+        channel = null;
+        CheckDecision();
+        var fresh = LocalClient(root, token);
+        client.Dispose();
+        client = fresh;
+        key = token;
+    }
 
     private sealed class ChannelException(string? code) : Exception
     {
@@ -128,6 +172,7 @@ internal sealed partial class NativeSessions
             AllowAutoRedirect = false, UseCookies = false, UseProxy = false
         }) { BaseAddress = site.Root };
         client.DefaultRequestHeaders.Add("Origin", site.Root.GetLeftPart(UriPartial.Authority));
+        client.DefaultRequestHeaders.Add("X-Xiyu-Panel", Guid.NewGuid().ToString("N"));
         client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
         return client;
     }

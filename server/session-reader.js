@@ -1,10 +1,20 @@
 // Read the DSH desktop JSONL backend without opening its writer, lease or migration APIs.
 // Data returned here is private. Project it to visible events before leaving the server.
-import { constants as fs } from 'node:fs'
+import {
+  constants as fs,
+  closeSync,
+  fstatSync,
+  lstatSync,
+  opendirSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from 'node:fs'
+import { setImmediate as relinquish } from 'node:timers/promises'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import { constants as zlib, createZstdDecompress } from 'node:zlib'
+import { constants as zlib, createZstdDecompress, zstdDecompressSync } from 'node:zlib'
 
 const limit = 32 * 1024 * 1024
 const rowsLimit = 20000
@@ -24,23 +34,57 @@ export function defaultSessionRoot(env = process.env) {
   return resolve(root, 'sessions')
 }
 
+// The native service runs outside the UI process. Windows libuv commits
+// an 8 MiB worker stack on the first asynchronous file operation. Read
+// bounded chunks here and explicitly yield to commands and cancellation.
+// Browser servers retain the asynchronous file adapter.
+const asyncFiles = { lstat, open, opendir, realpath, cooperative: false }
+const smallFiles = {
+  cooperative: true,
+  lstat: lstatSync,
+  realpath: realpathSync.native,
+  async *opendir(path) {
+    const dir = opendirSync(path)
+    try {
+      let count = 0
+      for (let item; (item = dir.readSync()) !== null; ) {
+        if (++count % 32 === 0) await relinquish()
+        yield item
+      }
+    } finally {
+      dir.closeSync()
+    }
+  },
+  open(path, flags) {
+    const fd = openSync(path, flags)
+    return {
+      stat: (opts) => fstatSync(fd, opts),
+      close: () => closeSync(fd),
+      async read(buffer, offset, length, position) {
+        await relinquish()
+        return { bytesRead: readSync(fd, buffer, offset, Math.min(length, 65536), position) }
+      },
+    }
+  },
+}
+
 // Refuse junctions and aliases, including a directory swapped after enumeration.
-async function directory(path) {
-  const meta = await lstat(path)
-  if (!meta.isDirectory() || meta.isSymbolicLink() || !samePath(await realpath(path), path))
+async function directory(path, io) {
+  const meta = await io.lstat(path)
+  if (!meta.isDirectory() || meta.isSymbolicLink() || !samePath(await io.realpath(path), path))
     throw unsafe()
 }
 
-async function snapshot(path, maximum, expected, read = readBytes) {
-  const before = await lstat(path, { bigint: true })
+async function snapshot(io, path, maximum, expected, read = readBytes) {
+  const before = await io.lstat(path, { bigint: true })
   if (
     !plain(before) ||
     before.size > maximum ||
     (expected && stamp(before) !== expected) ||
-    !samePath(await realpath(path), path)
+    !samePath(await io.realpath(path), path)
   )
     throw unsafe()
-  const handle = await open(path, fs.O_RDONLY | (fs.O_NOFOLLOW ?? 0) | (fs.O_NONBLOCK ?? 0))
+  const handle = await io.open(path, fs.O_RDONLY | (fs.O_NOFOLLOW ?? 0) | (fs.O_NONBLOCK ?? 0))
   try {
     const opened = await handle.stat({ bigint: true })
     if (!plain(opened) || stamp(opened) !== stamp(before)) throw unsafe()
@@ -70,19 +114,19 @@ async function readBytes(handle, size) {
 
 // DSH stores archive membership outside the log in the workspace singleton.
 // Read only this well-known registry, never follow paths in it or expose the tables.
-async function workspace(root) {
+async function workspace(root, io) {
   const empty = { archived: new Set(), pinned: new Set() }
   if (!samePath(root, join(dirname(root), 'sessions'))) return empty
   const dir = join(dirname(root), 'storages')
   const path = join(dir, 'workspace.json')
   try {
-    await directory(dir)
-    await lstat(path)
+    await directory(dir, io)
+    await io.lstat(path)
   } catch (e) {
     if (e.code === 'ENOENT') return empty
     throw unsafe()
   }
-  const bytes = await snapshot(path, 4 * 1024 * 1024)
+  const bytes = await snapshot(io, path, 4 * 1024 * 1024)
   let document
   try {
     document = JSON.parse(bytes.toString('utf8'))
@@ -104,10 +148,10 @@ async function workspace(root) {
 
 const decode = (name) =>
   name.replace(/~([0-9A-F]{4})/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
-async function latest(folder) {
+async function latest(folder, io) {
   let selected = null,
     count = 0
-  for await (const item of await opendir(folder)) {
+  for await (const item of await io.opendir(folder)) {
     if (++count > 256) throw invalid()
     const match = generation.exec(item.name)
     if (!match) continue
@@ -120,20 +164,21 @@ async function latest(folder) {
     selected = join(folder, item.name)
   }
   if (!selected) throw invalid()
-  const meta = await lstat(selected, { bigint: true })
+  const meta = await io.lstat(selected, { bigint: true })
   if (!plain(meta) || meta.size > limit) throw unsafe()
   return { path: selected, stamp: stamp(meta), modified: Number(meta.mtimeNs) / 1e6 }
 }
 
-export async function findSessions(root) {
+export async function findSessions(root, cooperative = false) {
+  const io = cooperative ? smallFiles : asyncFiles
   if (!isAbsolute(root)) throw unsafe()
   root = resolve(root)
-  await directory(root)
-  const { archived, pinned } = await workspace(root)
+  await directory(root, io)
+  const { archived, pinned } = await workspace(root, io)
   const files = []
   let skipped = 0,
     entries = 0
-  projects: for await (const project of await opendir(root)) {
+  projects: for await (const project of await io.opendir(root)) {
     if (++entries > 8192) {
       skipped++
       break
@@ -144,8 +189,8 @@ export async function findSessions(root) {
     }
     const parent = join(root, project.name)
     try {
-      await directory(parent)
-      for await (const session of await opendir(parent)) {
+      await directory(parent, io)
+      for await (const session of await io.opendir(parent)) {
         if (++entries > 8192) {
           skipped++
           break projects
@@ -163,8 +208,8 @@ export async function findSessions(root) {
         if (archived.has(id)) continue
         const folder = join(parent, session.name)
         try {
-          await directory(folder)
-          const entry = await latest(folder)
+          await directory(folder, io)
+          const entry = await latest(folder, io)
           entry.sessionId = id
           if (pinned.has(id)) entry.pinned = true
           files.push(entry)
@@ -207,7 +252,7 @@ function frameEnd(bytes, start) {
 
 // Keep the original append boundary even while a writer extends the file.
 // Reuse a 64 KiB buffer and grow only for an individual large Zstd frame.
-async function parse(handle, size, compressed, accept) {
+async function parse(handle, size, compressed, accept, cooperative) {
   let header,
     used = 0,
     count = 0,
@@ -277,11 +322,23 @@ async function parse(handle, size, compressed, accept) {
       if (end === null) break
       if (++frames > rowsLimit + 1 || used >= limit) throw invalid()
       const prior = used
-      const decoder = createZstdDecompress({
-        params: { [zlib.ZSTD_d_windowLogMax]: 25 },
-      })
-      decoder.end(loaded.subarray(pos, end))
-      for await (const chunk of decoder) records(chunk)
+      const params = { [zlib.ZSTD_d_windowLogMax]: 25 }
+      const frame = loaded.subarray(pos, end)
+      let small
+      if (cooperative && frame.length <= 65536) {
+        if (frames % 32 === 0) await relinquish()
+        try {
+          small = zstdDecompressSync(frame, { params, maxOutputLength: 131072 })
+        } catch (err) {
+          if (err.code !== 'ERR_BUFFER_TOO_LARGE') throw err
+        }
+      }
+      if (small) records(small)
+      else {
+        const decoder = createZstdDecompress({ params })
+        decoder.end(frame)
+        for await (const chunk of decoder) records(chunk)
+      }
       if (prior === used || fragments.length) throw invalid()
       pos = end
     }
@@ -297,7 +354,8 @@ async function parse(handle, size, compressed, accept) {
 
 // The optional visitor accumulates a private, provisional projection only.
 // Never publish it until the identity, checksum and final stat checks pass.
-export async function readSession(root, file, accept) {
+export async function readSession(root, file, accept, cooperative = false) {
+  const io = cooperative ? smallFiles : asyncFiles
   if (
     !isAbsolute(root) ||
     typeof file?.path !== 'string' ||
@@ -320,12 +378,12 @@ export async function readSession(root, file, accept) {
     !/^session\.v4\.jsonl(?:\.zstd)?$/.test(basename(path))
   )
     throw unsafe()
-  await directory(root)
-  await directory(parent)
-  await directory(folder)
-  return snapshot(path, limit, file.stamp, async (handle, size) => {
+  await directory(root, io)
+  await directory(parent, io)
+  await directory(folder, io)
+  return snapshot(io, path, limit, file.stamp, async (handle, size) => {
     try {
-      const parsed = await parse(handle, size, path.endsWith('.zstd'), accept)
+      const parsed = await parse(handle, size, path.endsWith('.zstd'), accept, cooperative)
       if (parsed.header.id !== decode(id)) throw invalid()
       return parsed
     } catch {

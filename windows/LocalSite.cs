@@ -22,7 +22,7 @@ internal sealed class LocalSite
 
     public bool AllowsResource(string address, bool media = false)
     {
-        // A local audio file chosen in the player is a WebView2 blob, never a document.
+        // Compatibility validation for local browser preview media.
         if (media && address.StartsWith("blob:" + Root.AbsoluteUri, StringComparison.Ordinal))
             return Guid.TryParseExact(address[(5 + Root.AbsoluteUri.Length)..], "D", out _);
 

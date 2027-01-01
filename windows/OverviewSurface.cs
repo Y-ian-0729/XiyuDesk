@@ -4,12 +4,12 @@ using System.Globalization;
 
 namespace XiyuDesk;
 
-// The desktop keeps the original HWND when a web-only command is invoked.
-// Hit testing is done in the same logical coordinate space as the web layout.
+// Rendering, keyboard targets and pointer hit-testing share logical coordinates.
 // Graphics, pens, brushes and glyph paths never outlive an individual paint.
 internal sealed partial class OverviewSurface : Control
 {
     private OverviewModel model;
+    internal NativeBackdrop? Backdrop;
     internal string? DisplayId => model.DisplayId;
     internal bool Detached => model.Detached;
     internal IReadOnlySet<string> Installed => model.Installed;
@@ -28,6 +28,7 @@ internal sealed partial class OverviewSurface : Control
     internal bool Monitoring => monitor != null;
     internal void SwitchScreen(OverviewModel value)
     {
+        if (value.DisplayId != model.DisplayId || value.Compact != model.Compact) railOverride = null;
         model = value;
         point = focus = hover = -1;
         error = null;
@@ -52,7 +53,6 @@ internal sealed partial class OverviewSurface : Control
     private readonly Dictionary<(int, bool, bool), Font> fonts = [];
     private readonly List<(RectangleF Box, string Command, string Name)> targets = [];
     private readonly System.Windows.Forms.Timer minute = new() { Interval = 1000 };
-    private readonly System.Windows.Forms.Timer spinner = new() { Interval = 80 };
     private readonly StringFormat textStyle = new(StringFormat.GenericTypographic)
     {
         LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
@@ -65,10 +65,14 @@ internal sealed partial class OverviewSurface : Control
     private readonly Color[] hues;
     private Graphics g = null!;
     private int hover = -1, focus = -1, point = -1;
-    private bool transferring, paused;
+    private bool paused;
+    private bool? railOverride;
+    private bool Collapsed => railOverride ?? model.Compact;
+    private int Reclaimed => Collapsed ? 208 : 0;
+    private RectangleF ChartBounds => new(427 - Reclaimed,350,635 + Reclaimed,159);
+    private RectangleF PlotArea => new(370 - Reclaimed,334,730 + Reclaimed,228);
     private DateTime tick = DateTime.Now;
     private string? error;
-    private int spin;
     private NativeMonitor? monitor;
     private static Color Ink(string value) => Color.FromArgb(unchecked((int)(0xff000000u | Convert.ToUInt32(value, 16))));
     private float Ratio => Math.Max(.05f, Math.Min(Width / 1600f, Height / 1000f));
@@ -96,7 +100,6 @@ internal sealed partial class OverviewSurface : Control
             if (midnight) Invalidate();
             else Redraw(new(976, 10, 246, 70));
         };
-        spinner.Tick += (_, _) => { spin = (spin + 30) % 360; Redraw(new(574, 897, 460, 90)); };
         minute.Start();
     }
     internal void SetPaused(bool value)
@@ -104,21 +107,9 @@ internal sealed partial class OverviewSurface : Control
         if (paused == value) return;
         paused = value;
         if (value) bands.Invalidate();
-        minute.Enabled = !value && !transferring && monitor == null;
-        spinner.Enabled = !value && transferring;
-        monitor?.SetPaused(value || transferring);
+        minute.Enabled = !value && monitor == null;
+        monitor?.SetPaused(value);
         if (!paused) { tick = DateTime.Now; Invalidate(); }
-    }
-    internal void BeginActivation()
-    {
-        transferring = true;
-        bands.Invalidate();
-        minute.Stop();
-        monitor?.Dispose();
-        monitor = null;
-        Cursor = Cursors.AppStarting;
-        spinner.Enabled = !paused;
-        Invalidate();
     }
     protected override void Dispose(bool disposing)
     {
@@ -126,7 +117,6 @@ internal sealed partial class OverviewSurface : Control
         {
             minute.Dispose();
             bands.Dispose();
-            spinner.Dispose();
             foreach (var f in fonts.Values) f.Dispose();
             fonts.Clear();
             textStyle.Dispose();
@@ -154,7 +144,6 @@ internal sealed partial class OverviewSurface : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (transferring) return;
         var current = Hit(e.Location);
         if (hover != current)
         {
@@ -164,22 +153,22 @@ internal sealed partial class OverviewSurface : Control
             Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
         }
         int next = current >= 0 && targets[current].Command == "plot"
-            ? Math.Clamp((int)((Local(e.Location).X - 427) * Count / 635), 0, Count - 1) : -1;
-        if (next != point) { point = next; Redraw(new(370, 334, 720, 228)); }
+            ? Math.Clamp((int)((Local(e.Location).X - ChartBounds.Left) * Count / ChartBounds.Width), 0, Count - 1) : -1;
+        if (next != point) { point = next; Redraw(PlotArea); }
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
         RefreshItem(hover);
-        if (point >= 0) Redraw(new(370, 334, 720, 228));
+        if (point >= 0) Redraw(PlotArea);
         point = hover = -1;
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button != MouseButtons.Left || transferring) return;
+        if (e.Button != MouseButtons.Left) return;
         int i = Hit(e.Location);
         if (i < 0) return;
         Focus();
@@ -190,7 +179,6 @@ internal sealed partial class OverviewSurface : Control
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (transferring) return true;
         if (monitor != null) return base.ProcessCmdKey(ref msg, keyData);
         var action = keyData switch
         {
@@ -239,10 +227,17 @@ internal sealed partial class OverviewSurface : Control
 
     internal void InvokeCommand(string key)
     {
-        if (transferring || IsDisposed) return;
+        if (IsDisposed) return;
         error = null;
         switch (key)
         {
+            case "rail":
+                railOverride = !Collapsed;
+                focus = -1;
+                targets.Clear();
+                AccessibleName = Collapsed ? "项目栏已收起" : "项目栏已展开";
+                AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+                break;
             case "home": model.Filter = -1; model.StarsOnly = false; break;
             case "starFilter": model.StarsOnly = !model.StarsOnly; break;
             case "plot": return;
@@ -252,7 +247,8 @@ internal sealed partial class OverviewSurface : Control
                 break;
             case "day": case "week": case "bars": case "line": case "order":
             case "star0": case "star1": case "star2": case "star3":
-                if (!model.Edit(key)) error = "无法安全保存设置，请在完整界面中检查。";
+                if (!model.Edit(key)) error = "保存失败。请重新打开总览，检查最新设置或存储空间。";
+                else if (model.Detached) error = "原设置暂不可读，此次修改仅在当前页面生效。";
                 break;
             case "monitor" when model.Installed.Contains("resources"):
                 if (monitor != null) return;
@@ -374,6 +370,7 @@ internal sealed partial class OverviewSurface : Control
                 Positions = [0, .42f, .64f, 1]
             };
             g.FillRectangle(background, area);
+            Backdrop?.Draw(g, ClientRectangle, area);
             g.TranslateTransform(LeftGap, TopGap);
             g.ScaleTransform(Ratio, Ratio);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -386,7 +383,7 @@ internal sealed partial class OverviewSurface : Control
             Cards();
             Footer();
             if (focus >= targets.Count) focus = -1;
-            if (focus >= 0 && !transferring)
+            if (focus >= 0)
             {
                 using var ring = new Pen(blue, 2f);
                 g.DrawRectangle(ring, targets[focus].Box);
@@ -412,7 +409,8 @@ internal sealed partial class OverviewSurface : Control
             g.DrawBezier(pen, 48, 49, 67, 56, 69, 31, 86, 39);
         TextAt("汐屿", 94, 16, 64, 54, 27, white, true);
         Chip("◫  组件市场", "packs", 161, 23, 108, true);
-        TextAt("◫", 284, 23, 58, 40, 21, Target(new(284, 23, 58, 40), "rail", "收起项目栏") ? mint : muted, false, true);
+        TextAt(Collapsed ? "▷" : "◁", 284, 23, 58, 40, 21,
+            Target(new(284, 23, 58, 40), "rail", Collapsed ? "展开项目栏" : "收起项目栏") ? mint : muted, false, true);
         Chip("ϟ  快捷", "commands", 350, 23, 75);
         if (model.Installed.Contains("market")) Chip("主题市场", "market", 440, 23, 98);
         var search = new RectangleF(600, 22, 246, 42);
@@ -455,8 +453,33 @@ internal sealed partial class OverviewSurface : Control
         g.Restore(state);
     }
 
+    private void CompactRail()
+    {
+        Stroke(line,1,125,106,125,873);
+        Chip("⌂","home",46,121,64,true,21);
+        Chip(model.StarsOnly ? "★" : "☆","starFilter",46,193,64,model.StarsOnly,21);
+        float y = 291;
+        for (var i = 0; i < model.Projects.Length; i++)
+        {
+            if (!Matches(i)) continue;
+            var p = model.Projects[i];
+            var box = new RectangleF(46, y - 38, 64, 76);
+            if (Target(box,"project" + i,p.Name)) PanelAt(box, 14, Ink("1C3341"), navy, line);
+            Circle(Color.FromArgb(18,hues[i]),78,y,22);
+            Arc(line,3,78,y,22,0,360);
+            Arc(hues[i],2.2f,78,y,22,-90,360f * p.Done / p.Max);
+            Glyph(i,78,y);
+            Circle(status[p.State],99,y+20,4);
+            y += 96;
+        }
+        if (model.Installed.Contains("sessions")) Chip("同步","goSync",46,690,64);
+        if (model.Installed.Contains("archive")) Chip("导入","import",46,746,64);
+        Chip("待办","filter0",46,826,64,model.Filter == 0);
+    }
+
     private void Side()
     {
+        if (Collapsed) { CompactRail(); return; }
         Stroke(line, 1, 333, 106, 333, 873);
         var box = new RectangleF(47, 115, 260, 55);
         bool hot = Target(box, "home", "项目总览");
@@ -512,7 +535,7 @@ internal sealed partial class OverviewSurface : Control
         Circle(status[0], 50, 957, 3);
         TextAt("模拟交互", 61, 940, 190, 35, 15, muted);
         Chip("系统桌面", "islands", 225, 919, 130, true);
-        if (!transferring && error == null)
+        if (error == null)
         {
             int offset = 389;
             foreach (var id in new[] { "dock", "apps", "organizer", "music", "focus", "tasks", "notes", "calendar" })
@@ -523,12 +546,7 @@ internal sealed partial class OverviewSurface : Control
                 }
         }
         if (model.Installed.Contains("resources")) Chip("资源监控", "monitor", 1434, 919, 120);
-        if (transferring)
-        {
-            Arc(mint, 3, 704, 941, 10, spin, 230);
-            TextAt("正在载入完整工作台…", 729, 919, 278, 42, 17, white);
-        }
-        else if (error != null) TextAt(error, 398, 919, 803, 42, 16, status[0], false, true);
+        if (error != null) TextAt(error, 398, 919, 803, 42, 16, status[0], false, true);
     }
 
     private static int[] Split(double[] weights, int total)
@@ -544,30 +562,34 @@ internal sealed partial class OverviewSurface : Control
         var week = model.Week;
         var total = Total;
         int input = total * 3 / 4, output = total - input;
+        var offset = Reclaimed;
         using (var pulse = new Pen(mint, 1.8f))
-            g.DrawLines(pulse, new Point[] { new(376,148),new(383,148),new(386,139),new(391,157),new(394,148),new(399,148) });
-        TextAt("Token 消耗", 411, 124, 220, 47, 22, white, true);
+            g.DrawLines(pulse, new Point[] { new(376-offset,148),new(383-offset,148),new(386-offset,139),new(391-offset,157),new(394-offset,148),new(399-offset,148) });
+        TextAt("Token 消耗", 411-offset, 124, 220, 47, 22, white, true);
         Chip("今日", "day", 810, 128, 73, !week);
         Chip("近 7 天", "week", 888, 128, 89, week);
         Chip("⌁", "line", 989, 128, 46, !model.Bars, 23);
         Chip("▥", "bars", 1040, 128, 46, model.Bars, 18);
-        TextAt(Number(total), 375, 169, 304, 108, 77, Ink("F0FDFF"), false, false, true);
-        Stroke(line, 1, 668, 203, 668, 256);
-        TextAt("预估费用", 701, 198, 79, 38, 16, muted);
-        TextAt(week ? "¥ 14.76" : "¥ 2.36", 780, 198, 116, 38, 21, white, true, false, true);
-        for (int i=0;i<12;i++) Stroke(i < (week ? 5 : 6) ? mint : line, 3, 702 + 6*i, 245,702 + 6*i,251);
-        TextAt(week ? "预算 42%" : "预算 47%", 782, 232, 142, 31, 15, muted);
+        TextAt(Number(total), 375-offset, 169, 304+offset, 108, 77, Ink("F0FDFF"), false, false, true);
+        if (model.ShowCost)
+        {
+            Stroke(line, 1, 668, 203, 668, 256);
+            TextAt("预估费用", 701, 198, 79, 38, 16, muted);
+            TextAt(week ? "¥ 14.76" : "¥ 2.36", 780, 198, 116, 38, 21, white, true, false, true);
+            for (int i=0;i<12;i++) Stroke(i < (week ? 5 : 6) ? mint : line, 3, 702 + 6*i, 245,702 + 6*i,251);
+            TextAt(week ? "预算 42%" : "预算 47%", 782, 232, 142, 31, 15, muted);
+        }
         for (int i = 0; i < 2; i++)
         {
-            int x = 377 + 164*i;
+            int x = 377-offset + (164+offset/4)*i;
             Stroke(i == 0 ? mint : blue, 4, x, 298, x+14, 298);
             TextAt(i == 0 ? "输入" : "输出", x+25, 279, 41, 37, 16, muted);
             TextAt(Number(i == 0 ? input : output), x+70, 279, 97, 37, 19, white, true, false, true);
         }
 
-        var plot = new RectangleF(427, 350, 635, 159);
+        var plot = ChartBounds;
         Target(plot, "plot", "分时 Token 消耗");
-        if (!g.IsVisible(370,334,730,228)) return;
+        if (!g.IsVisible(PlotArea)) return;
         int n = Count, max = week ? 150000 : 15000;
         var a = Split(week ? [51,76,60,114,72,98,96] : [1.5,.9,.8,1.1,1,1.3,3,6,11,8,6,10,7,14,9,6,11,8], input);
         var b = Split(week ? [14,22,17,34,27,43,32] : [.5,.6,.1,.4,.4,.5,1,2,3,2,3.8,2,3.5,4.7,2.3,2.1,3.8,2.4], output);
@@ -580,7 +602,7 @@ internal sealed partial class OverviewSurface : Control
         {
             float y = plot.Bottom - i * 53;
             g.DrawLine(grid, plot.Left, y, plot.Right, y);
-            TextAt(i == 0 ? "0" : (max/3000*i) + "k", 379, y-15, 46, 30, 15, muted, false, true, true);
+            TextAt(i == 0 ? "0" : (max/3000*i) + "k", 379-offset, y-15, 46, 30, 15, muted, false, true, true);
         }
         for (int i = 0; i <= (week ? n-1 : n); i += week ? 1 : 3)
             TextAt(DateLabel(i), X(week ? i : i-.5f)-36, 516, 72, 32, 15, muted, false, true, true);
@@ -702,11 +724,12 @@ internal sealed partial class OverviewSurface : Control
 
     private void Cards()
     {
-        TextAt("项目动态",375,582,123,42,24,white,true);
-        Chip("全部  4","all",503,583,81,model.Filter == -1);
+        int offset = Reclaimed;
+        TextAt("项目动态",375-offset,582,123,42,24,white,true);
+        Chip("全部  4","all",503-offset,583,81,model.Filter == -1);
         for (int i=0; i<3; i++)
         {
-            float x0=590+119*i;
+            float x0=590-offset+119*i;
             var rect=new RectangleF(x0,583,114,40);
             var hot = Target(rect,"filter"+i,labels[i]);
             bool active=model.Filter == i;
@@ -716,15 +739,17 @@ internal sealed partial class OverviewSurface : Control
         }
         Chip(model.ByUsage ? "≡  按用量排序" : "≡  按状态排序","order",1414,583,140);
         int n = 0;
-        var items = Enumerable.Range(0,4).Where(i => model.Filter < 0 || model.Projects[i].State == model.Filter);
+        var items = Enumerable.Range(0,4).Where(Matches);
         if (model.ByUsage) items = items.OrderByDescending(Usage);
         foreach (int i in items)
         {
-            float x=375+299*n++;
+            float extra = offset / 4f;
+            float x=375-offset+(299+extra)*n++;
             var p=model.Projects[i];
             float ratio = (float)Usage(i) / Total;
-            RectangleF box=new(x,644,280,236);
+            RectangleF box=new(x,644,280+extra,236);
             var hot=Target(box,"project"+i,p.Name);
+            bool star = Collapsed && Target(new RectangleF(box.Right-50,665,45,44),"star"+i,"收藏 " + p.Name);
             if (!g.IsVisible(box)) continue;
             var hue=hues[i];
             var tint=Color.FromArgb(hot ? 62 : 32,hue);
@@ -732,18 +757,20 @@ internal sealed partial class OverviewSurface : Control
             PanelAt(box,20,tint,Color.Transparent,hot ? hue : line);
             PanelAt(new(x+23,668,40,40),13,Color.FromArgb(23,hue),Color.FromArgb(20,hue),Color.Transparent);
             Glyph(i,x+43,688);
-            TextAt(p.Name,x+77,665,160,46,20,white,true);
-            TextAt("↗",x+237,667,36,41,20,hot ? mint : muted);
-            TextAt(p.Task,x+23,718,238,40,17,white);
+            TextAt(p.Name,x+77,665,160+extra,46,20,white,true);
+            if (Collapsed) TextAt(model.IsStar(i) ? "★" : "☆",box.Right-50,665,45,44,20,
+                star || model.IsStar(i) ? status[0] : muted,false,true);
+            else TextAt("↗",x+237,667,36,41,20,hot ? mint : muted);
+            TextAt(p.Task,x+23,718,238+extra,40,17,white);
             Circle(status[p.State],x+27,770,3.5f);
             TextAt(labels[p.State],x+38,755,199,30,15,status[p.State]);
             string value=Number(Usage(i));
             TextAt(value,x+23,806,100,40,20,white,true,false,true);
             TextAt("Token",x+(value.Length>6 ? 110 : 90),808,90,40,15,muted,false,false,true);
-            TextAt($"{ratio*100:0.#}%",x+220,806,59,40,16,muted,false,true,true);
-            Stroke(line,4,x+25,854,x+255,854);
-            Stroke(hue,4,x+25,854,x+25+230*ratio,854);
+            TextAt($"{ratio*100:0.#}%",x+220+extra,806,59,40,16,muted,false,true,true);
+            Stroke(line,4,x+25,854,x+255+extra,854);
+            Stroke(hue,4,x+25,854,x+25+(230+extra)*ratio,854);
         }
-        if (n == 0) TextAt("没有匹配的项目",375,650,1179,215,19,muted,false,true);
+        if (n == 0) Chip("清除筛选","home",825-offset/2,735,180);
     }
 }

@@ -39,17 +39,27 @@ jobs:
       - run: dotnet run --project test/native-apps/NativeApps.csproj -c Release
       - run: dotnet build test/native-sessions/NativeSessions.csproj -c Release -warnaserror
       - run: node test/native-sessions/check.mjs
+      - run: dotnet run --project test/native-designer/NativeDesigner.csproj -c Release
+      - run: dotnet run --project test/native-personal/NativePersonal.csproj -c Release
+      - run: dotnet run --project test/native-studio/NativeStudio.csproj -c Release
+      - run: dotnet run --project test/native-themes/NativeThemes.csproj -c Release
+      - run: node test/native-themes/check.mjs
       - run: node test/resident/check.mjs --board --seconds 3
       - run: ./windows/package.ps1
       - name: Verify the shipped Windows package and exercise rollback
         shell: pwsh
         run: |
           $archive = Get-Item artifacts/XiyuDesk-*-win-x64.zip
-          $package = Join-Path $env:RUNNER_TEMP 'XiyuDesk portable'
+          $stage = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $package = Join-Path $stage 'XiyuDesk portable'
+          $market = Get-Item artifacts/XiyuDesk-Market-*.zip
+          [IO.Compression.ZipFile]::ExtractToDirectory($market.FullName, $stage)
           [IO.Compression.ZipFile]::ExtractToDirectory($archive.FullName, $package)
           $check = Start-Process -FilePath "$package\XiyuDesk.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
-          if ($check.ExitCode -eq 4) { Write-Warning 'This image lacks WebView2. Bundled runtimes started.' }
-          elseif ($check.ExitCode -ne 0) { throw "Portable launcher failed ($($check.ExitCode))" }
+          if (Get-ChildItem -LiteralPath $package -Recurse -File -Filter '*WebView2*') { throw "Browser dependency in package" }
+          if ($check.ExitCode -ne 0) { throw "Portable launcher failed ($($check.ExitCode))" }
+          node test/resident/check.mjs --release "$package" --disk --turns 2000 --seconds 3
+          if ($LASTEXITCODE) { throw 'Packaged native session regression' }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/SetupChecks.ps1 -Package $package
           if ($LASTEXITCODE) { throw 'Installation tests failed' }
           ./windows/tests/SetupChecks.ps1

@@ -1,28 +1,23 @@
-# Windows 常驻内存回归测试
+# Windows 常驻内存回归
 
-在 Windows x64 的交互式会话使用 .NET 10 SDK、WebView2 和项目要求的 Node 版本。从仓库根目录执行，每次修改 `windows/*.cs` 后重新编译。
+在 Windows x64 交互式会话使用 .NET 10 SDK 和项目要求的 Node 版本。从仓库根目录执行，每次修改宿主或探针后重新编译。测试使用临时目录、离屏窗口与合成历史，不安装到用户环境，也不操作真实 DSH 会话。
 
 ```powershell
-dotnet build test/resident/Resident.csproj -c Release
-node test/resident/check.mjs --seconds 15 --enforce
-node test/resident/check.mjs --width 3840 --height 2160 --resources --seconds 30 --enforce-commit
-node test/resident/check.mjs --resources --switch --seconds 10
-node test/resident/check.mjs --all --seconds 10
+dotnet build test/resident/Resident.csproj -c Release -warnaserror
+$pkg = '..\output\汐屿-0.28.0\XiyuDesk-0.28.0-win-x64'
+node test/resident/check.mjs --release $pkg --disk --seconds 8 --enforce-commit
+node test/resident/check.mjs --release $pkg --resources --switch --cycles 3 --disk --seconds 4 --enforce-commit
+node test/resident/check.mjs --release $pkg --turns 2000 --width 3840 --height 2160 --seconds 5 --enforce-commit
+node test/resident/check.mjs --release $pkg --disk --turns 2000 --width 3840 --height 2160 --seconds 6 --enforce-commit
 ```
 
-- 默认先隔离构建签名市场，再启动独立 Node 服务及由实际 `windows/*.cs` 与测试入口编译的 WinForms 宿主。检查示例总览、趋势切换、星标和偏好保存。默认客户区 1440×900，每个稳态阶段 10 秒，可设 3 至 180 秒。
-- `--resources` 从临时市场安装资源监控。检查首轮进程数据、按自身 PID 搜索、暂停、恢复、返回。离屏绘制时每两秒主动重绘监控。仅在内存中读取实时进程数据，不保存进程列表、窗口内容或截图。
-- `--resources --cycles 20` 在常规检查后连续 20 次打开监控，每轮等待读取到进程统计并完成重绘，再关闭面板并确认控件已销毁。观察 cycles 阶段的瞬态峰值以及 afterCycles 阶段的稳态读数。
-- `--switch` 从示例项目打开完整版，验证四档切换和持久化、项目页和总览中的未发送草稿均能阻止释放、清空合成草稿后安全返回。检查浏览器释放和原生页交互。
-- `--all` 安装目录中的全部组件，核对 WebView2 主页已识别全部组件 ID 和 4 个示例项目。此场景测量全部安装后的默认主页，不代表同时使用每项功能。与 `--resources`、`--switch`、`--shot` 互斥。
-- `--release <目录>` 使用可信解压包的真实启动器、运行时、脚本和本地离线市场。请使用对应版本源码编译测试宿主。`--runtime <目录>` 只使用可信解压包的启动器和运行时，其余使用当前源码。两者互斥。启动器和 Node 复制到临时目录，临时启动脚本指向隔离服务。
-- `--shot <新建.png>` 只能截取未安装任何组件的示例总览控件。截图会额外分配全屏位图，请单独运行，不用这次结果判断内存达标。
-- `--enforce` 要求所有阶段专用工作集采样峰值不超过 100 MiB 且无缺样。`--enforce-commit` 还要求私有提交量采样峰值不超过 100 MiB。超标返回非零。无这些选项时仍会验证交互、预期进程构成和稳态采样完整性。
+- 不传 `--release` 时在临时目录建立独立签名市场，服务使用本地源码。传入 `--release` 后，请将同一版本的可信发行包与配套离线市场并排放置。真实启动器、运行时和同源测试宿主复制到隔离目录。观察器与准备阶段不计入被测进程树。
+- `--disk` 用发行包的生产服务入口。设置专用的临时会话目录，生成指定轮数的 v4 JSONL。默认路径用同样的事件驱动模拟桥。未提供轮数时不生成日志。
+- `--all` 检查已安装的 25 个入口。加 `--board` 测试组件库的安装与卸载、桌面区域、常用卡片、全部 17 个常驻组件、示例项目、重开、六类高级面板与副屏传送。指定 `--turns 2000` 还会验证 12000 条事件与双屏同时打开 25 个组件。副屏是同一进程内具有独立身份和窗口的离屏模拟，未连接实体副屏。
+- `--hold 60` 配合 `--turns 2000` 将双屏全组件阶段延长至 60 秒，结束时重新核对全部组件和记录数量。其他阶段沿用 `--seconds`。
+- `--resources` 安装资源监控，检查首轮进程数据、按自身 PID 搜索、暂停、恢复、销毁。只在内存中读取实时进程数据。加 `--cycles 20` 重复开关 20 次。`--switch` 进入示例项目和详情，返回并等待后台服务退出。
+- `--shot <新建.png>` 仅截取示例主页或挂载的合成卡片，不捕获屏幕。截图另行测试，位图分配不用于验收。
 
-## 读数与局限
+外部观察器每 100 毫秒读取一次整树 Windows PROCESS_MEMORY_COUNTERS_EX2，先逐进程求和再分别计算两种峰值。输出逐阶段 JSON。稳态取该阶段后半段的中位数。专用工作集与提交量不能相加。采样间隔内的短暂峰值可能未捕获。
 
-外部观察进程按 100 ms 目标间隔，从启动开始读取整棵进程树的 Windows `PROCESS_MEMORY_COUNTERS_EX2`，先逐进程求和再计算峰值。输出为逐阶段 JSON。专用工作集是当前物理驻留的私有页，私有提交量还包含未驻留的已提交私有内存。稳态取该阶段后半段采样的中位读数，分项对应工作集中位样本。采样间隙的短峰值可能未捕获。观察进程、生成市场和安装组件的准备进程不计入结果。
-
-客户区位于屏幕外，遇到 Windows 裁剪时，通过原控件的客户区 DC 执行完整绘制。该测试不覆盖实际固定桌面、多屏显示合成、独立显存或真实 DSH 会话。高对比度、读屏器等导致回退到完整版时，要求原生主页的用例会直接报错。
-
-桌面路径、应用目录、播放器、偏好、组件、浏览器资料均隔离。服务仅绑定本机回环地址，不注册 DSH、会话镜像、外部模型或内容同步连接器。
+`--enforce` 要求基础主页和常用组合的稳态专用工作集分别不超过 50 和 70 MiB，全阶段专用工作集峰值不超过 100 MiB。`--enforce-commit` 额外要求全部提交峰值不超过 100 MiB。缺样、未完成、观察到浏览器子进程或进程组成不符均会导致严格验收失败。

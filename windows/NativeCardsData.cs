@@ -63,7 +63,7 @@ internal sealed class NativeCardStore(WindowSettings settings, string slot)
             "countdown" => GoalValid(data) &&
                 (data["others"] == null || data["others"] is JsonArray { Count: <= 7 } goals && goals.All(GoalValid)),
             "clock" => FocusClock.Valid(data),
-            "weather" => true, // Read-only. Require separate, explicit consent before any request.
+            "weather" => true,
             _ => false
         };
         return valid ? data : throw new InvalidDataException();
@@ -83,6 +83,18 @@ internal sealed class NativeCardStore(WindowSettings settings, string slot)
     internal bool Save(JsonObject next)
     {
         if (slot == "weather") throw new InvalidOperationException();
+        return Write(next);
+    }
+
+    internal bool SaveLocation(JsonObject next)
+    {
+        if (slot != "weather" || next.Count != 0 && NativeCard.AuthorizedPlace(next) == null)
+            throw new InvalidOperationException();
+        return Write(next);
+    }
+
+    private bool Write(JsonObject next)
+    {
         Check(next);
         lock (settings)
         {

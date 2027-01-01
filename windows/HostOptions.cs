@@ -181,7 +181,6 @@ internal sealed class ScreenSwitch
 internal sealed partial class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
-    internal string WebProfile => Path.Combine(directory, "WebView2");
     private readonly string speed = Path.Combine(directory, "performance-v1.json");
 
     internal static bool ValidSpeed(string? value) => value is "lean" or "balanced" or "smooth" or "studio";

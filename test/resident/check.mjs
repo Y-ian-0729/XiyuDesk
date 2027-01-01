@@ -1,12 +1,21 @@
 // Windows only. Catalogue setup is deliberately outside the measured tree.
+import { syntheticTurn } from './fixture.mjs'
 import { parseArgs } from 'node:util'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import {
+  constants,
+  cpSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+} from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
-import { resolve, join } from 'node:path'
+import { dirname, resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { generateKeyPairSync } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -18,8 +27,10 @@ const { values } = parseArgs({
     seconds: { type: 'string', default: '10' },
     resources: { type: 'boolean' },
     all: { type: 'boolean' },
+    disk: { type: 'boolean' },
     board: { type: 'boolean' },
     turns: { type: 'string', default: '0' },
+    hold: { type: 'string', default: '0' },
     switch: { type: 'boolean' },
     cycles: { type: 'string', default: '0' },
     shot: { type: 'string' },
@@ -42,6 +53,9 @@ const height = integer(values.height, 420, 2880)
 const seconds = integer(values.seconds, 3, 180)
 const cycles = integer(values.cycles, 0, 60)
 const turns = integer(values.turns, 0, 2000)
+const hold = integer(values.hold, 0, 3600)
+assert(!hold || (turns && hold >= seconds), '--hold needs --turns and must be at least --seconds')
+if (values.disk) assert(values.release, '--disk requires the packaged service')
 if (turns) values.board = true
 if (values.board) values.all = true
 assert(!cycles || values.resources, '--cycles needs --resources')
@@ -73,23 +87,46 @@ try {
     if (/^(?:XIYU_|DSH_|DEEPSEEK_|WEBVIEW2_)/i.test(name)) delete process.env[name]
   }
   process.env.LOCALAPPDATA = folder
-  if (launcher) {
-    // Copy only the launcher and Node into a fresh tree. Its server/start.js
-    // always runs the isolated harness. The real start script is never used.
-    assert(existsSync(join(runtime, 'runtime', 'dotnet', 'dotnet.exe')))
-    mkdirSync(join(folder, 'server'))
-    mkdirSync(join(folder, 'runtime'))
-    for (const file of ['XiyuDesk.exe', 'runtime/node.exe'])
-      copyFileSync(join(runtime, file), join(folder, file), constants.COPYFILE_EXCL)
-    // Avoid the GUI launcher's installation-error modal on a failed test.
-    // The observer must see both the completion marker and no failure marker.
+  process.env.XIYU_DSH_SESSIONS = join(folder, 'sessions')
+  if (values.disk && turns) {
+    const path = join(folder, 'sessions', '--probe--', 'probe')
+    mkdirSync(path, { recursive: true })
+    const header = {
+      type: 'session',
+      version: 4,
+      id: 'probe',
+      model: 'Isolated',
+      delegationDepth: 0,
+    }
+    const turn = syntheticTurn()
+      .map((x) => JSON.stringify(x) + '\n')
+      .join('')
     writeFileSync(
-      join(folder, 'server', 'start.js'),
-      'import(' +
-        JSON.stringify(new URL('./serve.mjs', import.meta.url).href) +
-        ').catch(()=>{require("node:fs").writeFileSync("failed","failed");process.exit(0)})',
+      join(path, 'session.v4.jsonl'),
+      JSON.stringify(header) + '\n' + turn.repeat(turns),
       { flag: 'wx' },
     )
+  }
+  if (launcher) {
+    // The launcher starts the production WinForms host with only the startup
+    // entry point replaced. Everything lives under the disposable fixture.
+    const copy = (from, to) => copyFileSync(from, to, constants.COPYFILE_EXCL)
+    mkdirSync(join(folder, 'runtime'))
+    mkdirSync(join(folder, 'windows'))
+    for (const file of ['XiyuDesk.exe', 'runtime/node.exe'])
+      copy(join(runtime, file), join(folder, file))
+    cpSync(join(runtime, 'runtime', 'dotnet'), join(folder, 'runtime', 'dotnet'), {
+      recursive: true,
+    })
+    copy(probe, join(folder, 'windows', 'XiyuDesk.exe'))
+    for (const name of [
+      'ResidentProbe.dll',
+      'ResidentProbe.deps.json',
+      'ResidentProbe.runtimeconfig.json',
+      'WinRT.Runtime.dll',
+      'Microsoft.Windows.SDK.NET.dll',
+    ])
+      copy(join(dirname(probe), name), join(folder, 'windows', name))
   }
   const { componentFiles: files } = await load('component-files')
   const { buildCatalog, createComponentStore } = await load('component-store')
@@ -134,6 +171,7 @@ try {
     all: !!values.all,
     board: !!values.board,
     turns,
+    hold,
     resources: !!values.resources,
     switch: !!values.switch,
     shot: !!values.shot,
@@ -153,6 +191,8 @@ try {
       all: run.all,
       board: run.board,
       turns,
+      hold,
+      disk: !!values.disk,
       switch: run.switch,
       shot: run.shot,
       release: !!values.release,
@@ -163,7 +203,11 @@ try {
   )
   const observer = spawn(
     probe,
-    ['--observe', process.execPath, join(import.meta.dirname, 'serve.mjs')],
+    [
+      '--observe',
+      process.execPath,
+      values.disk ? join(base, 'server', 'start.js') : join(import.meta.dirname, 'serve.mjs'),
+    ],
     {
       windowsHide: true,
       stdio: 'inherit',
@@ -174,7 +218,7 @@ try {
   assert.equal(code, 0, 'Resident probe failed')
   if (values.shot) copyFileSync(join(folder, 'sample.png'), values.shot, constants.COPYFILE_EXCL)
 } finally {
-  // WebView2 may still be releasing its cache files after host exit.
+  // Allow the last pipe reader to finish after host shutdown.
   if (values.all || values.switch) await delay(1200)
   await rm(folder, { force: true, recursive: true, maxRetries: 10, retryDelay: 250 })
 }

@@ -82,6 +82,13 @@ internal static class ProcessChecks
         Check(grouped.Single(g => g.Id == "desk").Processes.Length == 5 &&
             grouped.Sum(g => g.Processes.Length) == entries.Count, "desk total not duplicated");
 
+        var direct = new Entry[] { new(1,0,"XiyuDesk.exe"), new(2,1,"XiyuDesk.exe"),
+            new(3,2,"node.exe"), new(4,2,"node.exe") }.ToDictionary(r => r.Pid);
+        ProcessMetrics.LocalWorker = 3;
+        Check(DeskIds(direct, 2, (_, _) => true).SetEquals([1,2,3]), "native worker excludes launched software");
+        ProcessMetrics.LocalWorker = 0;
+        Check(DeskIds(direct, 2, (_, _) => true).SetEquals([1,2]), "idle worker released");
+
         // Bound concurrent requests, coalesce readers, and release even when
         // the last window closes in the middle of a sample.
         var provider = new Probe();

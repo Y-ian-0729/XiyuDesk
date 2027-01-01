@@ -126,9 +126,10 @@ internal sealed partial class NativeCard
         return (output, next, data.TryGetProperty("reason", out var reason) && !string.IsNullOrEmpty(reason.GetString()));
     }
 
+    internal Func<Control, Task<(Uri Site, string Key)>>? WeatherService = null;
     private async void RefreshForecast()
     {
-        if (weatherRequest != null || !CanRequest(root, token)) return;
+        if (weatherRequest != null || WeatherService == null && !CanRequest(root, token)) return;
         if (retryAt <= Now)
         {
             // The desktop bridge is the only network destination, and its
@@ -138,12 +139,16 @@ internal sealed partial class NativeCard
             using var cancel = weatherRequest = new CancellationTokenSource();
             try
             {
+                using var lease = new Control();
+                var (host, key) = WeatherService == null ? (root, token) : await WeatherService(lease);
+                cancel.Token.ThrowIfCancellationRequested();
+                if (!CanRequest(host, key)) throw new IOException();
                 using var client = new HttpClient(new HttpClientHandler
                     { UseProxy = false, UseCookies = false, AllowAutoRedirect = false })
                     { Timeout = TimeSpan.FromSeconds(14), MaxResponseContentBufferSize = 32768 };
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(root, "/api/weather"));
-                request.Headers.Add("Origin", root.GetLeftPart(UriPartial.Authority));
-                request.Headers.Add("X-Xiyu-Weather", token);
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(host, "/api/weather"));
+                request.Headers.Add("Origin", host.GetLeftPart(UriPartial.Authority));
+                request.Headers.Add("X-Xiyu-Weather", key);
                 request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { consent = Consent, lat = target.Lat, lon = target.Lon }));
                 request.Content.Headers.ContentType = new("application/json");
                 using var reply = await client.SendAsync(request, cancel.Token);
@@ -181,7 +186,7 @@ internal sealed partial class NativeCard
     private void DrawWeather(Graphics g)
     {
         if (place == null) { Message(g, "尚未授权天气数据", "设置地点"); return; }
-        if (!CanRequest(root, token)) { Message(g, "天气服务不可用", "查看设置"); return; }
+        if (WeatherService == null && !CanRequest(root, token)) { Message(g, "天气服务不可用", "查看设置"); return; }
         long now = Now;
         var current = forecast?.LastOrDefault(row => row.At <= now && now - row.At < Hour);
         if (current == null)

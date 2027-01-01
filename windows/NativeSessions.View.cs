@@ -112,7 +112,7 @@ internal sealed partial class NativeSessions
         }
 
         ButtonFor(back, "Back", "‹  主页", () => RequestLeave(close));
-        ButtonFor(more, "Full", "完整版", () => RequestLeave(details));
+        ButtonFor(more, "Full", "快捷", details);
         ButtonFor(refresh, "Refresh", ArchiveMode ? "导入" : "刷新", ArchiveMode ? ChooseArchive : Poll);
         ButtonFor(mode, "Mode", "", () =>
         {

@@ -11,13 +11,11 @@ internal sealed partial class Workbench
     private readonly ToolStripMenuItem startAtLogin = new("登录时启动（需安装版）") { Enabled = false };
     private readonly ToolStripMenuItem reload = new("重新加载") { Enabled = false };
     private readonly System.Windows.Forms.Timer wakeTimer = new() { Interval = 350 };
-    private readonly System.Windows.Forms.Timer loading = new() { Interval = 30000 };
     private WindowSettings? preferences;
     private LoginStartup? startup;
     private string? restoreDisplay;
-    private bool recoverOnLaunch, failed, closing, wasMaximized, layoutQueued;
+    private bool recoverOnLaunch, closing, wasMaximized, layoutQueued;
     private long nextWarning;
-    private Control? recovery;
     internal bool DesktopWindowLost { get; private set; }
 
     // Only Program.Main enables persistence. Preview URLs and test windows
@@ -118,17 +116,30 @@ internal sealed partial class Workbench
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
+        if (!e.Cancel && leader == null && quitting && !DesktopWindowLost &&
+            Windows().Any(w => w != this && (w.NativeBusy() || w.board?.Item("sessions") is NativeSessions { Connected: true })))
+        {
+            e.Cancel = true;
+            quitting = false;
+            Warn("已保留跨屏工作台", "请先处理副屏的草稿、正在播放的音乐或会话连接。");
+        }
         if (!e.Cancel && e.CloseReason == CloseReason.UserClosing && board != null && !DesktopWindowLost)
         {
+            bool exitAll = quitting;
+            void ResumeClose()
+            {
+                if (!IsDisposed && !Disposing)
+                    BeginInvoke(() => { if (!IsDisposed) { quitting = exitAll; Close(); } });
+            }
             if (board.Item("sessions") is NativeSessions session && (session.Connected || !session.CanLeave))
             {
                 e.Cancel = true;
-                session.RequestLeave(() => { if (!IsDisposed) BeginInvoke(Close); });
+                session.RequestLeave(ResumeClose);
             }
             else if (board.Item("archive") is NativeSessions { CanLeave: false } archive)
             {
                 e.Cancel = true;
-                archive.RequestLeave(() => { if (!IsDisposed) BeginInvoke(Close); });
+                archive.RequestLeave(ResumeClose);
             }
             else if (NativeBusy()) e.Cancel = true;
             if (e.Cancel) quitting = false;
@@ -147,7 +158,6 @@ internal sealed partial class Workbench
     }
 
     private readonly MotionPolicy motion = new();
-    private (bool paused, bool saver)? lastMotion;
     private nint sessionWindow;
     private nint[] powerNotices = [];
 
@@ -189,18 +199,11 @@ internal sealed partial class Workbench
     private void SendMotionHint(bool initial = false)
     {
         if (ticket != null && !closing && !Disposing && !IsDisposed)
-            ApplyVisibility(motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true).paused);
-        if (ticket == null || activeWeb == null || closing || Disposing || IsDisposed ||
-            (!initial && lastMotion == null)) return;
-        var hint = motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true);
-        if (!initial && hint == lastMotion) return;
-        try
         {
-            if (activeWeb.Source != site.Root.AbsoluteUri) return;
-            activeWeb.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "xiyu.motion", hint.paused, hint.saver }));
-            lastMotion = hint;
+            var hint = motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true);
+            backdrop?.SetPerformance(speed, hint.saver);
+            ApplyVisibility(hint.paused);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or COMException) { }
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -215,80 +218,12 @@ internal sealed partial class Workbench
         base.OnHandleDestroyed(e);
     }
 
-    // Don't tear down WebView2 on its own event stack. Mark the old instance
-    // untrusted immediately and never accept a completion from the old page.
-    private void BrowserFailed(string reason)
-    {
-        if (failed || IsDisposed || Disposing || closing || !IsHandleCreated) return;
-        bool fallback = activating && overview != null && speed == "lean" && !mode.Enabled;
-        failed = true;
-        DropOverview();
-        environment = null;
-        activeWeb = null;
-        restoreDisplay = null;
-        loading.Stop();
-        attach.Enabled = false;
-        reload.Enabled = false;
-        BeginInvoke(() =>
-        {
-            if (IsDisposed || Disposing || closing) return;
-            if (layer != null) RestoreWindow();
-            webControl?.Dispose();
-            webControl = null;
-            if (fallback)
-            {
-                failed = false;
-                if (StartOverview())
-                {
-                    Warn("已恢复原生工作台", reason + " 需要完整界面的操作未重试。");
-                    return;
-                }
-                failed = true;
-            }
-            Text = "汐屿桌面 · 工作台已中断";
-            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            panel.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-            panel.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-            panel.Controls.Add(new Label
-            {
-                AutoSize = true, ForeColor = Color.White, Font = new Font(Font.FontFamily, 12),
-                Anchor = AnchorStyles.Bottom, TextAlign = ContentAlignment.MiddleCenter,
-                Padding = new Padding(20),
-                Text = reason + "\n\n未保存的草稿可能已丢失。重试只打开首页，不会重复提交操作。\n请先在 DSH 或文件夹中核实未完成的操作。"
-            }, 0, 0);
-            var button = new Button
-            {
-                Text = "重新打开工作台", Anchor = AnchorStyles.Top, AutoSize = true,
-                Padding = new Padding(18, 7, 18, 7), UseVisualStyleBackColor = true
-            };
-            button.Click += (_, _) => Reload();
-            panel.Controls.Add(button, 0, 1);
-            recovery = panel;
-            Controls.Add(panel);
-            reload.Enabled = true;
-            button.Focus();
-        });
-    }
-
     private void Reload()
     {
-        if (!reload.Enabled || IsDisposed || Disposing || closing) return;
-        if (overview != null) { ActivateWeb(null); return; }
-        if (!failed && MessageBox.Show(
-            "重新加载将清除本页草稿并断开同步。已经提交的操作可能仍在执行，请先核实结果。\n\n要继续吗？",
-            "重新加载工作台", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
-            != DialogResult.Yes) return;
-        if (!reload.Enabled || IsDisposed || Disposing || closing) return;
-        reload.Enabled = false;
-        attach.Enabled = false;
-        activeWeb = null;
-        restoreDisplay = null;
-        recovery?.Dispose();
-        recovery = null;
-        webControl?.Dispose();
-        webControl = null;
-        navigation = 0;
-        failed = false;
-        InitializeBrowser(this, EventArgs.Empty);
+        if (!reload.Enabled || closing || NativeBusy() || board?.Item("sessions") is NativeSessions { Connected: true }) return;
+        CloseBoard(false);
+        ReloadModel();
+        OpenBoard(true, restoreOnly: true);
+        backdrop?.Reload();
     }
 }

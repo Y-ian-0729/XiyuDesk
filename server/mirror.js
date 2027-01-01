@@ -116,9 +116,15 @@ function project(detail) {
 
 // Cache the small catalog only. A change to a file replaces its previous
 // snapshot, so retries and partial writes cannot double count tokens.
-export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, bridge }) {
+export function sessionMirror({
+  token,
+  root = defaultSessionRoot(),
+  batch = 16,
+  bridge,
+  cooperative = false,
+}) {
   if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid session channel')
-  bridge ??= localBridge({ root })
+  bridge ??= localBridge({ root, cooperative })
   const control = controlSession(root, bridge)
   // A successful host read replaces the projection cache. Remember failed
   // disk fingerprints separately so the next poll doesn't switch straight back.
@@ -142,7 +148,11 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
   // the host unless that source is missing or cannot be decoded.
   async function discover(dual) {
     let fallback = null
-    const local = async () => ({ ...(await findSessions(root)), source: 'disk', fallback })
+    const local = async () => ({
+      ...(await findSessions(root, cooperative)),
+      source: 'disk',
+      fallback,
+    })
     const official = async () => {
       const { items, instance } = await bridge.catalog()
       const files = items.map((p) => {
@@ -241,7 +251,7 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
           const projection = project(!!selected && previous.get(file.sessionId)?.id === selected)
           const log = file.instance
             ? await bridge.history(file.sessionId, file.instance)
-            : await readSession(root, file, projection.push)
+            : await readSession(root, file, projection.push, cooperative)
           const value = projection.finish(log)
           if (value && file.instance && log.partial) {
             value.meta.truncated = true

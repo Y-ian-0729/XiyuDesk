@@ -33,7 +33,21 @@ export function releaseStore(mode) {
     paths[0]
   return { root, source, publicKey, files }
 }
-export function storeFor(config) {
+export function storeFor(config, deferScan = false) {
+  // The native launcher has already verified installed entry points. A new
+  // transport may only be used for history. Don't inflate 25 packages again
+  // until an operation actually requires a fresh, fully validated store.
+  if (deferScan) {
+    let instance
+    const open = () => (instance ??= storeFor(config))
+    return {
+      status: (...args) => open().status(...args),
+      change: (...args) => open().change(...args),
+      asset: (...args) => open().asset(...args),
+      version: (...args) => open().version(...args),
+      footprint: (...args) => open().footprint?.(...args),
+    }
+  }
   try {
     return createComponentStore(config)
   } catch {

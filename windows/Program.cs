@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.Text.Json;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace XiyuDesk;
 
@@ -12,32 +10,37 @@ internal static class Program
     {
         if (args is ["--check"])
         {
-            // No WebView, profile, local server or wake-up signal during package checks.
+            // The installation check never opens a profile, window or live service.
             try
             {
                 // Verify both redistributable projections without requesting
                 // access to real player sessions during installation checks.
                 System.Reflection.Assembly.Load("Microsoft.Windows.SDK.NET");
                 System.Reflection.Assembly.Load("WinRT.Runtime");
-                return string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()) ? 4 : 0;
+                return 0;
             }
-            catch (WebView2RuntimeNotFoundException) { return 4; }
             catch (Exception) { return 5; }
         }
         ApplicationConfiguration.Initialize();
-        if (LocalSite.Parse(args) is not { } site)
+        bool direct = args is ["--native"] or ["--native", "--autostart"];
+        if (LocalSite.Parse(direct ? ["http://127.0.0.1:1/"] : args) is not { } site)
         {
             MessageBox.Show("请传入本地服务地址，格式为 http://127.0.0.1:端口/", "汐屿桌面",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 2;
         }
 
-        var token = Environment.GetEnvironmentVariable("XIYU_DESKTOP_TOKEN");
-        var syncToken = Environment.GetEnvironmentVariable("XIYU_SYNC_TOKEN");
+        var token = direct ? Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            : Environment.GetEnvironmentVariable("XIYU_DESKTOP_TOKEN");
+        var syncToken = direct ? null : Environment.GetEnvironmentVariable("XIYU_SYNC_TOKEN");
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_TOKEN", null);
         Environment.SetEnvironmentVariable("XIYU_SYNC_TOKEN", null);
-        var live = Environment.GetEnvironmentVariable("XIYU_DESKTOP_MODE") == "live";
-        var automatic = Environment.GetEnvironmentVariable("XIYU_AUTOSTART") == "1";
+        var live = !direct && Environment.GetEnvironmentVariable("XIYU_DESKTOP_MODE") == "live";
+        var liveKey = Environment.GetEnvironmentVariable("XIYU_LIVE_TICKET");
+        var communityKey = Environment.GetEnvironmentVariable("XIYU_COMMUNITY_TICKET");
+        Environment.SetEnvironmentVariable("XIYU_LIVE_TICKET", null);
+        Environment.SetEnvironmentVariable("XIYU_COMMUNITY_TICKET", null);
+        var automatic = direct ? args.Length == 2 : Environment.GetEnvironmentVariable("XIYU_AUTOSTART") == "1";
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_MODE", null);
         Environment.SetEnvironmentVariable("XIYU_AUTOSTART", null);
         var tutorKey = Environment.GetEnvironmentVariable("XIYU_TUTOR_TICKET");
@@ -66,13 +69,20 @@ internal static class Program
                 return 0;
             }
 
+            using var service = direct ? NativeBackend.Packaged() : null;
+            if (service != null)
+                overview = service.Bootstrap(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "XiyuDesk", "components-v1"));
             // A dying Explorer may destroy the child HWND itself. Fall back once,
             // never loop, never replay a click or reconnect an existing session.
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                using var window = new Workbench(site, token, syncToken) { MarketToken = marketToken, TutorKey = tutorKey };
+                using var window = new Workbench(site, token, syncToken) {
+                    MarketToken = marketToken, TutorKey = tutorKey, CommunityKey = communityKey,
+                    LiveKey = live ? liveKey : null, Backend = service
+                };
                 window.ConfigureHost(instance, attempt != 0);
-                window.ConfigurePerformance(live ? null : overview);
+                window.ConfigurePerformance(overview);
                 Application.Run(window);
                 if (!window.DesktopWindowLost) break;
             }
@@ -91,19 +101,6 @@ internal sealed partial class Workbench : Form
 
     private readonly Icon windowIcon = LoadIcon(SystemInformation.IconSize);
     private readonly Icon trayIcon = LoadIcon(SystemInformation.SmallIconSize);
-    private static WebView2 NewBrowser() => new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
-    private WebView2? webControl;
-    private WebView2 browser
-    {
-        get
-        {
-            if (webControl != null) return webControl;
-            webControl = NewBrowser();
-            Controls.Add(webControl);
-            return webControl;
-        }
-    }
-    private CoreWebView2? activeWeb;
     private readonly ToolStripMenuItem attach = new("固定到桌面并交互") { Enabled = false };
     private readonly ToolStripMenuItem pause = new("暂时显示桌面图标") { Visible = false };
     private readonly System.Windows.Forms.Timer layoutTimer = new() { Interval = 2000 };
@@ -112,11 +109,12 @@ internal sealed partial class Workbench : Form
     private readonly NotifyIcon tray;
     private DesktopLayer? layer;
     private readonly LocalSite site;
+    internal NativeBackend? Backend;
+    internal string? CommunityKey, LiveKey;
 
     private readonly string? ticket;
     private readonly string? sessionKey;
     private DesktopService? desktop;
-    private ulong navigation;
     private bool choosing;
 
     public Workbench(LocalSite site, string? token, string? syncToken = null)
@@ -152,7 +150,6 @@ internal sealed partial class Workbench : Form
         remember.Click += (_, _) => ToggleRemember();
         startAtLogin.Click += (_, _) => ToggleLogin();
         reload.Click += (_, _) => Reload();
-        loading.Tick += (_, _) => BrowserFailed("连接工作台超时，请确认本地服务仍在运行。");
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出汐屿", null, (_, _) => { quitting = true; Close(); });
         tray = new NotifyIcon
@@ -165,110 +162,14 @@ internal sealed partial class Workbench : Form
         tray.DoubleClick += (_, _) => AccessibleWindow().Unpin();
         Shown += (_, _) =>
         {
-            if (recoverOnLaunch) BrowserFailed("桌面进程已中断，已还原普通窗口。");
-            else
-            {
-                if (leader == null && mode.Enabled) ReconcileScreens();
-                if (!StartOverview()) InitializeBrowser(this, EventArgs.Empty);
-            }
+            if (leader == null && mode.Enabled) ReconcileScreens();
+            if (!StartOverview()) Warn("未能恢复工作台", "布局或组件清单无法读取，已保留源文件。");
+            if (recoverOnLaunch) Warn("已还原普通窗口", "桌面进程已中断，没有重放操作。");
         };
     }
 
-    private async void InitializeBrowser(object? sender, EventArgs e)
-    {
-        lastMotion = null;
-        var target = browser;
-        bool Current() => !IsDisposed && !Disposing && !target.IsDisposed && target == browser && !failed;
-        reload.Enabled = false;
-        loading.Start();
-        try
-        {
-            var profile = OwnerWindow.preferences?.WebProfile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "XiyuDesk", "WebView2");
-            var env = await OwnerWindow.BrowserEnvironment(profile);
-            if (!Current()) return;
-            await target.EnsureCoreWebView2Async(env);
-            if (!Current()) return;
-            var web = activeWeb = target.CoreWebView2;
-            web.ProcessFailed += (_, args) =>
-            {
-                if (!Current()) return;
-                if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or
-                    CoreWebView2ProcessFailedKind.RenderProcessExited)
-                    BrowserFailed("WebView2 进程已中断，请重新打开工作台。");
-                else if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive &&
-                    Environment.TickCount64 >= nextWarning)
-                {
-                    nextWarning = Environment.TickCount64 + 60000;
-                    Warn("工作台暂时没有响应", "请先等待恢复。若仍无响应，可从托盘重新加载。");
-                }
-            };
-            web.Settings.AreBrowserAcceleratorKeysEnabled = false;
-            web.Settings.AreHostObjectsAllowed = false;
-            web.Settings.IsWebMessageEnabled = ticket != null;
-            if (ticket != null) web.WebMessageReceived += OnRequest;
-            web.Settings.AreDevToolsEnabled = false;
-            web.Settings.AreDefaultContextMenusEnabled = false;
-            web.Settings.IsPasswordAutosaveEnabled = false;
-            web.Settings.IsGeneralAutofillEnabled = false;
-            web.NavigationStarting += (_, args) =>
-            {
-                args.Cancel = !Current() || args.Uri != site.Root.AbsoluteUri;
-                if (!args.Cancel)
-                {
-                    navigation = args.NavigationId;
-                    revision = new();
-                    lastMotion = null;
-                }
-            };
-            web.FrameNavigationStarting += (_, args) => args.Cancel = true;
-            web.NewWindowRequested += (_, args) => args.Handled = true;
-            web.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
-            web.DownloadStarting += (_, args) => args.Cancel = true;
-            web.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-            web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                CoreWebView2WebResourceRequestSourceKinds.All);
-            web.WebResourceRequested += (_, args) =>
-            {
-                if (!site.AllowsResource(args.Request.Uri, args.ResourceContext == CoreWebView2WebResourceContext.Media))
-                    args.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", "");
-            };
-            web.NavigationCompleted += (_, args) =>
-            {
-                if (!Current() || args.NavigationId != navigation) return;
-                if (!args.IsSuccess || args.HttpStatusCode >= 400)
-                {
-                    BrowserFailed("本地服务未连接。若服务已停止，请退出后重新启动汐屿。");
-                    return;
-                }
-                if (!activating) loading.Stop();
-                SendMotionHint(initial: true);
-                reload.Enabled = true;
-                attach.Enabled = layer is null;
-                Text = ScreenTitle;
-                if (restoreDisplay != null)
-                {
-                    var display = restoreDisplay;
-                    restoreDisplay = null;
-                    BeginInvoke(() => { if (Current() && layer == null) Mount(display); });
-                }
-            };
-            if (ticket != null)
-            {
-                await web.AddScriptToExecuteOnDocumentCreatedAsync("window.xiyuSurface = true");
-                if (!Current()) return;
-            }
-            web.Navigate(site.Root.AbsoluteUri);
-        }
-        catch (Exception) when (!Current()) { }
-        catch (Exception)
-        {
-            BrowserFailed("无法初始化工作台，请检查 WebView2 运行时和本地目录的写入权限。");
-        }
-    }
-
     // Explorer is the native parent of pinned workbenches. It must never
-    // become a modal dialog owner or lose input to a WebView request.
+    // become a modal dialog owner or lose input to a file picker.
     private Form? DialogOwner() => layer == null && Visible && WindowState != FormWindowState.Minimized ? null :
         new Form
         {
@@ -277,106 +178,13 @@ internal sealed partial class Workbench : Form
             Bounds = Screen.FromHandle(Handle).WorkingArea
         };
 
-    private async void OnRequest(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
-    {
-        if (IsDisposed || Disposing || activeWeb == null || !ReferenceEquals(sender, activeWeb)) return;
-        var page = navigation;
-        bool Current() => !IsDisposed && !Disposing && navigation == page && activeWeb != null &&
-            ReferenceEquals(sender, activeWeb) && activeWeb.Source == site.Root.AbsoluteUri;
-        try
-        {
-            var request = DesktopRequest.Read(args.WebMessageAsJson, args.Source, site, ticket);
-            if (request == null) return;
-            string reply;
-            if (request.Method == "surface.ready")
-            {
-                var action = startAction;
-                startAction = null;
-                reply = JsonSerializer.Serialize(new { id = request.Id, result = new { speed = OwnerWindow.speed, action } });
-                BeginInvoke(() => { if (Current()) FinishActivation(); });
-            }
-            else if (request.Method == "sessions.connect")
-            {
-                // Only the trusted WebView receives the session credential.
-                reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
-            }
-            else if (request.Method == "display.multi")
-            {
-                // Leave the WebView2 callback stack before showing native UI.
-                await Task.Yield();
-                if (!Current()) return;
-                await OwnerWindow.SetScreens(request.Params.GetProperty("enabled").GetBoolean(), this, Current,
-                    result =>
-                    {
-                        if (Current()) activeWeb!.PostWebMessageAsJson(JsonSerializer.Serialize(new { id = request.Id, result }));
-                    });
-                return;
-            }
-            else if (request.Export != null || request.Method == "downloads.pick")
-            {
-                if (choosing) reply = JsonSerializer.Serialize(new { id = request.Id, error = "请先完成上一次选择。" });
-                else
-                {
-                    choosing = true;
-                    try
-                    {
-                        // Leave the WebView callback before opening a modal UI.
-                        // A pinned workbench is a child of Explorer, which must
-                        // never become the owner of our file or folder picker.
-                        await Task.Yield();
-                        if (!Current()) return;
-                        using var detachedOwner = DialogOwner();
-                        if (request.Export is { } package)
-                        {
-                            var destination = package.Choose(detachedOwner ?? this);
-                            if (!Current()) return;
-                            var result = await Task.Run(() => package.Write(destination));
-                            reply = JsonSerializer.Serialize(new { id = request.Id, result });
-                        }
-                        else
-                        {
-                            var folder = DownloadFolders.Choose(detachedOwner ?? this);
-                            if (!Current()) return;
-                            reply = await SharedService.Handle(request with { ChosenFolder = folder });
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        var error = request.Export != null ? "导出失败，请选择可写入的本机文件夹。" : "未能选择本机下载文件夹。";
-                        reply = JsonSerializer.Serialize(new { id = request.Id, error });
-                    }
-                    finally { choosing = false; }
-                }
-            }
-            else
-            {
-                request = request with { Page = revision, BoundDisplay = bound?.Info.Id };
-                if (request.Method == "display.current")
-                    request = request with { Display = bound == null ? DesktopLayer.CurrentDisplay(Handle, layer) :
-                        bound.Info with { Multi = OwnerWindow.mode.Enabled } };
-                reply = await SharedService.Handle(request);
-                if (request.Notification() is { } note && OwnerWindow.mode.Enabled &&
-                    !JsonSerializer.Deserialize<JsonElement>(reply).TryGetProperty("error", out _))
-                    OwnerWindow.NotifyScreens(note, this);
-            }
-            if (Current())
-            {
-                activeWeb!.PostWebMessageAsJson(reply);
-                if (request is { Method: "display.current", Display.Multi: false })
-                    observedShutdown?.TrySetResult();
-            }
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or
-            System.Runtime.InteropServices.COMException) { }
-    }
-
     protected override void WndProc(ref Message m)
     {
         const int MouseActivate = 0x0021, ActivateAndDeliverClick = 1;
         if (m.Msg == MouseActivate && layer is { Paused: false })
         {
             // Do not delegate activation to Explorer or eat the user's first click.
-            // WebView2 handles hit testing, IME composition and drag/drop itself.
+            // WinForms handles hit testing, IME composition and drag/drop itself.
             m.Result = ActivateAndDeliverClick;
             return;
         }
@@ -403,8 +211,6 @@ internal sealed partial class Workbench : Form
     {
         base.OnGotFocus(e);
         if (overview != null && overview.CanFocus) overview.Focus();
-        else if (layer is { Paused: false } && webControl is { CanFocus: true, ContainsFocus: false })
-            webControl.Focus();
     }
 
     private void RefreshLayer()
@@ -507,7 +313,7 @@ internal sealed partial class Workbench : Form
             CheckOverviewScreen();
             SendMotionHint();
             layoutTimer.Stop();
-            attach.Enabled = !failed && (activeWeb != null || overview != null);
+            attach.Enabled = !failed && overview != null;
             detach.Enabled = false;
             pause.Visible = false;
             if (wasMaximized) WindowState = FormWindowState.Maximized;
@@ -526,11 +332,9 @@ internal sealed partial class Workbench : Form
     {
         if (disposing)
         {
-            activeWeb = null;
-            environment = null;
+            DisposeRuntime();
             board?.Dispose();
             overview?.Dispose();
-            loading.Dispose();
             wakeTimer.Dispose();
             layoutTimer.Dispose();
             DisposeScreens();

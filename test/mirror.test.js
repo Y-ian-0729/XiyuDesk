@@ -328,3 +328,26 @@ test('approval history is visible but has no actionable event IDs or private fie
   assert.match(text, /已允许本次操作/)
   assert.doesNotMatch(text, /do-not-expose|private-reason/)
 })
+
+test('native workbenches isolate catalog handles and screen disconnects, without serving a page', async (t) => {
+  const { root, put } = await logs(t)
+  await put('sample', '屏幕隔离')
+  const { call, url } = await setup(t, {
+    nativeOnly: true,
+    desktopToken,
+    sync: { root, token, bridge: {} },
+  })
+  const left = { 'X-Xiyu-Panel': 'a'.repeat(32) }
+  const right = { 'X-Xiyu-Panel': 'b'.repeat(32) }
+  assert.equal((await fetch(url)).status, 404)
+  assert.equal((await call(blank, { 'X-Xiyu-Panel': 'unknown' })).status, 403)
+  assert.equal((await call(blank, { ...left, 'X-Xiyu-Sessions': 'bad' })).status, 403)
+  const read = async (panel) => (await (await call(blank, panel)).json()).items[0]
+  const first = await read(left)
+  const second = await read(right)
+  assert.notEqual(first.id, second.id)
+  assert.equal(first.bookmark, second.bookmark)
+  assert.equal((await call(blank, left, '/api/sessions/end')).status, 200)
+  assert.equal((await read(right)).id, second.id)
+  assert.notEqual((await read(left)).id, first.id)
+})

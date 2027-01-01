@@ -33,16 +33,6 @@ function Assert-XiyuX64Binary([string]$Path) {
 # publishing uses the installed SDK apphost, whose architecture is verified below.
 dotnet restore $project --locked-mode
 if ($LASTEXITCODE -ne 0) { throw 'Locked restore failed.' }
-$assets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'obj\project.assets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$webView = @($assets.libraries.PSObject.Properties | Where-Object { $_.Name -like 'Microsoft.Web.WebView2/*' })
-if ($webView.Count -ne 1) { throw 'The resolved WebView2 package is missing or ambiguous.' }
-$package = $null
-foreach ($directory in $assets.packageFolders.PSObject.Properties.Name) {
-    $candidate = Join-Path $directory $webView[0].Value.path
-    if (Test-Path -LiteralPath $candidate -PathType Container) { $package = $candidate; break }
-}
-if (!$package) { throw 'The local WebView2 NuGet package was not found.' }
-
 $outputFolder = [System.IO.Directory]::CreateDirectory(
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 )
@@ -58,7 +48,6 @@ try {
     dotnet publish $project --no-restore -c Release --self-contained false -p:PlatformTarget=x64 -p:UseAppHost=true -p:DebugType=None "-p:IntermediateOutputPath=$intermediate/" "-p:OutputPath=$binary/" -o $stage
     if ($LASTEXITCODE -ne 0) { throw 'Publishing the Windows host failed.' }
     Assert-XiyuX64Binary (Join-Path $stage 'XiyuDesk.exe')
-    Assert-XiyuX64Binary (Join-Path $stage 'runtimes\win-x64\native\WebView2Loader.dll')
 
     # Explicit allowlist. Never bundle development dependencies, logs, personal
     # settings, user-created files or binaries left in the regular build folders.
@@ -132,13 +121,8 @@ try {
     [IO.File]::WriteAllText($files['README.md'], [regex]::Replace($manual,'!\[[^\]]*\]\(docs/[\w-]+\.png\)',''), [Text.UTF8Encoding]::new($false))
     foreach ($path in @(
         'XiyuDesk.exe', 'XiyuDesk.dll', 'XiyuDesk.deps.json', 'XiyuDesk.runtimeconfig.json',
-        'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll',
-        'Microsoft.Windows.SDK.NET.dll', 'WinRT.Runtime.dll',
-        'runtimes/win-x64/native/WebView2Loader.dll'
+        'Microsoft.Windows.SDK.NET.dll', 'WinRT.Runtime.dll'
     )) { $files["windows/$path"] = Join-Path $stage $path }
-    foreach ($name in @('LICENSE.txt', 'NOTICE.txt')) {
-        $files["licenses/WebView2/$name"] = Join-Path $package $name
-    }
 
     Add-XiyuRuntime $root $stage $files
     Add-XiyuLauncher $root $stage $files

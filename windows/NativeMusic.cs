@@ -55,6 +55,7 @@ internal sealed partial class WindowSettings
         string media = Path.Combine(directory, "media-v1");
         if (!Directory.Exists(media)) return null;
         using var folder = DesktopOrganizer.PinLocalData(media, true);
+        using var guard = updated == null ? null : DesktopOrganizer.LockLocalData(Path.Combine(media, "music.lock"));
         string file = Path.Combine(media, "music.json");
         if (!ExistsForDocument(file)) return null;
         var original = CheckedBytes(file, 512 * 1024, 0, _ => true);
@@ -84,7 +85,7 @@ internal sealed partial class WindowSettings
     }
 }
 
-internal sealed class NativeMusic : UserControl
+internal sealed partial class NativeMusic : UserControl
 {
     private readonly WindowSettings settings;
     private readonly ListBox songs;
@@ -165,6 +166,31 @@ internal sealed class NativeMusic : UserControl
         catch (Exception) { status.Text = "列表已变化或不可写，未覆盖播放进度"; }
     }
 
+    internal void RefreshPlaylist()
+    {
+        if (playing || IsDisposed) return;
+        try
+        {
+            var bytes = settings.Playlist();
+            var next = bytes == null ? new LocalQueue([],0,0) : LocalQueue.Read(bytes);
+            modified = false;
+            original = bytes;
+            queue = next;
+            songs.BeginUpdate();
+            songs.Items.Clear();
+            foreach (var item in queue.Files) songs.Items.Add(item.Name);
+            if (queue.Files.Length != 0) songs.SelectedIndex = queue.Index;
+            songs.EndUpdate();
+            foreach (var label in Controls.OfType<Label>().Where(l => l.Dock == DockStyle.Fill))
+                label.Visible = queue.Files.Length == 0;
+            songs.Visible = queue.Files.Length != 0;
+            foreach (Control action in toggle.Parent!.Controls.Cast<Control>().Take(3))
+                action.Enabled = queue.Files.Length > 0;
+            Caption();
+        }
+        catch (Exception) { status.Text = "无法刷新列表，原文件已保留"; }
+    }
+
     private void Toggle()
     {
         if (!playing) { if (songs.SelectedIndex >= 0) Play(songs.SelectedIndex); return; }
@@ -227,9 +253,15 @@ internal sealed class NativeMusic : UserControl
         }
         catch (Exception) { Failed(); }
     });
-    private void Ended(MediaPlayer sender, object args) => Post(sender, () => Skip(1));
+    partial void StudioEnded(string name);
+    private void Ended(MediaPlayer sender, object args) => Post(sender, () =>
+    {
+        string name = queue.Files[queue.Index].Name;
+        Skip(1);
+        StudioEnded(name);
+    });
     private void Error(MediaPlayer sender, MediaPlayerFailedEventArgs args) => Post(sender, Failed);
-    private void Failed() { StopTrack(); status.Text = "无法播放此项，请检查文件或在完整播放器中打开"; }
+    private void Failed() { StopTrack(); status.Text = "无法播放此项，请检查文件格式或重新添加"; }
     private void StopTrack()
     {
         playing = false;

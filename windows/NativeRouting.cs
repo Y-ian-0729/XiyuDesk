@@ -10,14 +10,19 @@ internal sealed partial class Workbench
     private bool mountingBoard, warnedLayout, changingMount;
     private bool Background => motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true).paused;
 
+    private bool solidBoard;
+    private bool ShowBackdrop => board?.Islands == true && (layer == null || (solidBoard && backdrop != null));
+    private long navigation;
+
     private void ClipDesktop()
     {
         if (IsDisposed || Disposing) return;
         board?.SetPinned(layer != null);
         // SetWindowRgn limits both drawing and input. The desktop owns every
         // hole, including the initial mouse-down of an icon selection rectangle.
-        if (layer != null && board is { Islands: true }) Region = board.IslandsRegion();
+        if (layer != null && board is { Islands: true } && !ShowBackdrop) Region = board.IslandsRegion();
         else if (Region != null) Region = null;
+        SendMotionHint();
     }
 
     private void LayoutWarning()
@@ -39,14 +44,26 @@ internal sealed partial class Workbench
             {
                 try
                 {
+                    if (CurrentScreen is { } observed && observed.Id == overview.DisplayId)
+                        preferences.ObserveDisplay(observed);
                     text = preferences.NativeText(overview.DisplayId);
-                    if (text != null) saved = JsonSerializer.Deserialize<NativeLayout>(text, NativeLayout.Options);
+                    saved = text != null ? JsonSerializer.Deserialize<NativeLayout>(text, NativeLayout.Options) :
+                        preferences.LegacyBoard(overview.DisplayId, overview.Installed);
                 }
                 catch (Exception ex) when (SettingError(ex)) { LayoutWarning(); }
                 if (restoreOnly && saved is not { Active: true }) return;
             }
             var view = new NativeBoard(preferences, overview.DisplayId, NativeRoute, ClipDesktop, LayoutWarning, islands, text);
             board = view;
+            if (islands)
+            {
+                backdrop?.Attach(view);
+                view.SceneChanged += _ => { backdrop?.Reload(); ReloadModel(); };
+                view.Paint += (_, e) =>
+                {
+                    if (ShowBackdrop) backdrop?.Draw(e.Graphics, view.ClientRectangle, e.ClipRectangle);
+                };
+            }
             overview.SetCovered(true);
             Controls.Add(view);
             view.BringToFront();
@@ -63,6 +80,7 @@ internal sealed partial class Workbench
         var current = board;
         if (deactivate && current.Islands) current.Save(false);
         board = null;
+        if (overview != null && !closing) backdrop?.Attach(overview);
         ClipDesktop();
         current.Dispose();
         if (overview == null || closing) return;
@@ -75,7 +93,7 @@ internal sealed partial class Workbench
     private void ReloadModel()
     {
         if (overview == null || preferences == null) return;
-        var screen = DesktopLayer.CurrentDisplay(Handle, layer);
+        var screen = CurrentScreen;
         if (board != null && board.DisplayId != screen?.Id) return;
         var model = ModelFor(screen, board?.Islands == true);
         if (model == null) return;
@@ -85,13 +103,23 @@ internal sealed partial class Workbench
 
     private void InstalledChanged(string[] ids)
     {
-        if (overview == null || homeSeed == null || board == null) return;
+        foreach (var w in OwnerWindow.Windows().ToArray()) w.UpdateInstalled(ids);
+    }
+
+    private void UpdateInstalled(string[] ids)
+    {
+        if (overview == null || homeSeed == null || overview.Installed.SetEquals(ids)) return;
         var seed = JsonNode.Parse(homeSeed)!.AsObject();
         seed["components"] = JsonSerializer.SerializeToNode(ids);
         homeSeed = seed.ToJsonString();
         overview.UpdateInstalled(ids);
-        (board.Item("overview") as OverviewSurface)?.UpdateInstalled(ids);
+        (board?.Item("overview") as OverviewSurface)?.UpdateInstalled(ids);
         ReloadModel();
+        UpdateRuntime();
+        if (board == null) return;
+        board.SetInstalled(ids);
+        if (board.Islands) backdrop?.Attach(board);
+        ClipDesktop();
         foreach (var id in board.Ids.ToArray())
         {
             if (board.Item(id) is NativeApps apps) apps.SetInstalled(ids);
@@ -101,7 +129,8 @@ internal sealed partial class Workbench
 
     private bool NativeBusy()
     {
-        if (board == null || board.CanLeave) return false;
+        if (personalLinks?.Busy != true && studioRuntime?.Busy != true && (board == null || board.CanLeave &&
+            board.Item("sessions") is not NativeSessions { Connected: true })) return false;
         Warn("已保留当前界面", "请先处理草稿、正在进行的操作或播放，再离开当前组件。");
         return true;
     }
@@ -129,16 +158,26 @@ internal sealed partial class Workbench
         }
         if (NativeBusy()) return;
         if (!LeaveMount()) return;
-        bool detached = overview?.Detached == true;
         CloseBoard(true);
-        if (detached) ActivateWeb(null);
     }
 
     private async Task<JsonElement> LocalRequest(string source, PageRevision page, string method, object args)
     {
         var raw = JsonSerializer.Serialize(new { id = Guid.NewGuid().ToString(), ticket, method, @params = args });
         var request = DesktopRequest.Read(raw, site.Root.AbsoluteUri, site, ticket) ?? throw new InvalidDataException();
-        using var reply = JsonDocument.Parse(await SharedService.Handle(request with { Page = page }));
+        string? directory = null;
+        if (method == "downloads.pick")
+        {
+            if (choosing || closing) throw new InvalidOperationException();
+            choosing = true;
+            try
+            {
+                using var detached = DialogOwner();
+                directory = DownloadFolders.Choose(detached ?? this);
+            }
+            finally { choosing = false; }
+        }
+        using var reply = JsonDocument.Parse(await SharedService.Handle(request with { Page = page, ChosenFolder = directory }));
         if (!reply.RootElement.TryGetProperty("result", out var result))
             throw new InvalidOperationException(reply.RootElement.GetProperty("error").GetString());
         if (method == "dock.save" && board != null)
@@ -147,14 +186,61 @@ internal sealed partial class Workbench
         return result.Clone();
     }
 
+    private bool InUse(string id) => board?.ContainsId(id) == true ||
+        id == "resources" && (overview?.Monitoring == true || board?.ContainsId("monitor") == true ||
+            board?.Item("overview") is OverviewSurface { Monitoring: true }) ||
+        id == "dock" && board?.ContainsId("apps") == true ||
+        id == "crossScreen" && OwnerWindow.mode.Enabled ||
+        id is "software" or "studio" && studioRuntime?.Busy == true ||
+        id is "moyi" or "kmp" && personalLinks?.Busy == true ||
+        id == "designer" && board?.Editing == true;
+
+    private async Task<NativeBackend.Endpoint> ConnectLocal()
+    {
+        if (Backend != null)
+        {
+            try { return await Backend.Get(); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            { throw new IOException("本地服务暂时无法启动。", e); }
+        }
+        if (sessionKey == null || MarketToken == null) throw new IOException();
+        return new(site.Root.AbsoluteUri, sessionKey, MarketToken, TutorKey, CommunityKey, LiveKey);
+    }
+
+    private async void ConnectPanel(string action)
+    {
+        var expected = board;
+        long revision = navigation;
+        try
+        {
+            var endpoint = await ConnectLocal();
+            if (revision == navigation && board == expected && !parked) OpenNative(action, endpoint);
+        }
+        catch (IOException)
+        {
+            if (revision == navigation && !closing && !IsDisposed) Warn("本地服务未连接", "请检查运行库和组件目录后重试。");
+        }
+    }
+
     private void NativeRoute(string? action)
     {
-        if (overview == null || closing || activating || IsDisposed || preferences == null) return;
+        navigation++;
+        OpenNative(action, null);
+    }
+
+    private void OpenNative(string? action, NativeBackend.Endpoint? endpoint)
+    {
+        if (overview == null || closing || IsDisposed || preferences == null) return;
         if (action == "pin") { if (layer == null) Pin(); else Unpin(); return; }
         if (action == "home") { ReturnOverview(); return; }
         if (action == "islands")
         {
-            if (board is { Islands: true }) return;
+            if (board is { Islands: true })
+            {
+                if (board.Item("library") is NativeLibrary { Busy: false }) board.RemoveTile("library");
+                board.Raise("bar");
+                return;
+            }
             if (NativeBusy()) return;
             CloseBoard(false);
             OpenBoard(true);
@@ -169,7 +255,7 @@ internal sealed partial class Workbench
                 return;
             }
             if (!board.CanRemove(key)) { NativeBusy(); return; }
-            if (board.Islands)
+            if (board.Islands || key == "settings" && board.Ids.Count() > 1)
             {
                 board.RemoveTile(key);
                 CheckOverviewScreen();
@@ -179,33 +265,40 @@ internal sealed partial class Workbench
         }
 
         bool sample = action is "project0" or "project1" or "project2" or "project3";
-        string? id = action switch
+        string id = action switch
         {
-            "goSync" => "sessions",
-            "import" => "archive",
+            "goSync" => "sessions", "import" => "archive",
             "packs" or "widgets" or "components" => "library",
+            "layout" => "designer", "backdrop" => "wallpaper",
+            "slot0" or "slot1" or "slot2" => "scenes",
             _ when sample => "sessions",
+            "commands" or "search" or "peek" or "rail" or null => "settings",
             _ => action
         };
-        if (id == null) { ActivateWeb(null); return; }
-        if (id.StartsWith("web:", StringComparison.Ordinal))
-        {
-            string web = id[4..];
-            ActivateWeb(NativeCatalog.Titles.ContainsKey(web) && web != "resources" ? "component:" + web : web);
-            return;
-        }
-        if (id == "library" && !DesktopRequest.Token(MarketToken) || id is ("sessions" or "archive") && sessionKey == null)
-        {
-            ActivateWeb(action); return;
-        }
         if (NativeCatalog.Titles.ContainsKey(id))
         {
-            if (!sample && !overview.Installed.Contains(id) && !(id == "apps" && overview.Installed.Contains("dock"))) return;
-            if (!NativeCatalog.Native(id)) { ActivateWeb("component:" + id); return; }
+            if (!sample && !overview.Installed.Contains(id) && !(id == "apps" && overview.Installed.Contains("dock")))
+            { NativeRoute("library"); return; }
         }
-        else if (id is not ("library" or "overview" or "monitor")) { ActivateWeb(action); return; }
-
+        else if (id is not ("library" or "overview" or "monitor" or "live" or "settings")) return;
+        bool remote = id is "library" or "sessions" or "archive" or "live" ||
+            id == "market" && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XIYU_MARKET_URL"));
+        if (remote && endpoint == null) { ConnectPanel(action!); return; }
+        var root = endpoint?.Site.Root ?? site.Root;
         if (board?.Item("library") is NativeLibrary { Busy: true } && id != "library") return;
+        if (id is "designer" or "scenes" or "market" or "wallpaper" or "studio" or "crossScreen")
+        {
+            if (board?.Islands != true) NativeRoute("islands");
+            if (board?.Islands != true) return;
+            if (board.ContainsId("library")) board.RemoveTile("library");
+            if (id == "designer") { board.OpenDesigner(); return; }
+            if (id == "scenes")
+            {
+                if (action is "slot0" or "slot1" or "slot2") board.SwitchScene(action[^1] - '0');
+                else board.OpenScenes();
+                return;
+            }
+        }
         if (board?.ContainsId(id) == true)
         {
             if (id != "sessions")
@@ -232,34 +325,32 @@ internal sealed partial class Workbench
         var owner = board;
         void Route(string command) { if (board == owner) NativeRoute(command); }
         void Close() => Route("close:" + id);
-        void More() => Route("web:" + (sample ? action : id));
+        void More() { if (board == owner) ShowOptions(owner, id); }
         Control content;
         string title = NativeCatalog.Titles.GetValueOrDefault(id, "工作台");
         if (id == "library")
         {
             title = "组件库    /    组件市场";
-            content = new NativeLibrary(site.Root, MarketToken!, Route,
-                key => board?.ContainsId(key) == true || (key == "resources" && (overview.Monitoring || board?.ContainsId("monitor") == true ||
-                    board?.Item("overview") is OverviewSurface { Monitoring: true })) ||
-                    (key == "dock" && board?.ContainsId("apps") == true), InstalledChanged);
+            content = new NativeLibrary(root, endpoint!.Market, Route,
+                key => OwnerWindow.Windows().Any(w => w.InUse(key)), InstalledChanged);
         }
         else if (id == "overview")
         {
             title = "项目总览";
-            var model = ModelFor(DesktopLayer.CurrentDisplay(Handle, layer), true);
-            if (model == null) { ActivateWeb(null); return; }
+            var model = ModelFor(CurrentScreen, true);
+            if (model == null) return;
             content = new OverviewSurface(model, command =>
             {
-                if (command == "resources") Route("web:resources");
+                if (command == "resources") Route("monitor");
                 else if (command != null) Route(command);
             });
         }
-        else if (id == "archive") content = new NativeSessions(site.Root, sessionKey!, Close, More, -2) { PickOwner = DialogOwner };
+        else if (id == "archive") content = new NativeSessions(root, endpoint!.Sync, Close, More, -2) { PickOwner = DialogOwner };
         else if (id == "sessions")
         {
             if (sample) title = "项目工作台    /    示例";
-            content = sample ? new NativeSessions(site.Root, sessionKey!, Close, More, action![^1] - '0') :
-                new NativeSessions(site.Root, sessionKey!, Close, More);
+            content = sample ? new NativeSessions(root, endpoint!.Sync, Close, More, action![^1] - '0') :
+                new NativeSessions(root, endpoint!.Sync, Close, More);
         }
         else if (id is "apps" or "organizer" or "dock")
         {
@@ -269,27 +360,94 @@ internal sealed partial class Workbench
             apps.SetInstalled(overview.Installed);
             content = apps;
         }
+        else if (id == "settings")
+        {
+            title = "快速访问    /    个性化";
+            content = Options(owner, action ?? "commands");
+        }
+        else if (id == "live")
+        {
+            if (endpoint?.Live == null) return;
+            title = "DSH   /   独立任务";
+            content = new NativeLive(root, endpoint.Live);
+        }
+        else if (id == "crossScreen") content = new ScreenPanel(this);
+        else if (id == "wallpaper") content = new NativeWallpaper(preferences, DialogOwner, VisualChanged)
+            { DisplayId = overview.DisplayId, ActiveScene = () => owner.ActiveScene };
+        else if (id == "market") content = new NativeThemes(preferences, DialogOwner, VisualChanged, overview.DisplayId)
+            {
+                Capture = owner.Islands ? owner.CaptureTheme : null, Apply = owner.Islands ? owner.ApplyTheme : null, ActiveScene = () => owner.ActiveScene,
+                CommunityRoot = endpoint?.Site.Root, CommunityKey = endpoint?.Community
+            };
+        else if (id == "studio") content = new NativeStudio(studioRuntime!, false);
         else if (id == "extensions") content = new NativeExtensions(preferences, More);
         else if (id == "software")
         {
             var page = new PageRevision();
             content = new NativeSoftware((method, args) => LocalRequest(id, page, method, args), More);
         }
-        else if (id is "explain" or "translation") content = new NativeTutor(id, site.Root, TutorKey, More);
+        else if (id is "explain" or "translation")
+        {
+            var tutor = new NativeTutor(id, site.Root, TutorKey, More);
+            if (Backend != null) tutor.ConnectService = async () =>
+            {
+                var ep = await ConnectLocal();
+                if (ep.Tutor == null || tutor.IsDisposed) throw new IOException();
+                Backend.Watch(tutor);
+                return (ep.Site.Root, ep.Tutor);
+            };
+            content = tutor;
+        }
         else if (id == "music") content = new NativeMusic(preferences, More);
         else if (id == "monitor")
         {
             title = "资源监控";
-            content = new NativeMonitor(Close, () => Route("web:resources"));
+            content = new NativeMonitor(Close, More);
         }
         else
         {
             var card = new NativeCard(id, preferences, site.Root, sessionKey, id == "resources" ? () => Route("monitor") : More);
+            if (id == "weather" && Backend != null) card.WeatherService = async lease =>
+            {
+                var ep = await ConnectLocal();
+                Backend.Watch(lease);
+                return (ep.Site.Root, ep.Sync);
+            };
             if (id == "focus") card.WorkspaceSaved += ReloadModel;
             content = card;
         }
         if (id != "library" && board.ContainsId("library")) board.RemoveTile("library");
         if (id == "sessions" && board.ContainsId("overview")) board.RemoveTile("overview");
+        if (Backend != null)
+        {
+            if (content is NativeSessions sessions) sessions.ResolveService = async () =>
+            {
+                var ep = await ConnectLocal();
+                return (ep.Site.Root, ep.Sync);
+            };
+            if (remote && content is NativeThemes themes) themes.ResolveCommunity = async () =>
+            {
+                var ep = await ConnectLocal();
+                return (ep.Site.Root, ep.Community);
+            };
+            if (content is NativeLibrary library) library.ResolveService = async () =>
+            {
+                var ep = await ConnectLocal();
+                return (ep.Site.Root, ep.Market);
+            };
+            if (remote) Backend.Watch(content);
+        }
         board.AddTile(id, title, content);
+    }
+    private void VisualChanged()
+    {
+        foreach (var w in OwnerWindow.Windows().ToArray())
+        {
+            w.ReloadModel();
+            (w.board?.Item("extensions") as NativeExtensions)?.RegistryChanged();
+            w.backdrop?.Reload();
+            w.board?.Invalidate();
+            w.overview?.Invalidate();
+        }
     }
 }

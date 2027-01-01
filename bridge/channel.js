@@ -3,6 +3,7 @@
 import { createServer, createConnection } from 'node:net'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { lstat, readFile, mkdir, rename, unlink, writeFile, realpath } from 'node:fs/promises'
@@ -39,19 +40,19 @@ export function hostRoot() {
   return resolve(/^~(?:[\\/]|$)/.test(base) ? join(homedir(), base.slice(2)) : base, 'sessions')
 }
 
-async function readEndpoint(dir, root) {
+async function readEndpoint(dir, root, cooperative = false) {
   const path = descriptor(dir)
-  const file = await lstat(path)
+  const file = cooperative ? lstatSync(path) : await lstat(path)
   if (
     !file.isFile() ||
     file.nlink !== 1 ||
     file.size > 8192 ||
-    relative(path, await realpath(path)) !== ''
+    relative(path, cooperative ? realpathSync.native(path) : await realpath(path)) !== ''
   )
     throw problem('OFFLINE')
   if (process.platform !== 'win32' && (file.uid !== process.getuid() || (file.mode & 0o077) !== 0))
     throw problem('OFFLINE')
-  const data = JSON.parse(await readFile(path, 'utf8'))
+  const data = JSON.parse(cooperative ? readFileSync(path, 'utf8') : await readFile(path, 'utf8'))
   if (
     !uuid(data?.instance) ||
     !Number.isInteger(data.port) ||
@@ -134,7 +135,14 @@ export async function startChannel(api, { directory = home(), root = hostRoot() 
     if (relative(directory, await realpath(directory)) !== '') throw problem('DENIED')
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const info = { instance, protocol, root: resolve(root), port: server.address().port, greeting, key }
+    const info = {
+      instance,
+      protocol,
+      root: resolve(root),
+      port: server.address().port,
+      greeting,
+      key,
+    }
     await writeFile(temporary, JSON.stringify(info), { flag: 'wx', mode: 0o600 })
     await rename(temporary, descriptor(directory))
     return { close }
@@ -145,9 +153,9 @@ export async function startChannel(api, { directory = home(), root = hostRoot() 
   }
 }
 
-export function localBridge({ root = hostRoot(), directory = home() } = {}) {
+export function localBridge({ root = hostRoot(), directory = home(), cooperative = false } = {}) {
   async function call(sessionId, command, instance, read) {
-    const meta = await readEndpoint(directory, root).catch((e) => {
+    const meta = await readEndpoint(directory, root, cooperative).catch((e) => {
       throw problem(safeCode(e, 'OFFLINE'))
     })
     if (read && meta.protocol === undefined) throw problem('UNSUPPORTED')

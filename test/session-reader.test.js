@@ -248,3 +248,37 @@ test('the row limit is enforced even if no events are buffered', async (t) => {
   await appendFile(file, last)
   await assert.rejects(collect())
 })
+
+test('cooperative Windows reader preserves identities, corrupt checksums, torn writes and oversized frame fallback', async (t) => {
+  const { root, put, scan } = await fixture(t)
+  const plain = await put('ab', head('ab') + first + last.slice(0, -1))
+  const large = frame(JSON.stringify({ type: 'user/message', body: '中'.repeat(50000) }) + '\n')
+  const raw = Buffer.concat([frame(head('cd')), frame(first), large, frame(last)])
+  const compressed = await put('cd', raw, 'session.v4.jsonl.zstd')
+  const before = await findSessions(root, true)
+  assert.deepEqual(before, await scan())
+  assert.equal(before.files.length, 2)
+  for (const file of before.files) {
+    assert.deepEqual(await readSession(root, file, undefined, true), await readSession(root, file))
+  }
+  await appendFile(plain, '\n')
+  await assert.rejects(
+    readSession(
+      root,
+      before.files.find((x) => x.path === plain),
+      undefined,
+      true,
+    ),
+  )
+  raw[raw.length - 1] ^= 1
+  await writeFile(compressed, raw)
+  const after = await findSessions(root, true)
+  await assert.rejects(
+    readSession(
+      root,
+      after.files.find((x) => x.path === compressed),
+      undefined,
+      true,
+    ),
+  )
+})

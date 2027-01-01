@@ -262,12 +262,20 @@ internal sealed partial class NativeExtensions : UserControl
         if (manage != null) LayoutItems();
     }
 
+    private int generation;
+    internal void RegistryChanged()
+    {
+        generation++;
+        started = failed = false;
+        CheckActivity();
+    }
     private async void CheckActivity()
     {
         if (disposed) return;
         if (!Active) { tick.Stop(); return; }
         if (started) { RefreshView(); return; }
         started = true;
+        int serial = generation;
         NativeExtension[] loaded;
         try { loaded = await Task.Run(() => NativeExtension.Read(settings)); }
         catch (Exception ex) when (NativeCardStore.DataError(ex) ||
@@ -276,7 +284,7 @@ internal sealed partial class NativeExtensions : UserControl
             failed = true;
             loaded = [];
         }
-        if (disposed) return;
+        if (disposed || serial != generation) return;
         entries = loaded;
         SelectEntry(0);
     }

@@ -7,7 +7,10 @@ using System.Text.Json;
 namespace XiyuDesk;
 
 internal sealed record Scenario(string Folder, int Width, int Height, int Seconds, bool Resources,
-    bool Switch, bool Shot, bool Enforce, bool Launcher, bool EnforceCommit, bool All, bool Board, int Cycles, int Turns);
+    bool Switch, bool Shot, bool Enforce, bool Launcher, bool EnforceCommit, bool All, bool Board, int Cycles, int Turns, int Hold)
+{
+    internal int Duration(string name) => name == "combined" ? Math.Max(Hold, Seconds) : Seconds;
+}
 
 internal static class ResidentProbe
 {
@@ -17,25 +20,22 @@ internal static class ResidentProbe
         var run = JsonSerializer.Deserialize<Scenario>(
             Environment.GetEnvironmentVariable("XIYU_PROBE") ?? "", JsonSerializerOptions.Web)!;
         if (args is ["--observe", var node, var entry]) return TreeSampler.Observe(node, entry, run);
-        static string? Take(string name)
-        {
-            string? value = Environment.GetEnvironmentVariable(name);
-            Environment.SetEnvironmentVariable(name, null);
-            return value;
-        }
-        Take("XIYU_PROBE");
-        var token = Take("XIYU_PROBE_TOKEN");
-        var seed = Take("XIYU_NATIVE_HOME");
-        if (LocalSite.Parse(args) is not { } site || !DesktopRequest.Token(token) ||
-            seed == null || (run.Shot && (run.Resources || run.Switch || run.All && !run.Board)) ||
+        if ((run.Shot && (run.Resources || run.Switch || run.All && !run.Board)) ||
             run.Folder != Environment.GetEnvironmentVariable("LOCALAPPDATA") ||
             !Path.GetFileName(run.Folder).StartsWith("xiyu-resident-", StringComparison.Ordinal) ||
             !string.Equals(Path.GetDirectoryName(run.Folder), Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
                 StringComparison.OrdinalIgnoreCase)) return 2;
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-        using var form = new Workbench(site, token, Take("XIYU_PROBE_SESSION")) { MarketToken = Take("XIYU_COMPONENT_TICKET") };
-        return form.RunScenario(run, seed);
+        using var backend = new NativeBackend(Environment.GetEnvironmentVariable("XIYU_PROBE_NODE")!,
+            Environment.GetEnvironmentVariable("XIYU_PROBE_ENTRY")!);
+        var seed = backend.Bootstrap(Path.Combine(run.Folder, "XiyuDesk", "components-v1"));
+        string token = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        using var form = new Workbench(LocalSite.Parse(["http://127.0.0.1:1/"])!, token) { Backend = backend };
+        int code = form.RunScenario(run, seed);
+        // An interactive launcher would display a modal on nonzero exit. The
+        // observer still requires both a completion marker and no failure file.
+        return run.Launcher ? 0 : code;
     }
 }
 
@@ -43,7 +43,7 @@ internal sealed partial class NativeSessions
 {
     internal bool ProbeAvailable => connected && projects.Length == 1;
     internal void ProbeSelect() => Pick(projects.Single());
-    internal bool ProbeHistory => history?.Events.Length > 0;
+    internal int ProbeRows => history?.Events.Length ?? 0;
 }
 
 internal sealed partial class Workbench
@@ -86,7 +86,7 @@ internal sealed partial class Workbench
         phaseFile = Path.Combine(run.Folder, "phase");
         var path = Path.Combine(run.Folder, "XiyuDesk");
         preferences = new(path);
-        if (preferences.WebProfile != Path.Combine(path, "WebView2") || Directory.Exists(preferences.WebProfile))
+        if (Directory.Exists(Path.Combine(path, "WebView2")))
             throw new InvalidDataException("Unexpected WebView2 profile");
         ConfigurePerformance(seed);
         var desktopFolder = Directory.CreateDirectory(Path.Combine(run.Folder, "Desktop")).FullName;
@@ -103,13 +103,17 @@ internal sealed partial class Workbench
                 if (run.All) await CheckAllInstalled(run, screenSize);
                 else
                 {
-                    if (overview == null || overview.ClientSize != screenSize || activeWeb != null)
+                    if (overview == null || overview.ClientSize != screenSize)
                         throw new InvalidOperationException($"Expected a native {screenSize} overview, got {overview?.ClientSize}");
                     await Exercise(run, overview);
                 }
                 result = 0;
             }
-            catch (Exception ex) { Console.Error.WriteLine(ex); }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                File.WriteAllText(Path.Combine(run.Folder, "failed"), ex.ToString());
+            }
             finally
             {
                 target.ReleaseHandle();
@@ -196,7 +200,7 @@ internal sealed partial class Workbench
     {
         void Check(bool value, string name)
         {
-            if (!value || activeWeb != null || activating || failed || closing) throw new InvalidOperationException(name);
+            if (!value || failed || closing) throw new InvalidOperationException(name);
         }
         async Task Wait(Func<bool> match, string step)
         {
@@ -206,8 +210,8 @@ internal sealed partial class Workbench
         async Task Stay(string name)
         {
             Phase(name);
-            await Task.Delay(run.Seconds * 1000);
-            Check(!Directory.Exists(preferences!.WebProfile), "Unexpected WebView2 profile");
+            await Task.Delay(run.Duration(name) * 1000);
+            Check(!Directory.Exists(Path.Combine(run.Folder, "XiyuDesk", "WebView2")), "Unexpected WebView2 profile");
         }
         using var seed = JsonDocument.Parse(homeSeed!);
         var ids = seed.RootElement.GetProperty("components").Deserialize<string[]>()!;
@@ -238,6 +242,7 @@ internal sealed partial class Workbench
         Check(board is { Islands: true } && board.Item("overview") is OverviewSurface, "Open projects without exiting desktop");
         NativeRoute("close:overview");
         NativeRoute("widgets");
+        await Wait(() => board?.Item("library") is NativeLibrary, "Market service connection");
         var market = (NativeLibrary)board!.Item("library")!;
         await Wait(() => market.Loaded, "Native catalogue");
         await market.Run("refresh");
@@ -246,6 +251,7 @@ internal sealed partial class Workbench
         await market.Run("install", "calendar");
         Check(overview.Installed.Contains("calendar"), "Native install");
         await Stay("library");
+        Phase("unloadLibrary");
         NativeRoute("calendar");
         NativeRoute("tasks");
         NativeRoute("focus");
@@ -253,7 +259,8 @@ internal sealed partial class Workbench
         NativeRoute("music");
         NativeRoute("dock");
         Check(market.IsDisposed && board.Islands && board.Ids.Count() == 8, "Floating widgets");
-        await Task.Delay(400);
+        await Wait(() => !Backend!.Running, "Idle service release");
+        await Stay("common");
         if (run.Shot)
         {
             // Off-screen synthetic cards only, before the host samples any
@@ -275,7 +282,9 @@ internal sealed partial class Workbench
             child!.Refresh();
         }
         await Stay("desktop");
+        Phase("openProject");
         NativeRoute("project0");
+        await Wait(() => board.Item("sessions") is NativeSessions, "Sample connection");
         var session = (NativeSessions)board.Item("sessions")!;
         Button ButtonNamed(string name) => session.Controls.Find(name, true).OfType<Button>().Single();
         await Wait(() => ButtonNamed("Messages").Visible, "Native sample project");
@@ -286,6 +295,7 @@ internal sealed partial class Workbench
         NativeRoute("close:sessions");
         Check(session.IsDisposed, "Close native sample");
         NativeRoute("goSync");
+        await Wait(() => board.Item("sessions") is NativeSessions, "Consent page");
         var consent = (NativeSessions)board.Item("sessions")!;
         Check(!consent.Connected && consent.Controls.Find("Read", true).Single().Visible, "DSH requires consent");
         if (run.Turns > 0)
@@ -294,7 +304,7 @@ internal sealed partial class Workbench
             ((Button)consent.Controls.Find("Read", true).Single()).PerformClick();
             await Wait(() => consent.ProbeAvailable, "Mock project list");
             consent.ProbeSelect();
-            await Wait(() => consent.ProbeHistory, "Projected history");
+            await Wait(() => consent.ProbeRows == run.Turns * 6, "Projected history");
             ((Button)consent.Controls.Find("Messages", true).Single()).PerformClick();
             await Stay("history");
         }
@@ -308,9 +318,77 @@ internal sealed partial class Workbench
         OpenBoard(true, true);
         Check(board != null && saved.ToHashSet().SetEquals(board.Ids) &&
             board.Item("notes")!.Parent!.Location == expectedPosition, "Restore geometry and visible cards");
+        Phase("disconnect");
+        await Wait(() => !Backend!.Running, "Disconnect idle worker");
         await Stay("reopened");
+        foreach (string id in new[] { "scenes", "studio", "market", "wallpaper", "crossScreen", "designer" })
+        {
+            NativeRoute(id);
+            await Wait(() => board!.Item(id) is { Visible: true }, "Open " + id);
+            board!.Item(id)!.Refresh();
+        }
+        await Stay("advanced");
+        foreach (string id in new[] { "designer", "crossScreen", "studio", "wallpaper", "market", "scenes" })
+        {
+            NativeRoute("close:" + id);
+            Check(!board!.ContainsId(id), "Release " + id);
+        }
+        await ProbeScreens(run);
+        await Stay("screens");
+        if (run.Turns > 0)
+        {
+            Phase("openAll");
+            NativeRoute("tasks");
+            NativeRoute("archive");
+            await Wait(() => board!.ContainsId("archive"), "Archive panel");
+            NativeRoute("goSync");
+            await Wait(() => board!.ContainsId("sessions"), "History panel");
+            var history = (NativeSessions)board!.Item("sessions")!;
+            ((Button)history.Controls.Find("Read", true).Single()).PerformClick();
+            await Wait(() => history.ProbeAvailable, "Second mock list");
+            history.ProbeSelect();
+            await Wait(() => history.ProbeRows == run.Turns * 6, "Second history");
+            ((Button)history.Controls.Find("Messages", true).Single()).PerformClick();
+            foreach (string id in new[] { "scenes", "studio", "market", "wallpaper", "crossScreen", "designer" }) NativeRoute(id);
+            Check(ids.All(board.ContainsId), "25 components together");
+            await Stay("combined");
+            Check(history.ProbeRows == run.Turns * 6 && ids.All(board.ContainsId), "Full history and panels still mounted");
+            Phase("unloadAll");
+            NativeRoute("close:designer");
+            NativeRoute("close:archive");
+            NativeRoute("close:sessions");
+            await Wait(() => history.IsDisposed && !Backend!.Running, "Combined shutdown");
+        }
+        CloseOthers();
         ReturnOverview();
         Check(board == null && overview.Visible && Region == null, "Exit islands");
+    }
+
+    private async Task ProbeScreens(Scenario run)
+    {
+        string key = new string('d', 64);
+        var target = new DisplayLayouts.Target(new(key, "隔离屏幕", 1440, 900, false), new(-24000,-20000,1440,900));
+        Workbench Open()
+        {
+            var child = CreateFollower();
+            child.ShowInTaskbar = false;
+            child.Bind(target, opening: true);
+            otherWindows[key] = child;
+            child.Show();
+            return child;
+        }
+        var second = Open();
+        await Task.Delay(300);
+        if (second.overview?.DisplayId != key || second.board != null || board?.DisplayId == key ||
+            !Transfer(second, "calendar", false) || !Transfer(second, "tasks", true) ||
+            board!.ContainsId("tasks") || !board.ContainsId("calendar") ||
+            !second.board!.ContainsId("tasks")) throw new InvalidDataException("Independent screens");
+        var saved = second.board.Placement("tasks");
+        CloseOthers();
+        second = Open();
+        await Task.Delay(350);
+        if (second.board?.Placement("tasks") != saved || !second.board!.ContainsId("calendar") ||
+            board.ContainsId("tasks")) throw new InvalidDataException("Restore second screen");
     }
 
     private async Task Exercise(Scenario run, OverviewSurface home)
@@ -382,7 +460,7 @@ internal sealed partial class Workbench
             Phase("opening");
             home.InvokeCommand("monitor");
             var panel = home.Controls.OfType<NativeMonitor>().Single();
-            if (!panel.Visible || activeWeb != null) throw new InvalidOperationException("Native monitor unavailable");
+            if (!panel.Visible) throw new InvalidOperationException("Native monitor unavailable");
             var count = typeof(NativeMonitor).GetField("apps", BindingFlags.Instance | BindingFlags.NonPublic)!;
             await WaitFor(() => (int)count.GetValue(panel)! > 0, "First process sample");
             FullPaint(panel);
@@ -398,7 +476,7 @@ internal sealed partial class Workbench
             if (pauseSampling.Text != "暂停") throw new InvalidDataException("Resume failed");
             await Stay("monitor", panel);
             buttons.Single(b => b.Text.Contains("返回")).PerformClick();
-            if (!panel.IsDisposed || home != overview || activeWeb != null) throw new InvalidDataException("Monitor exit");
+            if (!panel.IsDisposed || home != overview) throw new InvalidDataException("Monitor exit");
         }
 
         if (run.Cycles > 0)
@@ -415,7 +493,7 @@ internal sealed partial class Workbench
                 FullPaint(panel);
                 await Task.Delay(350);
                 panel.Controls.OfType<Button>().Single(b => b.Text.Contains("返回")).PerformClick();
-                if (!panel.IsDisposed || home.Controls.Count != 0 || activeWeb != null)
+                if (!panel.IsDisposed || home.Controls.Count != 0)
                     throw new InvalidDataException("Monitor survived disposal");
             }
             home.InvokeCommand("all");
@@ -424,49 +502,16 @@ internal sealed partial class Workbench
         }
         if (!run.Switch) return;
         Phase("activate");
-        ActivateWeb("project0");
-        await WaitFor(() => activeWeb != null && overview == null && !activating, "WebView2 activation");
-        var web = activeWeb!;
-        var view = browser;
-        async Task Expect(string script)
-        {
-            for (int i = 0; i < 100; ++i)
-            {
-                if (web.Source == site.Root.AbsoluteUri && await web.ExecuteScriptAsync(script) == "true") return;
-                await Task.Delay(100);
-            }
-            throw new TimeoutException("WebView2 assertion failed: " + script);
-        }
-        await Expect("!!document.querySelector('[data-act=home]:not(.chosen)') && window.xiyuReturnHome?.() === null");
-        // This project is synthetic. Exercise live mode changes and ensure
-        // that none of them can discard input or replace the active page.
-        await Expect("!!document.querySelector('#draft')");
-        await web.ExecuteScriptAsync("(() => {const d=document.querySelector('#draft');" +
-            "d.value='Sample draft';d.dispatchEvent(new Event('input',{bubbles:true}));})()");
-        foreach (var id in new[] { "balanced", "smooth", "studio", "lean" })
-        {
-            ChooseSpeed(id);
-            await Expect("document.documentElement.dataset.performance === '" + id + "' && " +
-                "document.querySelector('#draft')?.value === 'Sample draft'");
-            await WaitFor(() => !tryingReturn, "Switch during input");
-            if (preferences!.LoadSpeed() != id) throw new InvalidDataException("Profile not saved");
-        }
-        await ReturnHome();
-        if (activeWeb != web || view.IsDisposed || !view.Enabled) throw new InvalidDataException("Project discarded");
-        await web.ExecuteScriptAsync("document.querySelector('[data-act=home]').click()");
-        await Expect("!!document.querySelector('[data-act=home].chosen') && window.xiyuReturnHome?.() === null");
-        await ReturnHome();
-        if (activeWeb != web || view.IsDisposed) throw new InvalidDataException("Discarded home draft");
-        await web.ExecuteScriptAsync("document.querySelector('[data-proj=\"0\"]').click()");
-        await Expect("document.querySelector('#draft')?.value === 'Sample draft'");
-        await web.ExecuteScriptAsync("(() => {const d=document.querySelector('#draft');" +
-            "d.value='';d.dispatchEvent(new Event('input',{bubbles:true}));" +
-            "document.querySelector('[data-act=home]').click()})()");
-        await Expect("!!document.querySelector('[data-act=home].chosen') && !!window.xiyuReturnHome?.()");
-        await Stay("web");
+        NativeRoute("project0");
+        await WaitFor(() => board?.Item("sessions") != null, "Native session");
+        var project = (NativeSessions)board!.Item("sessions")!;
+        await WaitFor(() => project.Controls.Find("Messages", true).Single().Visible, "Project view");
+        project.Controls.Find("Messages", true).OfType<Button>().Single().PerformClick();
+        await Stay("project");
         Phase("return");
-        await ReturnHome();
-        if (activeWeb != null || !view.IsDisposed || overview == null) throw new InvalidDataException("Unsafe return");
+        ReturnOverview();
+        await WaitFor(() => board == null && !Backend!.Running, "Idle worker exit");
+        if (!project.IsDisposed || overview == null) throw new InvalidDataException("Unsafe return");
         overview.InvokeCommand("week");
         FullPaint(overview);
         if (ReadHome() is not { Week: true }) throw new InvalidDataException("Restored UI");

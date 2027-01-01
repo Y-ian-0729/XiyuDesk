@@ -91,7 +91,7 @@ const bridge = {
   },
 }
 const server = createWorkbench({
-  componentStore: { version: (id) => (id === 'archive' ? '0.27.0' : null) },
+  componentStore: { version: (id) => (id === 'archive' ? '0.28.0' : null) },
   sampleToken: token,
   desktopToken: randomBytes(32).toString('hex'),
   sync: { token, root: temp, bridge },

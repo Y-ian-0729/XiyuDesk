@@ -32,10 +32,45 @@ export function createWorkbench(options = {}) {
   const components = options.componentStore ? componentApi(options.componentStore) : null
   const nonce = options.live ? randomBytes(32).toString('hex') : null
   const api = nonce ? require('./live.js').liveApi(nonce, options.live) : null
+  const sessionOptions = options.sync && { ...options.sync, cooperative: !!options.nativeOnly }
   const mirror =
     options.desktopToken && options.sync
-      ? onDemand(() => require('./mirror.js').sessionMirror(options.sync))
+      ? onDemand(() => require('./mirror.js').sessionMirror(sessionOptions))
       : null
+  // Each native screen has a separate selection, action grant, and expiry.
+  // The opaque panel id never substitutes for the authenticated sync header.
+  const panels = new Map()
+  function sessionPanel(req, res) {
+    const id = req.headers['x-xiyu-panel']
+    if (!options.nativeOnly || id === undefined) return mirror
+    if (
+      !/^[a-f0-9]{32}$/.test(id) ||
+      req.method !== 'POST' ||
+      req.headers['x-xiyu-sessions'] !== options.sync.token ||
+      req.headers.origin !== 'http://' + req.headers.host
+    )
+      return null
+    let slot = panels.get(id)
+    if (!slot) {
+      if (panels.size >= 16 || req.url !== '/api/sessions/sync') return null
+      slot = { channel: onDemand(() => require('./mirror.js').sessionMirror(sessionOptions)) }
+      panels.set(id, slot)
+    }
+    const drop = () => {
+      if (panels.get(id) !== slot) return
+      clearTimeout(slot.timer)
+      slot.channel.close()
+      panels.delete(id)
+    }
+    clearTimeout(slot.timer)
+    slot.timer = setTimeout(drop, 150000)
+    slot.timer.unref()
+    if (req.url === '/api/sessions/end')
+      res.once('finish', () => {
+        if (res.statusCode === 200) drop()
+      })
+    return slot.channel
+  }
   const media =
     options.desktopToken && options.media
       ? onDemand(() => require('./media.js').mediaService(options.media))
@@ -65,25 +100,27 @@ export function createWorkbench(options = {}) {
       console.warn('主题社区地址无效，已停用社区连接。')
     }
   }
-  const app = routes(
-    '/',
-    nonce,
-    options.desktopToken,
-    !!mirror,
-    !!media,
-    !!weather,
-    options.market,
-    community ? marketKey : null,
-    options.personal,
-    !!links,
-    tutorKey,
-    options.studio,
-    options.displays,
-    options.crossScreen,
-    options.resumeLinks,
-    options.packs ?? 'compat',
-    components,
-  )
+  const app = options.nativeOnly
+    ? new Map()
+    : routes(
+        '/',
+        nonce,
+        options.desktopToken,
+        !!mirror,
+        !!media,
+        !!weather,
+        options.market,
+        community ? marketKey : null,
+        options.personal,
+        !!links,
+        tutorKey,
+        options.studio,
+        options.displays,
+        options.crossScreen,
+        options.resumeLinks,
+        options.packs ?? 'compat',
+        components,
+      )
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
       res.writeHead(403)
@@ -162,7 +199,13 @@ export function createWorkbench(options = {}) {
       mirror &&
       ['/api/sessions/sync', '/api/sessions/end', '/api/sessions/act'].includes(req.url)
     ) {
-      mirror.handle(req, res).catch(() => res.destroy())
+      const channel = sessionPanel(req, res)
+      if (channel) channel.handle(req, res).catch(() => res.destroy())
+      else {
+        req.resume()
+        res.writeHead(403)
+        res.end()
+      }
       return
     }
     if (api && ['/api/live/turn', '/api/live/stop'].includes(req.url)) {
@@ -177,12 +220,19 @@ export function createWorkbench(options = {}) {
     }
     handler(req, res)
   })
+  Object.defineProperty(server, 'nativeCommunityKey', { value: community ? marketKey : null })
+  Object.defineProperty(server, 'nativeLiveKey', { value: nonce })
   Object.defineProperty(server, 'nativeTutorKey', { value: tutorKey })
   Object.defineProperty(server, 'nativeComponentKey', { value: components?.key })
   if (api) server.once('close', () => void api.close())
   server.shutdown = async () => {
     server.close()
     mirror?.close()
+    for (const slot of panels.values()) {
+      clearTimeout(slot.timer)
+      slot.channel.close()
+    }
+    panels.clear()
     tutor?.close()
     await api?.close()
     server.closeAllConnections()

@@ -2,6 +2,7 @@ namespace XiyuDesk;
 
 internal sealed partial class NativeSessions : UserControl
 {
+    partial void StudioProjects(bool reset);
     private readonly Action close, details;
     private readonly int initial;
     private readonly System.Windows.Forms.Timer timer = new();
@@ -60,6 +61,7 @@ internal sealed partial class NativeSessions : UserControl
         if (value)
         {
             ResetGrant();
+            StudioProjects(true);
             rail.ReleaseBuffer();
             feed.ReleaseBuffer();
         }
@@ -91,6 +93,7 @@ internal sealed partial class NativeSessions : UserControl
     {
         if (ExampleMode || ArchiveMode || sending || leaving) return;
         ResetGrant();
+        StudioProjects(true);
         connected = true;
         dual = control;
         issue = null;
@@ -138,6 +141,8 @@ internal sealed partial class NativeSessions : UserControl
         int stamp = epoch, delay = 1500;
         try
         {
+            await EnsureReadEndpoint();
+            if (IsDisposed || stamp != epoch) return;
             if (ExampleMode)
             {
                 var demo = await Request<Samples>("/api/native/examples", new { });
@@ -182,12 +187,14 @@ internal sealed partial class NativeSessions : UserControl
             changed |= badge != (target != null ? LabelFor(target) : null);
             if (changed) Present();
             else RefreshActions();
+            if (!ExampleMode && !ArchiveMode && fresh.Remaining == 0) StudioProjects(false);
             delay = fresh.Remaining > 0 || (target != null && selected != target.Id) ? 180 : 1500;
         }
         catch (Exception ex)
         {
             if (IsDisposed || stamp != epoch) return;
             channel = null;
+            StudioProjects(true);
             var code = (ex as ChannelException)?.Code;
             issue = ExampleMode ? "演示加载失败，请刷新重试" : Failure(code);
             CheckDecision();

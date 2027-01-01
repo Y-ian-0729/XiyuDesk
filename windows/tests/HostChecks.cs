@@ -177,11 +177,24 @@ internal static class HostChecks
             Check(customA.Palette == "leaf" && customA.Bars && customA.ByUsage && !customA.Week &&
                 customA.Edit("week") && File.ReadAllText(pathA) ==
                 localLook.Replace(first, "[5,0,0,0,0,1,1,1,0,0,0,1,0,1,0]"), "other slots and fields remain intact");
+            var alternate = localLook.Replace("\"active\":0", "\"active\":1");
+            File.WriteAllText(pathA, alternate);
+            var slotOne = OverviewModel.Open(seed, s, a)!;
+            Check(slotOne.Week && !slotOne.Bars && slotOne.Palette == "iris" && slotOne.Compact && !slotOne.ShowCost &&
+                slotOne.Edit("bars") && File.ReadAllText(pathA) ==
+                    alternate.Replace(second,"[2,1,20,1,1,0,1,0,0,0,1,1,0,0,2]"),
+                "chart edit preserves all unrelated active slot settings");
+            Check(OverviewModel.Open(seed,s,a,scene:0) is { Palette: "leaf", Week: false }, "native scene overrides display");
             foreach (var custom in new[] {
-                localLook.Replace("\"active\":0", "\"active\":1"),
                 localLook.Replace("\"active\":0", "\"switches\":[]"),
                 localLook.Replace("null," + extra, extra + ",null"),
-                localLook.Replace(first, second),
+                localLook.Replace(first, second) })
+            {
+                File.WriteAllText(pathA, custom);
+                Check(OverviewModel.Open(seed, s, a) != null && File.ReadAllText(pathA) == custom,
+                    "valid styled display can be read without rewriting it");
+            }
+            foreach (var custom in new[] {
                 localLook.Replace(first, first.Replace("[5", "[6")),
                 localLook.Replace(second, second.Replace("[2", "[99")), "{}" })
             {
@@ -190,19 +203,40 @@ internal static class HostChecks
                     "unsupported display content remains untouched");
             }
             File.WriteAllText(v1, shared.Replace("\"active\":0", "\"active\":0,\"switches\":[]"));
-            Check(OverviewModel.Open(seed, s) == null && OverviewModel.Open(seed, s, b) == null, "shared switches require web");
-            foreach (var appearance in new[] { """{"palette":"unknown"}""", """{"layout":"projects"}""",
-                """{"dockSize":"small"}""", """{"chart":"future"}""", """{"opening":"flow"}""",
-                """{"frames":{"home":{"tasks":[1,1,10,10]}}}""", """{"cost":false}""" })
+            Check(OverviewModel.Open(seed, s) != null && OverviewModel.Open(seed, s, b) != null, "shared scene rules");
+            foreach (var appearance in new[] { """{"layout":"projects"}""", """{"dockSize":"small"}""",
+                """{"opening":"flow"}""", """{"cost":false}""" })
             {
                 File.WriteAllText(v1, """{"version":1,"active":0,"profiles":[""" + appearance + "]}");
-                Check(OverviewModel.Open(seed, s) == null, "custom layout always uses full renderer");
+                Check(OverviewModel.Open(seed,s) != null,"custom appearance");
             }
+            foreach (var appearance in new[] { """{"palette":"unknown"}""", """{"chart":"future"}""",
+                """{"frames":{"home":{"tasks":[1,1,10,10]}}}""" })
+            {
+                File.WriteAllText(v1, """{"version":1,"active":0,"profiles":[""" + appearance + "]}");
+                Check(OverviewModel.Open(seed, s) == null, "invalid profile");
+            }
+            const string compact = """{"version":1,"active":0,"profiles":[{"frames64":{},"options":["rose","ink",35,"reverse",false,true,true,true,"small",true,false,"day","line","state","last"]}],"bookmarks64":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="],"snippetPairs":[["title","memo"]]}""";
+            File.WriteAllText(v1,compact);
+            var packed = OverviewModel.Open(seed,s)!;
+            Check(packed.Palette == "rose" && packed.Edit("bars") && packed.Edit("star1") &&
+                File.ReadAllText(v1) == compact.Replace("\"line\"","\"bars\"").Replace("\"bookmarks64\":[","\"bookmarks64\":[\"sample-1\","),
+                "preserve compact options, encoded session IDs and snippets");
+            var v2 = Path.Combine(store,"workspace-v2.json");
+            const string styled = """{"version":2,"active":2,"profiles":[{"frames":{},"forms":{}},{"frames":{},"forms":{}},{"frames":{"home":{"notes":[0,0,260,500]}},"forms":{"home":{"notes":{"opacity":30}}},"palette":"gold","chart":"line"}],"switches":[],"snippets":[{"title":"name","text":"memo"}]}""";
+            File.WriteAllText(v2, styled);
+            var advanced = OverviewModel.Open(seed,s)!;
+            var untouched = File.ReadAllText(v1);
+            Check(advanced.Palette == "gold" && !advanced.Bars && advanced.Edit("bars") && advanced.Edit("star2") &&
+                File.ReadAllText(v1) == untouched && File.ReadAllText(v2) ==
+                styled.Replace("\"line\"","\"bars\"")[..^1] + ",\"bookmarks\":[\"sample-2\"]}",
+                "v2 chart/bookmark edits preserve styles, switches, snippets and the previous version");
+            File.Delete(v2);
             File.WriteAllText(v1, "{}");
             Check(OverviewModel.Open(seed,s) == null, "damaged document cannot be used as a blank profile");
             File.Delete(v1);
             File.WriteAllText(Path.Combine(store,"workspace-v2.json"), "{}");
-            Check(OverviewModel.Open(seed,s) == null, "newer layouts remain in web");
+            Check(OverviewModel.Open(seed,s) == null, "invalid styled workspace cannot replace existing data");
             var detached = OverviewModel.Open(seed, s, detached: true);
             var existing = Path.Combine(store, "workspace-v2.json");
             var before = File.ReadAllText(existing);

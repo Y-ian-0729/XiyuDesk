@@ -115,7 +115,7 @@ internal sealed class NativeMonitor : Control
             pause!.Text = userPaused ? "继续" : "暂停";
             SyncSampling();
         });
-        this.details = AddButton("完整监控  ›", details);
+        this.details = AddButton("工作台  ›", details);
         this.details.BackColor = Color.FromArgb(27, 62, 60);
         this.details.ForeColor = Accent;
         Controls.Add(search);

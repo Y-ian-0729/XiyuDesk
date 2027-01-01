@@ -4,8 +4,11 @@ namespace XiyuDesk;
 
 // Keep one live source. A hidden card does no polling, and restoring it does
 // not open an application, write a setting, or dispatch a command.
-internal sealed class NativeSoftware : UserControl
+internal sealed partial class NativeSoftware : UserControl
 {
+    partial void StudioFiles(JsonElement data, string id);
+    partial void ResetStudioFiles();
+    partial void PreferredStudioSource(ref string? preferred);
     private sealed record Source(string Key, string Name, string Kind, string? App, string? Target);
     private sealed record Command(string Caption, string Method, object Args, bool Enabled);
     private static readonly Color Surface = Color.FromArgb(14, 24, 36), PanelColor = Color.FromArgb(26, 42, 57),
@@ -203,6 +206,7 @@ internal sealed class NativeSoftware : UserControl
             ++revision;
             confirming = null;
             commands.Clear();
+            ResetStudioFiles();
             pendingRead = false;
             consent.Checked = false;
         }
@@ -228,6 +232,7 @@ internal sealed class NativeSoftware : UserControl
             sources = Parse(value);
             if (sources.Length > 0)
             {
+                PreferredStudioSource(ref preferred);
                 SelectSource(sources.FirstOrDefault(s => s.Key == preferred) ?? sources[0]);
                 return;
             }
@@ -256,6 +261,7 @@ internal sealed class NativeSoftware : UserControl
     {
         timer.Stop();
         ++revision;
+        ResetStudioFiles();
         current = source;
         ClearView();
         name.Text = (sources.Length > 1 ? $"{Array.IndexOf(sources, source) + 1}/{sources.Length}   " : "") + source.Name;
@@ -381,6 +387,7 @@ internal sealed class NativeSoftware : UserControl
     };
     private void ShowDownloads(JsonElement data, string id)
     {
+        StudioFiles(data, id);
         List<string> rows = [];
         foreach (var file in data.GetProperty("files").EnumerateArray().Take(12))
         {

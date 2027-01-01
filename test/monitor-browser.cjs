@@ -26,7 +26,7 @@ async function run() {
       const { buildCatalog, createComponentStore } = await load('component-store')
       const keys = generateKeyPairSync('ed25519'),
         source = join(tmp, 'source')
-      await buildCatalog({ dir: source, version: '0.27.0', web: resolve('web'), files, ...keys })
+      await buildCatalog({ dir: source, version: '0.28.0', web: resolve('web'), files, ...keys })
       store = createComponentStore({
         root: join(tmp, 'root'),
         files,

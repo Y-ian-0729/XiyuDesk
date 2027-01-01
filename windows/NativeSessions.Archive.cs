@@ -89,6 +89,7 @@ internal sealed partial class NativeSessions
 
     private async Task<MemoryStream> ImportLog(string file)
     {
+        await EnsureReadEndpoint();
         bool zip = string.Equals(Path.GetExtension(file), ".zip", StringComparison.OrdinalIgnoreCase);
         if (!zip && !string.Equals(Path.GetExtension(file), ".jsonl", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();

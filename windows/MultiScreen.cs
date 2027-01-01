@@ -1,10 +1,10 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices;
+
 
 namespace XiyuDesk;
 
 // A single process owns the tray icon, local site, desktop STA and user profile.
-// Each display has a separate WebView, navigation and editor. No HWND is owned
+// Each display has a separate native board and editor. No HWND is owned
 // by another workbench HWND: pinning one window must not hide its siblings.
 internal sealed partial class Workbench
 {
@@ -15,9 +15,7 @@ internal sealed partial class Workbench
     private readonly ToolStripMenuItem multiMenu = new("跨屏工作台") { Visible = false };
     private readonly ScreenSwitch screenSwitch = new();
     private ScreenComponent? screenComponent;
-    private TaskCompletionSource? observedShutdown;
     private readonly System.Windows.Forms.Timer screenWatch = new() { Interval = 1800 };
-    private PageRevision revision = new();
     private ScreenPreference mode = ScreenPreference.Off;
     private DisplayLayouts.Target? bound;
     private bool parked, reconciling, quitting, moving;
@@ -30,16 +28,12 @@ internal sealed partial class Workbench
 
     private Workbench AccessibleWindow() => Windows().FirstOrDefault(w => !w.parked) ?? this;
 
-    private void NotifyScreens(string message, Workbench? sender = null)
+    private void ScreenStateChanged()
     {
         foreach (var window in Windows().ToArray())
         {
-            if (window == sender || window.activeWeb is not { } web) continue;
-            try
-            {
-                if (web.Source == site.Root.AbsoluteUri) web.PostWebMessageAsJson(message);
-            }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            window.CheckOverviewScreen();
+            (window.board?.Item("crossScreen") as ScreenPanel)?.RefreshTargets();
         }
     }
 
@@ -147,12 +141,13 @@ internal sealed partial class Workbench
         Func<bool>? stillCurrent = null, Action<bool>? respond = null)
     {
         bool Ready() => preferences != null && !reconciling && !IsDisposed && !Disposing && !closing &&
-            !quitting && (stillCurrent?.Invoke() ?? true) && !Windows().Any(w => w.choosing || !w.Enabled);
+            !quitting && (stillCurrent?.Invoke() ?? true) && !Windows().Any(w => w.choosing || !w.Enabled ||
+                (!enable && w != this && (w.NativeBusy() || w.board?.Item("sessions") is NativeSessions { Connected: true })));
 
         bool Installed()
         {
             // Always permit turning off, including after an external removal.
-            if (!enable || screenComponent is not { Available: false }) return true;
+            if (!enable || (screenComponent is not { Available: false } && overview?.Installed.Contains("crossScreen") == true)) return true;
             Warn("跨屏工作台", "请在组件市场安装跨屏工作台");
             return false;
         }
@@ -162,10 +157,10 @@ internal sealed partial class Workbench
             if (!Ready() || !Installed()) return false;
             var here = requester ?? AccessibleWindow();
             var question = enable
-                ? "启用跨屏工作台？\n\n每块可识别的扩展屏幕将打开独立工作台。你可以跨屏传送组件、同步卡片、手动联动布局方案和备份多屏布局。\n\n每屏分别保存布局与固定状态，启动或重连时自动恢复。固定后会覆盖该屏桌面图标。请先保存正在编辑的布局。"
+                ? "启用跨屏工作台？\n\n每块可识别的扩展屏幕将打开独立工作台。你可以跨屏传送组件、同步卡片、手动联动布局方案和备份多屏布局。\n\n每屏分别保存布局与固定状态，启动或重连时自动恢复。系统桌面模式保留图标，整屏模式会覆盖图标。请先保存正在编辑的布局。"
                 : "停用所有窗口的跨屏工作台？\n\n" +
                     (requester?.leader != null ? "本窗口和其他副窗口将关闭，只保留主窗口。" : "所有副窗口将关闭，只保留主窗口。") +
-                    "未保存的布局和未发送的草稿会丢失，请先保存需要保留的内容。\n\n已保存的各屏布局和固定偏好会保留。";
+                    "请先保存布局并断开副屏上活动的会话。\n\n已保存的各屏布局和固定偏好会保留。";
             using var detached = here.DialogOwner();
             return MessageBox.Show(detached ?? here, question, "跨屏工作台", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes && Ready() && Installed();
@@ -173,27 +168,18 @@ internal sealed partial class Workbench
 
         async Task Finish()
         {
-            // The initiating satellite must receive its reply before its
-            // WebView is removed. Wait for its next display.current round trip.
-            // A frozen or reloading view must not prevent shutdown.
-            if (requester is { leader: not null, IsDisposed: false })
-            {
-                var seen = requester.observedShutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                await Task.WhenAny(seen.Task, Task.Delay(1200));
-                requester.observedShutdown = null;
-            }
+            await Task.Yield();
             if (!mode.Enabled && !IsDisposed && !Disposing) CloseOthers();
         }
 
         return screenSwitch.Set(enable, () => mode.Enabled, Confirm, () => ApplyScreens(enable),
-            respond, () => NotifyScreens("""{"type":"xiyu.displays"}"""), Finish);
+            respond, ScreenStateChanged, Finish);
     }
 
     private void ApplyScreens(bool enable)
     {
         if (enable)
         {
-            if (overview != null) ActivateWeb(null);
             var info = DesktopLayer.CurrentDisplay(Handle, layer);
             if (info == null)
             {
@@ -263,13 +249,19 @@ internal sealed partial class Workbench
     private void Park()
     {
         if (parked || moving || choosing || !Enabled) return;
-        // Keep the same WebView, display key and draft while disconnected.
+        // Keep the same native controls, display key and draft while disconnected.
         // A detached screen must never write into the remaining monitor.
         if (layer != null && !RestoreWindow(activate: false)) return;
         parked = true;
         Hide();
         SendMotionHint();
     }
+
+    private Workbench CreateFollower() => new(site, ticket, sessionKey, this)
+    {
+        Backend = Backend, MarketToken = MarketToken, CommunityKey = CommunityKey, TutorKey = TutorKey,
+        preferences = preferences, speed = speed, homeSeed = homeSeed
+    };
 
     private void ReconcileScreens(bool announce = true)
     {
@@ -301,13 +293,13 @@ internal sealed partial class Workbench
                 var id = target.Info.Id;
                 if (id == bound?.Info.Id) continue;
                 if (otherWindows.TryGetValue(id, out var old) && !old.IsDisposed) continue;
-                var child = new Workbench(site, ticket, sessionKey, this);
+                var child = CreateFollower();
                 child.Bind(target, opening: true);
                 otherWindows[id] = child;
                 child.Show();
                 changed = true;
             }
-            if (changed && announce) NotifyScreens("""{"type":"xiyu.displays"}""");
+            if (changed && announce) ScreenStateChanged();
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException)
         {

@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 
 namespace XiyuDesk;
 
-internal sealed class NativeBoard : Panel
+internal sealed partial class NativeBoard : Panel
 {
     private readonly WindowSettings settings;
     private readonly string? display;
@@ -20,10 +20,11 @@ internal sealed class NativeBoard : Panel
     internal IEnumerable<string> Ids => tiles.Keys;
     internal Control? Item(string id) => tiles.GetValueOrDefault(id)?.Item;
     internal bool ContainsId(string id) => tiles.ContainsKey(id);
-    internal bool CanLeave => tiles.Values.All(t => CanClose(t.Item));
+    internal bool CanLeave => !Editing && tiles.Values.All(t => CanClose(t.Item));
     internal bool CanRemove(string id) => !tiles.TryGetValue(id, out var t) || CanClose(t.Item);
     private static bool CanClose(Control? item) => item switch
     {
+        INativePanel panel => panel.CanLeave,
         NativeCard card => card.TrySave() && card.CanLeave,
         NativeApps apps => apps.CanLeave,
         NativeSessions sessions => sessions.CanLeave,
@@ -58,6 +59,8 @@ internal sealed class NativeBoard : Panel
 
     internal void Start(NativeLayout? saved, IReadOnlySet<string> installed)
     {
+        previousLayout = saved;
+        InitScenes(saved, installed);
         if (tools != null) AddTile("bar", "汐屿     /     系统桌面", tools);
         if (Islands && saved != null)
         {
@@ -65,34 +68,72 @@ internal sealed class NativeBoard : Panel
             {
                 if (box.Id != "bar" && (!installed.Contains(box.Id) || !NativeCatalog.Resident(box.Id))) continue;
                 if (!ContainsId(box.Id)) route(box.Id);
-                if (tiles.TryGetValue(box.Id, out var tile)) tile.Geometry = box;
+                if (tiles.TryGetValue(box.Id, out var tile)) tile.StyleBox(box);
             }
         }
         ready = true;
+        CleanGroups();
         Arrange();
-        if (Islands && saved is not { Active: true }) Save(true);
+        ScheduleScenes();
+        if (Islands && (original == null || saved is not { Active: true })) Save(true);
     }
 
-    internal void Save(bool active)
+    // If verification is unavailable during boot, a missing package is not a
+    // deletion request. Keep its geometry in the original slot until that
+    // component can be mounted again. Never load code from a layout document.
+    private NativeLayout? previousLayout;
+    private NativeLayout PreserveUnavailable(NativeLayout next)
     {
-        if (!Islands || !ready || Disposing || IsDisposed) return;
-        var layout = new NativeLayout(1, active, Controls.OfType<NativeTile>().Reverse()
-            .Where(t => t.Id == "bar" || NativeCatalog.Resident(t.Id)).Select(t => t.Geometry).ToArray());
-        try { original = settings.StoreNative(display, original, layout); }
+        var prior = previousLayout;
+        if (prior == null) return next;
+        NativeBox[]? ReadSlot(int index) => index == prior.Current ? prior.Tiles : prior.Profiles?[index];
+        NativeBox[] Merge(int index, NativeBox[] boxes)
+        {
+            var old = ReadSlot(index);
+            if (old == null) return boxes;
+            List<NativeBox>? merged = null;
+            for (int i = 0; i < old.Length; i++)
+            {
+                var missing = old[i];
+                if (missing.Id == "bar" || installed.Contains(missing.Id) || boxes.Any(x => x.Id == missing.Id)) continue;
+                merged ??= [..boxes];
+                merged.Insert(Math.Min(i, merged.Count), missing);
+            }
+            return merged?.ToArray() ?? boxes;
+        }
+        if (next.Profiles != null)
+            for (int i = 0; i < next.Profiles.Length; i++)
+                if (next.Profiles[i] is { } data) next.Profiles[i] = Merge(i, data);
+        return next with { Tiles = Merge(next.Current, next.Tiles) };
+    }
+
+    internal void Save(bool active) => Persist(active);
+
+    private bool Persist(bool active)
+    {
+        if (!Islands || !ready || applying || Disposing || IsDisposed) return false;
+        if (Editing && active) { RefreshDesign(); return false; }
+        var layout = PreserveUnavailable(Snapshot(active));
+        try { original = settings.StoreNative(display, original, layout); previousLayout = layout; return true; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or
-            ArgumentException or InvalidDataException or JsonException) { writeError(); }
+            ArgumentException or InvalidDataException or JsonException) { writeError(); return false; }
     }
 
     internal void SetPaused(bool value)
     {
+        if (paused == value) return;
         paused = value;
-        foreach (var tile in tiles.Values) Pause(tile.Item);
+        if (sceneTimer != null) sceneTimer.Enabled = !paused && NeedSchedule;
+        foreach (var tile in tiles.Values.ToArray()) Pause(tile.Item);
+        if (!paused) CheckScenes();
     }
 
     private void Pause(Control item)
     {
+        bool paused = this.paused || item.Parent is NativeTile { Suppressed: true };
         switch (item)
         {
+            case INativePanel panel: panel.SetPaused(paused); break;
             case NativeCard card: card.SetPaused(paused); break;
             case NativeApps apps: apps.SetPaused(paused); break;
             case NativeSessions sessions: sessions.SetPaused(paused); break;
@@ -111,30 +152,36 @@ internal sealed class NativeBoard : Panel
         region.MakeEmpty();
         foreach (var tile in tiles.Values)
         {
+            if (tile.Suppressed) continue;
             if (tile.Region == null) { region.Union(tile.Bounds); continue; }
             using var shape = tile.Region.Clone();
             shape.Translate(tile.Left, tile.Top);
             region.Union(shape);
         }
+        IncludeGuides(region);
         return region;
     }
 
     internal void SetPinned(bool value)
     {
+        pinned = value;
         if (pin != null) pin.Text = value ? "还原窗口" : "固定到桌面";
     }
 
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
-        if (ready) Arrange();
+        if (ready) { Arrange(); CheckScenes(); }
     }
+    private static bool LargePanel(string id) => id is "library" or "wallpaper" or "studio" or "market" or
+        "crossScreen" or "live" or "archive" or "settings" or "playlist" || id.StartsWith("settings:", StringComparison.Ordinal);
+
     private Rectangle Preview(string id)
     {
         var size = id switch
         {
             "dock" => new Size(820, 154),
-            "apps" or "organizer" or "library" => new(1120, 720),
+            _ when LargePanel(id) || id is "apps" or "organizer" => new(1120, 720),
             "explain" or "translation" => new(800, 670),
             _ when NativeCatalog.Resident(id) => new(590, 490),
             _ => ClientSize
@@ -162,8 +209,10 @@ internal sealed class NativeBoard : Panel
         var min = tile.Id switch
         {
             "bar" => new Size(414, 78),
+            "designer" => new(356, 412),
+            "scenes" => new(474, 372),
             "apps" or "organizer" => new(564, 445),
-            "sessions" or "archive" or "library" or "overview" or "monitor" => new(660, 470),
+            _ when LargePanel(tile.Id) || tile.Id is "sessions" or "overview" or "monitor" => new(660, 470),
             "explain" or "translation" => new(322, 420),
             "dock" => new(410, 132),
             _ => new(322, 260)
@@ -176,10 +225,11 @@ internal sealed class NativeBoard : Panel
     internal void MoveTile(string id, Rectangle bounds, bool finish)
     {
         if (!Islands || !tiles.TryGetValue(id, out var tile) || Width < 1 || Height < 1) return;
+        if (tile.Locked) return;
         tile.Bounds = Fit(tile, bounds);
         updateRegion();
         if (!finish) return;
-        tile.Geometry = Box(id, tile.Bounds);
+        tile.Geometry = Box(id, tile.Bounds) with { Form = tile.Geometry.Form };
         Save(true);
     }
 
@@ -193,8 +243,9 @@ internal sealed class NativeBoard : Panel
     internal void Raise(string id)
     {
         if (!tiles.TryGetValue(id, out var tile)) return;
-        tile.BringToFront();
+        if (!Editing || !NativeCatalog.Resident(id)) tile.BringToFront();
         tiles.GetValueOrDefault("bar")?.BringToFront();
+        if (Editing) tiles.GetValueOrDefault("designer")?.BringToFront();
     }
 
     private Rectangle FreeArea(NativeTile tile, Size size)
@@ -243,10 +294,12 @@ internal sealed class NativeBoard : Panel
         var desired = id switch
         {
             "bar" => new Rectangle((Width - 414) / 2, 12, 414, 78),
+            "designer" => new(Width - 406, 94, 394, Math.Clamp(Height - 107, 414, 824)),
+            "scenes" => new(Width / 2 - 270, 100, 540, Math.Clamp(Height - 125, 400, 568)),
             "dock" => new((Width - 710) / 2, Height - 151, 710, 138),
             "explain" or "translation" => new(Width - 482, 115, 460, 544),
             "apps" or "organizer" => new(40, 102, 800, 510),
-            "library" or "sessions" or "monitor" or "overview" =>
+            _ when LargePanel(id) || id is "sessions" or "monitor" or "overview" =>
                 new(Width / 12, 96, Width * 5 / 6, Height - 115),
             _ => new(12, 102, 366, 322)
         };
@@ -268,13 +321,19 @@ internal sealed class NativeBoard : Panel
 
     internal void RemoveTile(string id)
     {
-        if (id == "bar" || !tiles.Remove(id, out var tile)) return;
+        if (id == "bar") return;
+        if (drag?.ContainsKey(id) == true) FinishDrag(id);
+        if (!tiles.Remove(id, out var tile)) return;
+        if (id == "designer") EndDesign();
         tile.Dispose();
+        if (NativeCatalog.Resident(id)) { selection.Remove(id); CleanGroups(); }
         updateRegion();
         if (NativeCatalog.Resident(id)) Save(true);
+        if (id == "scenes") CheckScenes(true);
+        else if (tile.Geometry.Style.VisibleWhen != null) ScheduleScenes();
     }
 
-    private sealed class NativeTile : Panel
+    private sealed partial class NativeTile : Panel
     {
         internal readonly string Id;
         internal readonly Control Item;
@@ -284,9 +343,7 @@ internal sealed class NativeBoard : Panel
         {
             base.OnSizeChanged(e);
             if (!rounded || Width < 30 || Height < 30) return;
-            using var path = new GraphicsPath();
-            path.AddRoundedRectangle(ClientRectangle, new Size(14, 14));
-            Region = new Region(path);
+            ShapeTile();
             Invalidate();
         }
 
@@ -294,12 +351,14 @@ internal sealed class NativeBoard : Panel
         {
             base.OnPaint(e);
             if (!rounded || Id == "bar" || Width < 40) return;
+            DrawEdge(e.Graphics);
             using var line = new Pen(Color.FromArgb(67, 106, 126), 2);
             e.Graphics.DrawLine(line, Width / 2 - 19, Height - 4, Width / 2 + 19, Height - 4);
         }
 
         internal NativeTile(NativeBoard board, string id, string title, Control item, Action close)
         {
+            HostBoard = board;
             Id = id;
             Item = item;
             Padding = new(1, 1, 1, board.Islands && id != "bar" ? 8 : 1);
@@ -320,6 +379,8 @@ internal sealed class NativeBoard : Panel
                 Cursor = board.Islands ? Cursors.SizeAll : Cursors.Default
             };
             head.Controls.Add(grip);
+            Grip = grip;
+            Header = head;
             if (id != "bar")
             {
                 var back = NativeUi.Button(board.Islands ? "×" : "‹  返回主页", board.Islands ? 42 : 100, close);
@@ -332,7 +393,13 @@ internal sealed class NativeBoard : Panel
             Controls.Add(item);
             Controls.Add(head);
             if (!board.Islands) return;
+            HookSurface = handle => Hook(handle, false);
             item.Enter += (_, _) => board.Raise(id);
+            if (NativeCatalog.Resident(id))
+            {
+                item.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) board.Raise(id); };
+                grip.MouseDoubleClick += (_, _) => { if (board.Editing) board.InspectGroup(id); };
+            }
             Hook(grip, false);
             if (id == "bar") return;
             Cursor = Cursors.SizeNWSE;
@@ -346,6 +413,7 @@ internal sealed class NativeBoard : Panel
                 handle.MouseDown += (_, e) =>
                 {
                     if (e.Button != MouseButtons.Left) return;
+                    if (!board.StartDrag(id, resize)) return;
                     board.Raise(id);
                     start = MousePosition;
                     before = Bounds;
@@ -358,14 +426,14 @@ internal sealed class NativeBoard : Panel
                     var next = before;
                     if (resize) next.Size += (Size)delta;
                     else next.Offset(delta);
-                    board.MoveTile(id, next, false);
+                    board.DragTo(id, next, resize);
                 };
                 handle.MouseUp += (_, _) => handle.Capture = false;
                 handle.MouseCaptureChanged += (_, _) =>
                 {
                     if (start == null || handle.Capture || IsDisposed || Disposing) return;
                     start = null;
-                    board.MoveTile(id, Bounds, true);
+                    board.FinishDrag(id);
                 };
             }
         }

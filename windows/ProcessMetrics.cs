@@ -20,6 +20,9 @@ internal sealed class ProcessMetrics(bool deskOnly)
         bool Truncated, Group[] Apps);
     private sealed record Counter(long Start, string Id, long Ticks, long? Read, long? Write);
 
+    // Only the worker started by this process qualifies. A node.exe launched
+    // via the Dock has the same parent but must be charged to its own app.
+    internal static int LocalWorker { get; set; }
     private const int MaxProcesses = 2048;
     private readonly int self = Environment.ProcessId;
     private readonly int session = Session(Environment.ProcessId);
@@ -172,14 +175,14 @@ internal sealed class ProcessMetrics(bool deskOnly)
 
     private static bool Is(Entry row, string name) => row.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
 
-    // Do not count programs launched from Dock, DSH or a separate WebView2
-    // host. Only our launch ancestors and this browser's process tree qualify.
+    // Support both packaged and developer launch orders.
     internal static HashSet<int> DeskIds(Dictionary<int, Entry> entries, int self, Func<int, int, bool> valid)
     {
         var host = entries[self];
         HashSet<int> desk = [self];
         if (entries.TryGetValue(host.Parent, out var parent) && valid(parent.Pid, self))
         {
+            if (Is(parent, "XiyuDesk.exe")) desk.Add(parent.Pid);
             if (Is(parent, "dotnet.exe") && entries.TryGetValue(parent.Parent, out var dev) &&
                 Is(dev, "node.exe") && valid(dev.Pid, parent.Pid))
             {
@@ -194,6 +197,9 @@ internal sealed class ProcessMetrics(bool deskOnly)
                     desk.Add(launcher.Pid);
             }
         }
+
+        if (entries.TryGetValue(LocalWorker, out var worker) && worker.Parent == self &&
+            Is(worker, "node.exe") && valid(self, worker.Pid)) desk.Add(worker.Pid);
 
         bool more;
         do

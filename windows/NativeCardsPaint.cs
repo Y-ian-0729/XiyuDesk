@@ -124,7 +124,7 @@ internal sealed partial class NativeCard
                 break;
             case "moyi": case "moyiWrite": case "moyiMood": case "moyiReview":
             case "kmp": case "kmpCards": case "kmpReview": DrawPersonal(g); break;
-            default: Message(g, "在完整工作台中使用", "打开组件"); break;
+            default: Message(g, "暂无内容", "打开组件"); break;
         }
     }
 

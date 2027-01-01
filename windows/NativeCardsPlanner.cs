@@ -5,6 +5,7 @@ namespace XiyuDesk;
 
 internal sealed partial class NativeCard
 {
+    partial void StudioEvent(string trigger, string title, string? date);
     private int noteIndex, goalIndex, offset;
     private DateOnly lastDay = Today, selected = Today, month = new(Today.Year, Today.Month, 1);
     private int[] order = [];
@@ -75,7 +76,12 @@ internal sealed partial class NativeCard
             var next = month.AddMonths(value);
             if (next.Year is >= 1900 and <= 2099) month = next;
         }
-        else peers.Pick(action == "today" ? Today : month.AddDays(value - 1));
+        else
+        {
+            var date = action == "today" ? Today : month.AddDays(value - 1);
+            peers.Pick(date);
+            StudioEvent("calendar.select", Iso(date), Iso(date));
+        }
     }
 
     private void DrawCalendar(Graphics g)
@@ -165,11 +171,14 @@ internal sealed partial class NativeCard
                 ["date"] = day, ["done"] = false, ["priority"] = "medium" });
             if (!Commit(doc)) return;
             editor.Clear();
+            StudioEvent("task.add", title, day);
         }
         else if (action == "done" && value >= 0 && value < items.Count)
         {
             items[value]!["done"] = !(bool)items[value]!["done"]!;
             if (!Commit(doc)) return;
+            if ((bool)items[value]!["done"]!) StudioEvent("task.done",
+                (string)items[value]!["title"]!, (string?)items[value]!["date"]);
         }
         ArrangeTasks();
         if (action == "save") offset = Math.Max(0, Array.IndexOf(order, 0) - Rows + 1);
@@ -304,7 +313,10 @@ internal sealed partial class NativeCard
         if (clock != next)
         {
             if (!Commit(next.Write(store!.Current))) return;
+            var before = clock;
             clock = next;
+            if (!before.Rest && before.Until == 0 && next.Until > now) StudioEvent("focus.start", "专注", null);
+            if (!before.Rest && before.Until > 0 && before.Until <= now && next.Rest) StudioEvent("focus.end", "专注", null);
         }
         if (clock.Until > now) Schedule((clock.Until - now - 1) % 1000 + 1);
         else if (clock.Count > 0) AtMidnight();

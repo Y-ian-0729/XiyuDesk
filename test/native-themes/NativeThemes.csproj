@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.17763.57</WindowsSdkPackageVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../windows/NativeThemes*.cs" />
+    <Compile Include="../../windows/NativeWallpaper*.cs" />
+    <Compile Include="../../windows/INativePanel.cs" />
+    <Compile Include="../../windows/WidgetPorts.cs" Link="WidgetPorts.cs" />
+    <Compile Include="../../windows/OverviewModel.cs" Link="OverviewModel.cs" />
+    <Compile Include="../../windows/OverviewSurface.cs" Link="OverviewSurface.cs" />
+    <Compile Include="../../windows/NativeMonitor.cs" Link="NativeMonitor.cs" />
+    <EmbeddedResource Include="../../windows/NativeHome.json" LogicalName="NativeHome.json" />
+    <Compile Include="../../windows/NativeLayout.cs" Link="NativeLayout.cs" />
+    <Compile Include="../../windows/HostOptions.cs" Link="HostOptions.cs" />
+    <Compile Include="../../windows/DesktopLayer.cs" Link="DesktopLayer.cs" />
+    <Compile Include="../../windows/DisplayLayouts.cs" Link="DisplayLayouts.cs" />
+    <Compile Include="../../windows/LocalSite.cs" Link="LocalSite.cs" />
+    <Compile Include="../../windows/DesktopOrganizer.cs" Link="DesktopOrganizer.cs" />
+    <Compile Include="../../windows/AppCatalog.cs" Link="AppCatalog.cs" />
+    <Compile Include="../../windows/DockSettings.cs" Link="DockSettings.cs" />
+    <Compile Include="../../windows/SystemResources.cs" Link="SystemResources.cs" />
+    <Compile Include="../../windows/ProcessMetrics.cs" Link="ProcessMetrics.cs" />
+    <Compile Include="../../windows/MetricRequests.cs" Link="MetricRequests.cs" />
+    <Compile Include="../../windows/HardwareMetrics.cs" Link="HardwareMetrics.cs" />
+    <Compile Include="../../windows/SystemPlayers.cs" Link="SystemPlayers.cs" />
+    <Compile Include="../../windows/DownloadFolders.cs" Link="DownloadFolders.cs" />
+    <Compile Include="../../windows/DesktopService.cs" Link="DesktopService.cs" />
+    <Compile Include="../../windows/DesktopRequest.cs" Link="DesktopRequest.cs" />
+    <Compile Include="../../windows/ExportDocument.cs" Link="ExportDocument.cs" />
+  </ItemGroup>
+</Project>
