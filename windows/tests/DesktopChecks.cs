@@ -30,6 +30,10 @@ internal static class DesktopChecks
             frame.Replace("\"params\":", "\"params\":{},\"params\":") })
             Check(DesktopRequest.Read(bad, root, site, ticket) == null, "bad frame");
         Check(Accept("apps.list", new { }), "catalog");
+        Check(Accept("surface.ready", new { }), "authenticated renderer handshake");
+        Check(!Accept("surface.ready", new { action = "project0" }), "no renderer-supplied startup route");
+        Check(!Accept("surface.ready", new { speed = "studio" }), "no mode write from renderer");
+        Check(DesktopRequest.Read(Frame("surface.ready", new { }), root, site, null) == null, "no unauthenticated readiness");
         Check(Accept("sessions.connect", new { }), "local session access");
         Check(!Accept("sessions.connect", new { root = "../" }), "session root not controlled by page");
         Check(Accept("apps.icon", new { id = app }), "icon");

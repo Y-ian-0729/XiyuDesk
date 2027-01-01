@@ -34,6 +34,7 @@ jobs:
       - run: dotnet restore windows/XiyuDesk.csproj --locked-mode
       - run: dotnet build windows/XiyuDesk.csproj -c Release --no-restore -warnaserror
       - run: dotnet run --project windows/tests/EndpointTests.csproj -c Release
+      - run: dotnet build test/resident/Resident.csproj -c Release -warnaserror
       - run: ./windows/package.ps1
       - name: Verify the shipped Windows package and exercise rollback
         shell: pwsh

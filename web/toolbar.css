@@ -223,6 +223,15 @@ body.plain-desk #desktop {
 body.plain-desk #ambient {
   display: none;
 }
+/* In the low memory profiles use a single tinted scrim. Never flatten
+   individual workspace materials or cancel user-selected motion. */
+:root:is([data-performance='lean'], [data-performance='balanced']) dialog::backdrop {
+  backdrop-filter: none !important;
+  background-color: rgba(3, 9, 24, 0.76);
+}
+:root[data-performance='lean'] #desktop:has(~ dialog[open]) .sphere {
+  animation-play-state: paused;
+}
 #desktop.without-dock #foot .demo {
   margin-right: auto;
 }

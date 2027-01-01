@@ -35,6 +35,12 @@ const config = released
   ? releaseStore(native ? 'desktop' : 'browser')
   : await (await import('../tools/build-market.js')).development()
 const componentStore = storeFor(config)
+// Initial state for the native overview. Never export a session, path or key.
+let home = ''
+if (native && !live && componentStore.installedSummary) {
+  const { nativeOverview } = await import('../web/examples.js')
+  home = JSON.stringify(nativeOverview(componentStore.installedSummary()))
+}
 const app = createWorkbench({
   componentStore,
   desktopToken,
@@ -91,6 +97,7 @@ app.listen(port, '127.0.0.1', () => {
         ...process.env,
         XIYU_DESKTOP_TOKEN: desktopToken,
         XIYU_COMPONENT_ROOT: config.root,
+        XIYU_NATIVE_HOME: home,
         XIYU_SCREEN_COMPONENT: componentStore.version('crossScreen') ? '1' : '0',
         XIYU_SYNC_TOKEN: syncToken,
         XIYU_DESKTOP_MODE: live ? 'live' : 'desktop',

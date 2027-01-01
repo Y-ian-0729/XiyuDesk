@@ -85,6 +85,74 @@ test('media atomically commits, reorders, streams only selected files and cleans
   assert.deepEqual(await readdir(root), [])
 })
 
+test('audio ranges require a per-track grant, cannot open arbitrary files and end with the grant', async (t) => {
+  const { request, origin, root, url } = await setup(t)
+  const a = music(200000),
+    b = music(40)
+  const bytes = Buffer.from(Array.from({ length: a.size + b.size }, (_, i) => i % 251))
+  assert.equal((await request(save([a, b]), bytes)).status, 204)
+  const auth = { op: 'audio', key: 'music', id: a.id }
+  assert.equal((await request({ ...auth, key: 'wall0' })).status, 400)
+  assert.equal((await request({ ...auth, id: randomUUID() })).status, 400)
+  assert.equal((await request(auth, undefined, { 'X-Xiyu-Media': 'wrong' })).status, 403)
+  const { grant } = await (await request(auth)).json()
+  const path = url + '/audio/' + grant
+  const headers = { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'audio' }
+  const get = (range, pathOverride = path) =>
+    fetch(pathOverride, { headers: { ...headers, ...(range ? { range } : {}) } })
+  assert.equal((await fetch(path)).status, 403)
+  assert.equal((await fetch(path, { headers: { ...headers, origin: origin + '1' } })).status, 403)
+  assert.equal(
+    (await fetch(path, { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status,
+    403,
+  )
+  assert.equal(
+    (await fetch(path, { headers: { ...headers, 'sec-fetch-dest': 'document' } })).status,
+    403,
+  )
+  assert.equal((await get(null, url + '/audio/' + a.id)).status, 404)
+  for (const [range, start, end] of [
+    ['bytes=0-65535', 0, 65535],
+    ['bytes=70000-70002', 70000, 70002],
+    ['bytes=-10', 199990, 199999],
+    ['bytes=199999-', 199999, 199999],
+    ['bytes=199990-220000', 199990, 199999],
+  ]) {
+    const r = await get(range)
+    assert.equal(r.status, 206)
+    assert.equal(r.headers.get('content-range'), 'bytes ' + start + '-' + end + '/' + a.size)
+    assert.equal(r.headers.get('accept-ranges'), 'bytes')
+    assert.equal(r.headers.get('content-type'), 'audio/wav')
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes.subarray(start, end + 1))
+  }
+  for (const invalid of [
+    'bytes=21-20',
+    'bytes=-0',
+    'bytes=200000-',
+    'bytes=1-3,4-6',
+    'bytes=-',
+    'none=0-',
+  ]) {
+    const r = await get(invalid)
+    assert.equal(r.status, 416)
+    assert.equal(r.headers.get('content-range'), 'bytes */' + a.size)
+  }
+  const full = await get()
+  assert.equal(full.status, 200)
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes.subarray(0, a.size))
+  assert.equal((await request({ op: 'release', key: 'music', grant })).status, 204)
+  assert.equal((await get('bytes=1-2')).status, 404)
+  const second = await (await request(auth)).json()
+  const other = url + '/audio/' + second.grant
+  assert.notEqual(other, path)
+  await link(join(root, 'music-' + a.id + '.bin'), join(root, 'hardlink'))
+  assert.equal((await get('bytes=2-4', other)).status, 404)
+  await rm(join(root, 'hardlink'))
+  assert.equal((await request(save([b], []))).status, 204)
+  assert.equal((await get('bytes=2-4', other)).status, 404)
+})
+
 test('a failed upload, duplicate ids or out-of-range selection leave the old playlist intact', async (t) => {
   const { request } = await setup(t)
   const a = music(),

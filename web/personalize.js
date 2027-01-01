@@ -20,37 +20,92 @@ function updatePhotoState(slot, state) {
     document.getElementById('studio')?.dispatchEvent(new Event('photo-state'))
 }
 
+// Each slot keeps only an immutable id until it becomes visible. A retained
+// backup contains the compressed File for undo, never a decoded canvas.
+let resizeTimer
+function releaseSurface(record) {
+  const image = record?.image
+  if (!image) return
+  image.remove()
+  image.width = image.height = 0
+  record.image = null
+}
+
+function resizePhoto() {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    const record = photos.get(activePhoto)
+    if (record?.loading) record.resized = true
+    else if (record) showPhoto(activePhoto)
+  }, 240)
+}
+
+function viewport() {
+  return [
+    Math.max(1, Math.round(window.innerWidth * window.devicePixelRatio)),
+    Math.max(1, Math.round(window.innerHeight * window.devicePixelRatio)),
+  ]
+}
+
+function loadPhoto(slot, record) {
+  if (record.file) return Promise.resolve(record.file)
+  return (record.pending ??= mediaStore
+    .file('wall' + slot, record.id)
+    .then((file) => {
+      if (photos.get(slot) === record && slot === activePhoto) record.file = file
+      return file
+    })
+    .finally(() => {
+      record.pending = null
+    }))
+}
+
 function showPhoto(slot) {
   if (activePhoto !== slot) {
     const previous = photos.get(activePhoto)
-    if (previous) previous.image = null
+    releaseSurface(previous)
+    if (previous && photoStates.get(activePhoto) === 'saved') previous.file = null
     activePhoto = slot
   }
   const record = photos.get(slot)
-  const previous = document.getElementById('local-scene')
-  if (previous && previous !== record?.image) previous.remove()
   if (!record) return
+  const [width, height] = viewport()
   if (record.image) {
     if (!record.image.isConnected) document.getElementById('ambient').before(record.image)
-    return
+    if (record.image.dataset.viewport === width + 'x' + height) return
   }
   if (record.loading || record.broken) return
   record.loading = true
-  decodePhoto(record.file).then(
-    ({ image }) => {
-      record.loading = false
-      if (activePhoto !== slot || photos.get(slot) !== record) return
+  const active = () => activePhoto === slot && photos.get(slot) === record
+  loadPhoto(slot, record)
+    .then(async (file) => {
+      if (!active()) return
+      const info = (record.info ??= await inspectPhoto(file))
+      if (!active()) return
+      const image = await drawPhoto(file, info)
+      if (!active()) {
+        image.width = image.height = 0
+        return
+      }
+      releaseSurface(record)
       record.image = image
       showPhoto(slot)
-    },
-    () => {
-      record.loading = false
+    })
+    .catch(() => {
       if (photos.get(slot) !== record) return
-      record.broken = true
-      updatePhotoState(slot, 'broken')
-      if (slot === activePhoto) report?.('背景图片已损坏，请在个性化中移除或重新选择。')
-    },
-  )
+      if (!record.image) {
+        record.broken = true
+        updatePhotoState(slot, 'broken')
+        if (slot === activePhoto) report?.('背景图片已损坏，请在个性化中移除或重新选择。')
+      }
+    })
+    .finally(() => {
+      record.loading = false
+      if (active() && !record.broken && (!record.image || record.resized)) {
+        record.resized = false
+        showPhoto(slot)
+      }
+    })
 }
 
 let photoEpoch = 0
@@ -58,6 +113,9 @@ export const photoBusy = () =>
   Array.from(photoStates.values()).some((v) => ['saving', 'removing'].includes(v))
 export function releasePhotos() {
   photoEpoch++
+  clearTimeout(resizeTimer)
+  window.removeEventListener('resize', resizePhoto)
+  for (const record of photos.values()) releaseSurface(record)
   ready = activePhoto = mediaStore = undefined
   photos.clear()
   photoStates.clear()
@@ -67,6 +125,7 @@ export function releasePhotos() {
 export function restorePhotos(prefs, notify) {
   const epoch = photoEpoch
   report = notify
+  window.addEventListener('resize', resizePhoto)
   ready ??= import('./media.js').then((module) => {
     if (epoch !== photoEpoch) return
     mediaStore = module.mediaStore
@@ -76,9 +135,7 @@ export function restorePhotos(prefs, notify) {
           const item = (await mediaStore.read('wall' + slot))?.files[0]
           if (epoch !== photoEpoch || revisions[slot]) return
           if (!item) return updatePhotoState(slot, 'empty')
-          const file = await mediaStore.file('wall' + slot, item.id)
-          if (epoch !== photoEpoch || revisions[slot]) return
-          photos.set(slot, { file, id: item.id })
+          photos.set(slot, { id: item.id })
           if (prefs.state.active === slot) showPhoto(slot)
           updatePhotoState(slot, 'saved')
         } catch {
@@ -98,7 +155,9 @@ function changePhoto(slot, record) {
   }
   const state = photoStates.get(slot)
   if (!record && !photos.has(slot) && (state === 'empty' || state === 'removing')) return
+  const epoch = photoEpoch
   const revision = ++revisions[slot]
+  if (record !== photos.get(slot)) releaseSurface(photos.get(slot))
   const files = []
   if (record) {
     const { id, file } = record
@@ -109,10 +168,12 @@ function changePhoto(slot, record) {
   updatePhotoState(slot, record ? 'saving' : 'removing')
   mediaStore.write('wall' + slot, { files, index: 0, position: 0 }).then(
     () => {
-      if (revision === revisions[slot]) updatePhotoState(slot, record ? 'saved' : 'empty')
+      if (epoch !== photoEpoch || revision !== revisions[slot]) return
+      if (record && slot !== activePhoto) record.file = null
+      updatePhotoState(slot, record ? 'saved' : 'empty')
     },
     () => {
-      if (revision !== revisions[slot]) return
+      if (epoch !== photoEpoch || revision !== revisions[slot]) return
       updatePhotoState(slot, record ? 'failed' : 'removeFailed')
       report?.(
         record
@@ -123,47 +184,116 @@ function changePhoto(slot, record) {
   )
 }
 
-async function decodePhoto(file) {
+function pixels(width, height, oriented = false) {
+  if (!width || !height || width * height > 20000000)
+    throw new Error('请使用 2000 万像素以内的图片。')
+  return { width, height, oriented }
+}
+
+async function inspectPhoto(file, raw) {
   if (!file || file.size > 8 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type))
     throw new Error('请选择 8 MB 以内的静态 PNG 或 JPEG 图片。')
-  const bytes = new Uint8Array(await file.arrayBuffer())
+  const bytes = raw ?? new Uint8Array(await file.arrayBuffer())
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (file.type === 'image/png') {
-    const view = new DataView(bytes.buffer)
     if (
       bytes.length < 33 ||
       view.getUint32(0) !== 0x89504e47 ||
       view.getUint32(4) !== 0x0d0a1a0a ||
-      view.getUint32(16) * view.getUint32(20) > 20000000
+      view.getUint32(8) !== 13 ||
+      view.getUint32(12) !== 0x49484452
     )
-      throw new Error('PNG 无效或超过 2000 万像素。')
+      throw new Error('PNG 图片无效。')
     for (let i = 8; i + 12 <= bytes.length; i += 12 + view.getUint32(i)) {
       if (view.getUint32(i + 4) === 0x6163544c) throw new Error('请使用静态图片。')
     }
-  } else if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255)
-    throw new Error('JPEG 文件无效。')
-  // Hold immutable bytes after a selection. A later profile switch or undo
-  // must not depend on the original file remaining at its old path.
+    return pixels(view.getUint32(16), view.getUint32(20))
+  }
+  // Reject oversized JPEGs from the frame header, before decoding a single
+  // pixel. For EXIF images the browser determines the final orientation.
+  if (bytes[0] === 255 && bytes[1] === 216) {
+    let oriented = false
+    for (let i = 2; i + 3 < bytes.length; ) {
+      if (bytes[i] !== 255) break
+      while (bytes[i] === 255) i++
+      const marker = bytes[i++]
+      if (marker === 0xda || marker === 0xd9 || i + 2 > bytes.length) break
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+      const length = view.getUint16(i)
+      if (length < 2 || i + length > bytes.length) break
+      if (marker === 0xe1) oriented = true
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        if (length < 8) break
+        return pixels(view.getUint16(i + 5), view.getUint16(i + 3), oriented)
+      }
+      i += length
+    }
+  }
+  throw new Error('JPEG 图片无效。')
+}
+
+// Fit the same centered cover crop as #local-scene. Never retain pixels
+// outside the viewport or a second full-resolution Data URL representation.
+async function drawPhoto(file, info) {
+  const [width, height] = viewport()
+  const image = document.createElement('canvas')
+  image.id = 'local-scene'
+  image.setAttribute('aria-hidden', 'true')
+  image.dataset.viewport = width + 'x' + height
+  let bitmap
+  try {
+    if (info.oriented) bitmap = await createImageBitmap(file)
+    const src = bitmap ?? info
+    pixels(src.width, src.height)
+    const ratio = Math.min(src.width / width, src.height / height)
+    const w = Math.max(1, Math.round(width * ratio))
+    const h = Math.max(1, Math.round(height * ratio))
+    const x = Math.floor((src.width - w) / 2),
+      y = Math.floor((src.height - h) / 2)
+    image.width = Math.min(width, w)
+    image.height = Math.min(height, h)
+    if (!bitmap) {
+      bitmap = await createImageBitmap(file, x, y, w, h, {
+        resizeWidth: image.width,
+        resizeHeight: image.height,
+        resizeQuality: 'high',
+      })
+      const dest = image.getContext('bitmaprenderer')
+      if (dest) {
+        dest.transferFromImageBitmap(bitmap)
+        return image
+      }
+    }
+    const ctx = image.getContext('2d')
+    ctx.imageSmoothingQuality = 'high'
+    if (info.oriented) ctx.drawImage(bitmap, x, y, w, h, 0, 0, image.width, image.height)
+    else ctx.drawImage(bitmap, 0, 0)
+    return image
+  } finally {
+    bitmap?.close()
+  }
+}
+
+async function decodePhoto(file) {
+  if (!file || file.size > 8 * 1024 * 1024)
+    throw new Error('请选择 8 MB 以内的静态 PNG 或 JPEG 图片。')
+  // Freeze a newly selected on-disk file once so moving the original cannot
+  // break a queued save. Files restored from our own storage skip this copy.
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const info = await inspectPhoto(file, bytes)
   const name = file.type === 'image/png' ? 'wallpaper.png' : 'wallpaper.jpg'
   const copy = new File([bytes], name, { type: file.type })
-  const image = new Image()
-  image.id = 'local-scene'
-  image.alt = ''
-  image.src = await new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error('读取图片失败'))
-    reader.readAsDataURL(copy)
-  })
-  await image.decode()
-  if (image.naturalWidth * image.naturalHeight > 20000000)
-    throw new Error('请使用 2000 万像素以内的图片。')
-  return { image, file: copy }
+  return { image: await drawPhoto(copy, info), file: copy, info }
 }
 
 export const wallpaper = {
   async current(slot) {
     await ready
-    return photos.get(slot) || null
+    const record = photos.get(slot)
+    if (!record) return null
+    const file = await loadPhoto(slot, record)
+    if (photos.get(slot) !== record) throw new Error('背景已切换，请重试。')
+    return { id: record.id, file, info: record.info }
   },
   async decode(url) {
     const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0))
@@ -391,7 +521,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       if (!file) return
       try {
         const photo = await decodePhoto(file)
-        if (!f.isConnected || prefs.state.active !== slot) return
+        if (!f.isConnected || prefs.state.active !== slot) return releaseSurface(photo)
         changePhoto(slot, { id: crypto.randomUUID(), ...photo })
         paint('#choosePhoto')
       } catch (e) {
@@ -501,7 +631,16 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       const active = prefs.state.active
       await ready
       if (!btn.isConnected || prefs.state.active !== active) return
-      const snapshot = { profile: prefs.current(), photo: photos.get(active) }
+      let photo
+      try {
+        if (!restore) photo = await wallpaper.current(active)
+      } catch {
+        pane.querySelector('#shareStatus').textContent =
+          '无法保存当前背景快照，请重新选择或移除损坏的图片。'
+        return
+      }
+      if (!btn.isConnected || prefs.state.active !== active) return
+      const snapshot = { profile: prefs.current(), photo }
       if (!prefs.edit(data)) return
       if (restore) imports.delete(active)
       else imports.set(active, snapshot)

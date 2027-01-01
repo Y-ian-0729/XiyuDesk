@@ -49,6 +49,12 @@ async function run() {
       if (req.method() !== 'GET' || !req.url().startsWith(url)) errors.push(req.url())
     })
     await page.addInitScript(() => {
+      const original = IDBObjectStore.prototype.get
+      window.wallReads = []
+      IDBObjectStore.prototype.get = function (key) {
+        if (/^wall\d\//.test(key)) window.wallReads.push(key.slice(0, 5))
+        return original.apply(this, arguments)
+      }
       const AudioElement = window.Audio
       window.Audio = function () {
         return (window.testAudio = new AudioElement())
@@ -109,6 +115,7 @@ async function run() {
     await open()
     await $('#local-scene').waitFor()
     await page.waitForFunction(() => document.querySelector('.nowTitle')?.title === 'B.wav')
+    assert.deepEqual(await page.evaluate(() => wallReads), ['wall0'])
     // The restored wallpaper is also available in the full-screen view.
     await click('#mo-open')
     await $('body.view-photo #local-scene').waitFor()
@@ -179,6 +186,61 @@ async function run() {
       }),
       [null, null, null],
     )
+    await close()
+    await click('#settings-open')
+    // Reject a JPEG claiming a 40.96 megapixel frame before a decoder can
+    // allocate any full-size backing surface.
+    await $('#localPhoto').setInputFiles({
+      name: 'oversize.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('ffd8ffc00008081900190000', 'hex'),
+    })
+    await page.getByText('请使用 2000 万像素以内的图片。').waitFor()
+    assert.equal(await $('#local-scene').count(), 0)
+    const large = await page.evaluate(() => {
+      const c = document.createElement('canvas')
+      c.width = 3840
+      c.height = 2160
+      const ctx = c.getContext('2d')
+      ctx.fillStyle = '#47d1b3'
+      ctx.fillRect(0, 0, c.width, c.height)
+      return c.toDataURL('image/jpeg').split(',')[1]
+    })
+    await $('#localPhoto').setInputFiles({
+      name: 'large.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from(large, 'base64'),
+    })
+    await waitPhoto('saved')
+    assert.deepEqual(await $('#local-scene').evaluate((c) => [c.width, c.height]), [1440, 900])
+    const pixel = await $('#local-scene').evaluate((c) => {
+      const destination = document.createElement('canvas')
+      destination.width = destination.height = 1
+      const ctx = destination.getContext('2d')
+      ctx.drawImage(c, 0, 0, 1, 1)
+      return [...ctx.getImageData(0, 0, 1, 1).data]
+    })
+    assert.ok(pixel.every((v, i) => Math.abs(v - [71, 209, 179, 255][i]) < 5))
+    await page.evaluate(() => {
+      window.retired = document.getElementById('local-scene')
+    })
+    await page.setViewportSize({ width: 1100, height: 790 })
+    await page.waitForFunction(() => document.getElementById('local-scene')?.width === 1100)
+    assert.deepEqual(await page.evaluate(() => [retired.width, retired.height]), [0, 0])
+    // Export and undo must still operate on the original, uncropped file.
+    assert.deepEqual(
+      await page.evaluate(async () => {
+        const { wallpaper } = await import('./personalize.js')
+        const backup = await wallpaper.current(0)
+        const decoded = await createImageBitmap(backup.file)
+        const data = [decoded.width, decoded.height, !!backup.image]
+        decoded.close()
+        return data
+      }),
+      [3840, 2160, false],
+    )
+    await click('#clearPhoto')
+    await waitPhoto('empty')
     assert.deepEqual(errors, [])
     console.log(
       'Media UI passed: browser restart, independent wallpapers, import undo, lazy paused queue and seek restore, retry and removal.',

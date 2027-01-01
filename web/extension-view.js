@@ -18,33 +18,36 @@ function worldClock({ root, actions, config, refresh }) {
   const list = document.createElement('div')
   list.className = 'xw-cities'
   root.append(list)
-  const zones = config.zones.map(({ label, timeZone }) => {
-    const row = document.createElement('div')
-    row.className = 'xw-city'
-    row.title = timeZone
-    row.innerHTML =
-      '<i aria-hidden="true"></i><div><strong></strong><small></small></div><time></time>'
-    row.querySelector('strong').textContent = label
-    list.append(row)
-    return {
-      row,
-      day: row.querySelector('small'),
-      time: row.querySelector('time'),
-      clock: new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        hourCycle: 'h23',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      date: new Intl.DateTimeFormat('zh-CN', {
-        timeZone,
-        month: 'numeric',
-        day: 'numeric',
-        weekday: 'short',
-      }),
-    }
-  })
-  return (now) => {
+  let zones
+  const prepare = () =>
+    config.zones.map(({ label, timeZone }) => {
+      const row = document.createElement('div')
+      row.className = 'xw-city'
+      row.title = timeZone
+      row.innerHTML =
+        '<i aria-hidden="true"></i><div><strong></strong><small></small></div><time></time>'
+      row.querySelector('strong').textContent = label
+      list.append(row)
+      return {
+        row,
+        day: row.querySelector('small'),
+        time: row.querySelector('time'),
+        clock: new Intl.DateTimeFormat('en-US', {
+          timeZone,
+          hourCycle: 'h23',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        date: new Intl.DateTimeFormat('zh-CN', {
+          timeZone,
+          month: 'numeric',
+          day: 'numeric',
+          weekday: 'short',
+        }),
+      }
+    })
+  const tick = (now) => {
+    zones ??= prepare()
     format.textContent = short ? '12H' : '24H'
     format.setAttribute('aria-label', short ? '切换到 24 小时制' : '切换到 12 小时制')
     for (const { row, day, time, clock, date } of zones) {
@@ -60,6 +63,14 @@ function worldClock({ root, actions, config, refresh }) {
     }
     return 60000 - (now % 60000) + 20
   }
+  tick.preview = () => {
+    if (!zones) tick(Date.now())
+  }
+  tick.releaseIdle = () => {
+    zones = null
+    list.replaceChildren()
+  }
+  return tick
 }
 
 function timer({ root, actions, config, icon, notify, refresh }) {
@@ -233,14 +244,19 @@ export function createExtensionView({ node, manifest, icon, notify }) {
   }
   refresh()
   return {
-    setActive(value) {
-      if (disposed || active === value) return
+    setActive(value, preview = false) {
+      if (disposed) return
+      if (preview && !active) tick?.preview?.()
+      if (active === value) return
       active = value
       if (active) {
         observer.observe(document.body, { attributes: true, attributeFilter: ['class'] })
         document.addEventListener('visibilitychange', sync)
       } else stop()
       sync()
+    },
+    releaseIdle() {
+      if (!active) tick?.releaseIdle?.()
     },
     destroy() {
       disposed = true

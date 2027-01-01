@@ -665,6 +665,7 @@ export async function workspace(storage, notify) {
     edit,
     update,
     restorePresets,
+    readyToLeave: () => !unavailable && !busy && !pending && !restoring && lastOK,
     whenSaved: async () => {
       await saving
       return lastOK

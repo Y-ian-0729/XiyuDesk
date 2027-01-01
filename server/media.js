@@ -5,6 +5,29 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { changes, check, maxMusicBytes, metadata, validId, validKey } from '../web/media-schema.js'
 
+const audioBase = '/api/media/audio/'
+const types = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  m4a: 'audio/mp4',
+  weba: 'audio/webm',
+}
+// A browser may first request the header, then the end of a track to read
+// a seek table. Only a single byte range may be requested in each read.
+function playbackRange(header, size) {
+  if (header === undefined) return { start: 0, end: size - 1 }
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header)
+  if (!match || (!match[1] && !match[2])) return
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) return
+  return { start, end }
+}
+
 const maxHeader = 768 * 1024
 const headers = {
   'Cache-Control': 'no-store',
@@ -150,11 +173,36 @@ function collection(root, key) {
     for (const { id } of outdated) await remove(blob(id)).catch(() => {})
   }
 
-  async function sendFile(res, list, id) {
+  async function sendFile(res, list, id, playback = null) {
     check(validId(id))
     const entry = list?.files.find((f) => f.id === id)
     check(entry)
     await readOnly(blob(id), entry.size, async (handle) => {
+      if (playback) {
+        if (res.destroyed) return
+        const bytes = playbackRange(playback.range, entry.size)
+        if (!bytes) {
+          res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + entry.size })
+          return res.end()
+        }
+        const { start, end } = bytes
+        const ext = entry.name.split('.').at(-1).toLowerCase()
+        const type = Object.hasOwn(types, ext) ? types[ext] : entry.type
+        const partial = playback.range !== undefined
+        res.writeHead(partial ? 206 : 200, {
+          ...headers,
+          'Content-Type': type,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': end - start + 1,
+          ...(partial ? { 'Content-Range': 'bytes ' + start + '-' + end + '/' + entry.size } : {}),
+        })
+        // Pipe directly from the verified handle. Backpressure limits each
+        // active reader to a small window, even for a 128 MiB track.
+        return pipeline(
+          handle.createReadStream({ autoClose: false, start, end, highWaterMark: 64 * 1024 }),
+          res,
+        )
+      }
       res.writeHead(200, {
         ...headers,
         'Content-Type': 'application/octet-stream',
@@ -173,11 +221,49 @@ export function mediaService({ token, root }) {
   root = resolve(root)
   const pending = new Map()
   const clean = new Set()
+  // HTMLAudioElement cannot send our secret POST header. Use a revocable,
+  // single-track capability issued by that authenticated channel. URLs have
+  // no desktop token, path, user-provided name or playlist credential.
+  const streams = new Map()
+  function revoke(url) {
+    const grant = streams.get(url)
+    streams.delete(url)
+    if (grant) for (const res of grant.readers) res.destroy()
+  }
   return async (req, res) => {
     const fail = (status) => {
       req.resume()
       if (res.headersSent) res.destroy()
       else reply(res, status, { error: 'MEDIA' })
+    }
+    if (req.url.startsWith(audioBase)) {
+      if (req.method !== 'GET') return fail(405)
+      if (
+        req.headers['sec-fetch-site'] !== 'same-origin' ||
+        req.headers['sec-fetch-dest'] !== 'audio' ||
+        (req.headers.origin !== undefined && req.headers.origin !== 'http://' + req.headers.host)
+      )
+        return fail(403)
+      const grant = streams.get(req.url)
+      if (!grant) return fail(404)
+      if (grant.readers.size >= 4) return fail(429)
+      grant.readers.add(res)
+      try {
+        // Do not hold the playlist write queue open for a paused download.
+        // Recheck the current manifest and file identity on every seek.
+        await ensureDirectory(dirname(dirname(root)), false)
+        await ensureDirectory(dirname(root), false)
+        await ensureDirectory(root, false)
+        const store = collection(root, 'music')
+        const list = await store.load()
+        if (streams.get(req.url) !== grant || res.destroyed) return
+        await store.sendFile(res, list, grant.id, { range: req.headers.range })
+      } catch {
+        if (!res.destroyed) fail(404)
+      } finally {
+        grant.readers.delete(res)
+      }
+      return
     }
     if (req.method !== 'POST') return fail(405)
     if (
@@ -203,8 +289,13 @@ export function mediaService({ token, root }) {
       await take(prefix, (part) => parts.push(part))
       const input = JSON.parse(Buffer.concat(parts).toString('utf8'))
       const { key, op } = input
-      check(validKey(key) && ['read', 'file', 'write'].includes(op))
+      check(validKey(key) && ['read', 'file', 'write', 'audio', 'release'].includes(op))
       if (op !== 'write') check(size === prefix)
+      if (op === 'release') {
+        check(key === 'music' && validId(input.grant))
+        revoke(audioBase + input.grant)
+        return reply(res, 204)
+      }
       // A WebView may already have received the last response bytes while
       // the server is closing its file handle. Queue the next request instead
       // of treating a normal, rapid song switch as a failed write.
@@ -225,7 +316,20 @@ export function mediaService({ token, root }) {
         }
         if (op === 'read') return reply(res, 200, before)
         if (op === 'file') return await store.sendFile(res, before, input.id)
+        if (op === 'audio') {
+          check(
+            key === 'music' && validId(input.id) && before?.files.some((f) => f.id === input.id),
+          )
+          if (streams.size >= 64) revoke(streams.keys().next().value)
+          const grant = randomUUID()
+          streams.set(audioBase + grant, { id: input.id, readers: new Set() })
+          return reply(res, 200, { grant })
+        }
         await store.write(before, input, size - prefix, take)
+        if (key === 'music') {
+          const retained = new Set(input.next.files.map((f) => f.id))
+          for (const [url, grant] of streams) if (!retained.has(grant.id)) revoke(url)
+        }
         reply(res, 204)
       } finally {
         gate.resolve()

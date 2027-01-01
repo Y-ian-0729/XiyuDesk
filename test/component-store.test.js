@@ -52,6 +52,28 @@ function fixture(t) {
     createComponentStore({ root, source, publicKey, files, ...options })
   return { dir, root, web, source, publish, open, privateKey }
 }
+test('installed slots share a bounded on-demand cache and cold misses reject changed packages', async (t) => {
+  const { root, web, publish, open } = fixture(t)
+  const content = 'x'.repeat(300 * 1024)
+  writeFileSync(join(web, 'tasks.js'), content)
+  writeFileSync(join(web, 'screens.js'), content)
+  await publish()
+  const store = open()
+  const state = await action(store, await store.status(true))
+  await action(store, state, 'crossScreen')
+  assert.deepEqual(store.footprint(), { tasks: 0, crossScreen: 0 })
+  assert.equal(store.asset('tasks', 'tasks.js').length, content.length)
+  assert.ok(store.footprint().tasks > content.length)
+  assert.equal(store.asset('crossScreen', 'screens.js').length, content.length)
+  assert.deepEqual(store.footprint(), { tasks: 0, crossScreen: content.length })
+  const file = join(root, 'tasks.xiyu')
+  const changed = readFileSync(file)
+  changed[changed.length - 1] ^= 1
+  writeFileSync(file, changed)
+  assert.equal(store.asset('tasks', 'tasks.js'), null)
+  assert.equal(store.footprint().tasks, 0)
+})
+
 test('publishing can retry after missing assets and reproduces identical releases across list order', async (t) => {
   const { dir, web, source, publish } = fixture(t)
   const missing = join(web, 'tasks.js')

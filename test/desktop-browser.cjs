@@ -235,6 +235,33 @@ async function run() {
     assert.equal(await $('#dock button').count(), 6)
     await page.keyboard.press('Escape')
     assert.equal(await $('#pop .modal').count(), 0)
+    // A long catalog must not construct every tile. The end of the list
+    // remains reachable, with the same search and keyboard interactions.
+    for (let i = 0; i < 300; i++)
+      apps.push({ id: key(i + 100), name: '附加应用 ' + i, category: '其他应用' })
+    await page.evaluate(() => (document.documentElement.dataset.performance = 'lean'))
+    await dock(0).click()
+    await $('[data-refresh]').click()
+    await $('[data-result]:has-text("324 个应用")').waitFor()
+    assert.ok((await $('.shelf-tile').count()) < 70)
+    await $('[data-launch="' + key(1) + '"] img').waitFor()
+    const iconRequests = () =>
+      calls.filter((c) => c.method === 'apps.icon' && c.params.id === key(1)).length
+    const before = iconRequests()
+    for (const row of [10, 20, 30, 40]) {
+      await $('.shelf-list').evaluate((el, row) => (el.scrollTop = row * 136), row)
+      await $('.shelf-tile[data-index="' + (row * 5 + 12) + '"] img').waitFor()
+    }
+    await $('.shelf-list').evaluate((el) => (el.scrollTop = 0))
+    await $('[data-launch="' + key(1) + '"] img').waitFor()
+    assert.ok(iconRequests() > before, 'old icons evicted after lean limit')
+    await $('.shelf-list').evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await $('[data-launch="' + key(399) + '"] img').waitFor()
+    assert.ok((await $('.shelf-tile').count()) < 70)
+    await $('#shelf-find').fill('附加应用 299')
+    assert.equal(await $('.shelf-tile').count(), 1)
+    await page.keyboard.press('Escape')
+    await $('#shelf').waitFor({ state: 'detached' })
     assert.deepEqual(errors, [])
     assert.ok(!calls.some((c) => ['system.sample', 'widgets.load'].includes(c.method)))
     await $('#widgets-open').click()

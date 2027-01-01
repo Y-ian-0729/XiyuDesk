@@ -26,7 +26,7 @@ async function run() {
       const { buildCatalog, createComponentStore } = await load('component-store')
       const keys = generateKeyPairSync('ed25519'),
         source = join(tmp, 'source')
-      await buildCatalog({ dir: source, version: '0.25.0', web: resolve('web'), files, ...keys })
+      await buildCatalog({ dir: source, version: '0.26.0', web: resolve('web'), files, ...keys })
       store = createComponentStore({
         root: join(tmp, 'root'),
         files,
@@ -79,6 +79,7 @@ async function run() {
       const bus = new EventTarget(),
         MB = 1024 ** 2
       window.calls = []
+      if (sessionStorage.getItem('native-monitor')) window.xiyuSurface = true
       window.chrome ??= {}
       window.chrome.webview = {
         addEventListener: (...a) => bus.addEventListener(...a),
@@ -108,6 +109,9 @@ async function run() {
           })
           const desk = group('汐屿桌面', 'desk', 1.8, 286, 5)
           switch (m.method) {
+            case 'surface.ready':
+              result = { speed: 'lean', action: 'resources' }
+              break
             case 'packs.load':
               result = { value: null, legacy: false }
               break
@@ -196,9 +200,22 @@ async function run() {
     assert.equal(await count('system.apps'), 1)
     assert.equal(await p.locator(modal + 'tbody img').count(), 0)
     assert.equal(await p.locator('.rm-processes > div').count(), 4)
-    if (process.env.XIYU_CAPTURE) await p.waitForTimeout(2200)
+    await p.evaluate(() => {
+      window.reused = [
+        '[data-row=editor]',
+        '[data-by=memory]',
+        '.rm-processes strong',
+        '.rm-actions [data-star]',
+      ].map((s) => document.querySelector(s))
+    })
+    await p.waitForFunction(
+      () => window.calls.filter((method) => method === 'system.apps').length >= 2,
+    )
+    await p.waitForSelector('.rm-trace svg')
+    assert.ok(await p.evaluate(() => window.reused.every((node) => node?.isConnected)))
     await capture('apps')
     await click('[data-by=memory]')
+    assert.ok(await p.evaluate(() => window.reused.slice(0, 2).every((node) => node.isConnected)))
     assert.equal(await p.locator('tbody [data-row]').first().getAttribute('data-row'), 'chrome')
     await p.fill('.rm-tools input', '5558')
     assert.equal(await p.locator('tbody [data-row]').count(), 1)
@@ -225,7 +242,10 @@ async function run() {
     await p.waitForSelector('[data-row=resources]')
     await p.selectOption(modal + 'select', '1000')
     await p.waitForSelector('[data-id=resources] td:has-text("ms/s")')
-    assert.match(await p.locator('[data-id=notes]').innerText(), /KiB/)
+    // An installed but unopened slot has no decoded cache.
+    assert.equal(store.footprint().notes, 0)
+    assert.match(await p.locator('[data-id=notes]').innerText(), /\b0 B\b/)
+    assert.match(await p.locator('[data-id=resources]').innerText(), /KiB/)
     assert.equal(await p.locator('tbody [data-row]').count(), 10)
     await click('[data-row=resources]')
     assert.equal(await p.evaluate(async () => (await import('./modules.js')).measuring), true)
@@ -257,6 +277,13 @@ async function run() {
     const total = await p.evaluate(() => calls.filter((c) => c.startsWith('system.')).length)
     await p.waitForTimeout(2150)
     assert.equal(await p.evaluate(() => calls.filter((c) => c.startsWith('system.')).length), total)
+    // The native monitor's full-view action should open details directly.
+    await p.evaluate(() => sessionStorage.setItem('native-monitor', '1'))
+    await p.reload()
+    await p.waitForSelector('#resource-monitor[open]')
+    assert.equal(await count('surface.ready'), 1)
+    assert.equal(await p.evaluate(() => document.documentElement.dataset.performance), 'lean')
+    assert.equal(await p.evaluate(() => window.xiyuReturnHome()), null)
     assert.deepEqual(issues, [])
     console.log(
       'Monitor passed. Signed module, app/child grouping, safe names, filters, pins, components, CPU observation, memory, pause, timeline, late replies and idle cleanup.',

@@ -132,6 +132,46 @@ async function exercise(native) {
       assert.notEqual(servers[0].address().port, servers[1].address().port)
       await servers.shift().shutdown()
     }
+    if (native) {
+      const read = second.waitForResponse((res) => res.url().includes('/api/media/audio/'))
+      const played = await second.evaluate(async () => {
+        const list = await media.read('music')
+        const playback = await media.playback(list.files[0])
+        const audio = new Audio()
+        audio.preload = 'metadata'
+        const done = new Promise((resolve, reject) => {
+          audio.onloadedmetadata = () => {
+            audio.currentTime = 7
+          }
+          audio.onseeked = () => resolve([audio.duration, audio.currentTime])
+          audio.onerror = () => reject(Error('audio stream failed'))
+          setTimeout(() => reject(Error('audio seek timed out')), 5000)
+        })
+        audio.src = playback.url
+        try {
+          return await done
+        } finally {
+          audio.removeAttribute('src')
+          audio.load()
+          playback.release()
+        }
+      })
+      assert.deepEqual(played, [12, 7])
+      assert.equal((await read).status(), 206)
+      // A newly signed music component can also run on a pre-range desktop.
+      // No stream is requested when the older host omits the capability.
+      assert.equal(
+        await second.evaluate(async () => {
+          document.querySelector('meta[name="xiyu-media"]').removeAttribute('data-audio')
+          const { mediaStore } = await import('./media.js?legacy')
+          const list = await mediaStore.read('music')
+          const playback = await mediaStore.playback(list.files[0])
+          playback.release()
+          return playback.url.startsWith('blob:' + location.origin + '/')
+        }),
+        true,
+      )
+    }
     const state = await second.evaluate(async () => {
       const sound = await media.read('music')
       const wallpaper = await media.read('wall2')

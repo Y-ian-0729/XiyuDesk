@@ -16,6 +16,8 @@ internal sealed class ProcessMetrics(bool deskOnly)
     internal sealed record Child(int Pid, string Name, double? Cpu, long? Memory, long? Read, long? Write, double? Gpu);
     internal sealed record Group(string Id, string Name, double? Cpu, long? Memory, long? Read,
         long? Write, double? Gpu, Child[] Processes, bool Partial);
+    internal sealed record Reading(long At, long? IntervalMs, string MemoryKind, Group Desk, int Unavailable,
+        bool Truncated, Group[] Apps);
     private sealed record Counter(long Start, string Id, long Ticks, long? Read, long? Write);
 
     private const int MaxProcesses = 2048;
@@ -27,6 +29,16 @@ internal sealed class ProcessMetrics(bool deskOnly)
     private long previousAt;
 
     internal object Sample(Dictionary<int, Dictionary<string, double>>? gpu = null)
+    {
+        // Preserve the existing RPC shape. Native views consume the same
+        // sample directly without a JSON round-trip or dynamic binding.
+        var (at, intervalMs, memoryKind, desk, unavailable, truncated, apps) = SampleGroups(gpu);
+        return deskOnly
+            ? new { at, intervalMs, memoryKind, desk, unavailable, truncated }
+            : new { at, intervalMs, memoryKind, desk, unavailable, truncated, apps };
+    }
+
+    internal Reading SampleGroups(Dictionary<int, Dictionary<string, double>>? gpu = null)
     {
         var at = DateTimeOffset.UtcNow;
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -71,10 +83,7 @@ internal sealed class ProcessMetrics(bool deskOnly)
         previousAt = now;
         var desk = groups.Single(g => g.Id == "desk");
         var memoryKind = privateSet ? "privateWorkingSet" : "workingSet";
-        var timestamp = at.ToUnixTimeMilliseconds();
-        return deskOnly
-            ? new { at = timestamp, intervalMs = interval, memoryKind, desk, unavailable, truncated }
-            : new { at = timestamp, intervalMs = interval, memoryKind, desk, unavailable, truncated, apps = groups };
+        return new Reading(at.ToUnixTimeMilliseconds(), interval, memoryKind, desk, unavailable, truncated, groups);
     }
 
     internal Group[] Measure(IEnumerable<Raw> rows, HashSet<int> desk, long? elapsed, int cpuCount,

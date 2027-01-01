@@ -173,6 +173,8 @@ internal sealed partial class Workbench
 
     private void SendMotionHint(bool initial = false)
     {
+        if (ticket != null && !closing && !Disposing && !IsDisposed)
+            ApplyVisibility(motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true).paused);
         if (ticket == null || activeWeb == null || closing || Disposing || IsDisposed ||
             (!initial && lastMotion == null)) return;
         var hint = motion.Hint(Visible, WindowState == FormWindowState.Minimized, layer?.Paused == true);
@@ -204,6 +206,8 @@ internal sealed partial class Workbench
     {
         if (failed || IsDisposed || Disposing || closing || !IsHandleCreated) return;
         failed = true;
+        DropOverview();
+        environment = null;
         activeWeb = null;
         restoreDisplay = null;
         loading.Stop();
@@ -243,6 +247,7 @@ internal sealed partial class Workbench
     private void Reload()
     {
         if (!reload.Enabled || IsDisposed || Disposing || closing) return;
+        if (overview != null) { ActivateWeb(null); return; }
         if (!failed && MessageBox.Show(
             "重新加载将清除本页草稿并断开同步。已经提交的操作可能仍在执行，请先核实结果。\n\n要继续吗？",
             "重新加载工作台", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)

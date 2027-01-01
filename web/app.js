@@ -1,11 +1,18 @@
 import { optional, sheet, registerMetrics } from './modules.js'
 import { allowedCard, installed, registry, localPacks, requirePack, parsePacks } from './packs.js'
-import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
+import {
+  flowGraph,
+  activityPreview,
+  stepDirectory,
+  sameThread,
+  scrollHistory,
+  windowHistory,
+} from './project-view.js'
 import { sceneWorkspace } from './scenes.js'
 import { displayWorkspace } from './display-layout.js'
 import { publish } from './work-events.js'
 import { sampleOverview } from './overview.js'
-import { sampleWorkspace } from './examples.js'
+import { sampleWorkspace, sampleColors, nativeOverview } from './examples.js'
 import { background, workspaceStorage, canSync, request as desktopRequest } from './desktop.js'
 import { workspace, slots } from './workspace.js'
 import {
@@ -166,7 +173,7 @@ const fmt = (n) => n.toLocaleString('en-US'),
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;'),
   dot = (c) => '<i class="dot" style="color:' + c + '"></i>',
-  hue = ['#71e3d4', '#f8bb83', '#99a9ff', '#8bcafa']
+  hue = sampleColors
 const states = ['待处理', '执行中', '已完成'],
   colorState = ['#ffbd78', '#92adff', '#5ee4c4']
 let current = -1,
@@ -748,16 +755,18 @@ function drawLine(e, idx, p, i) {
         icon('spark', 16) +
         '试填回复</button>'
       : ''
-  const cmd = esc(detail)
-    .split('\n')
-    .map((l) =>
-      l.startsWith('−')
-        ? '<span class="minus8">' + l + '</span>'
-        : l.startsWith('+')
-          ? '<span class="plus8">' + l + '</span>'
-          : l,
-    )
-    .join('\n')
+  const cmd =
+    expanded &&
+    esc(detail)
+      .split('\n')
+      .map((l) =>
+        l.startsWith('−')
+          ? '<span class="minus8">' + l + '</span>'
+          : l.startsWith('+')
+            ? '<span class="plus8">' + l + '</span>'
+            : l,
+      )
+      .join('\n')
   return (
     head +
     'proc8' +
@@ -819,6 +828,10 @@ function visibleMessages(i, p) {
         !(kind === 'write' || kind === 'diff' || kind === 'answer'))
     )
       return
+    if (!search) {
+      a.push(j)
+      return
+    }
     const values = [
       time,
       name,
@@ -830,29 +843,35 @@ function visibleMessages(i, p) {
     ]
     if (f != null)
       [f].flat().forEach((k) => values.push([...content[i].files, content[i].result][k][0]))
-    if (!search || values.join(' ').toLowerCase().includes(search)) a.push(j)
+    if (values.join(' ').toLowerCase().includes(search)) a.push(j)
   })
   return a
 }
-function paintThread(reset = false) {
+function paintThread(reset = false, focus) {
   const i = current,
     p = projects[i],
     log = $('#log8')
   if (!log) return
   const a = visibleMessages(i, p)
   const before = reset ? 0 : p.threadTop
-  log.innerHTML =
-    a.map((k) => drawLine(sessions[i][k], k, p, i)).join('') ||
-    (p.synced && !p.detailVersion
-      ? '<div class="live-first">正在读取本机会话…</div>'
-      : p.live && !p.max
-        ? '<div class="live-first">' +
-          mark(50) +
-          '<h2>' +
-          (p.closed ? '会话已结束' : '开始一段新对话') +
-          '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
-        : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
-  paintTranslation(p, log, sessions[i], notify)
+  const rows = sessions[i]
+  const draw = (k) => drawLine(rows[k], k, p, i)
+  const changed = (moved) => paintTranslation(p, log, rows, notify, a, moved)
+  const windowed = windowHistory(log, p, a, rows, draw, changed, reset, focus)
+  if (!windowed) {
+    log.innerHTML =
+      a.map(draw).join('') ||
+      (p.synced && !p.detailVersion
+        ? '<div class="live-first">正在读取本机会话…</div>'
+        : p.live && !p.max
+          ? '<div class="live-first">' +
+            mark(50) +
+            '<h2>' +
+            (p.closed ? '会话已结束' : '开始一段新对话') +
+            '</h2><span>此项目与其他会话隔离，终端与本地文件工具已关闭。</span></div>'
+          : '<div class="empty">没有符合条件的消息<button class="chip" data-act="resetThread">显示全部消息</button></div>')
+    changed(false)
+  }
   if ($('#hits8')) $('#hits8').textContent = a.length + ' 条匹配'
   const exp = $('[data-act="expandAll8"]')
   const items = a.filter((k) => progressNames[sessions[i][k][1]])
@@ -870,12 +889,13 @@ function paintThread(reset = false) {
       target.classList.add('marked')
       setTimeout(() => target.classList.remove('marked'), 2400)
     }
-  } else log.scrollTop = before === null ? log.scrollHeight : before
+  } else if (!windowed) log.scrollTop = before === null ? log.scrollHeight : before
   syncScroll()
 }
-function syncScroll() {
+function syncScroll(event) {
   const log = $('#log8')
-  if (!log || current < 0) return
+  if (!log || current < 0 || (event && event.target !== log)) return
+  scrollHistory(log)
   const bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 2
   projects[current].threadTop = bottom ? null : log.scrollTop
   $('[data-act="first8"]').disabled = log.scrollTop < 2
@@ -985,6 +1005,7 @@ function project() {
     p = projects[i],
     thread = p.view === 'detail'
   if (!thread) stopTranslation()
+  const previousLog = thread && $('#log8')
   main.innerHTML =
     navHeader(p) +
     (thread
@@ -1007,6 +1028,7 @@ function project() {
         '</section>' +
         composer(p, false) +
         '</div>')
+  if (thread && sameThread(previousLog, p)) $('#log8').replaceWith(previousLog)
   $('#draft').value = p.draft
   $('#send').disabled = sendDisabled(p)
   canvas?.refresh()
@@ -1077,7 +1099,7 @@ function eventActions(d, button) {
       open = !p.open.has(k)
     if (open) p.open.add(k)
     else p.open.delete(k)
-    paintThread()
+    paintThread(false, k)
     const node = log.querySelector('[data-row="' + k + '"]')
     log.scrollTop = top + node.offsetTop - idx
     if (open && node.offsetTop + node.clientHeight > log.scrollTop + log.clientHeight - 9)
@@ -1125,7 +1147,7 @@ function eventActions(d, button) {
       const off = anchor ? anchor.offsetTop - log.scrollTop : 0
       visible.forEach((t) => (closing ? p.open.delete(t) : p.open.add(t)))
       const bottom = p.threadTop === null
-      paintThread()
+      paintThread(false, bottom || !anchor ? undefined : +anchor.dataset.row)
       if (!bottom && anchor)
         log.scrollTop = log.querySelector('[data-row="' + anchor.dataset.row + '"]').offsetTop - off
       syncScroll()
@@ -2531,7 +2553,13 @@ async function hotChange(changes, swap) {
   if (has('dock', 'apps', 'music', 'organizer', 'archive')) dock()
   if (refreshApps) void desktopTools?.start?.()
   if (has('translation') && $('#log8') && current >= 0)
-    paintTranslation(projects[current], $('#log8'), sessions[current], notify)
+    paintTranslation(
+      projects[current],
+      $('#log8'),
+      sessions[current],
+      notify,
+      visibleMessages(current, projects[current]),
+    )
   if (has('wallpaper') && installed('wallpaper')) void restorePhotos(prefs, notify)
   if (
     resetStudio &&
@@ -2703,5 +2731,107 @@ async function startWorkspace() {
   packages.start?.()
   prefs.startScenes()
   void desktopTools?.start?.()
+  if (canSync && window.xiyuSurface) await attachPerformance()
+}
+
+// Only a cold, recoverable example overview can be replaced by native UI.
+// Keep DSH, imported sessions, media, edits and active component work alive.
+async function attachPerformance() {
+  const bridge = window.chrome.webview
+  const modes = new Set(['lean', 'balanced', 'smooth', 'studio'])
+  function setSpeed(value) {
+    if (!modes.has(value)) return
+    document.documentElement.dataset.performance = value
+    window.dispatchEvent(new CustomEvent('xiyu:performance', { detail: value }))
+  }
+  bridge.addEventListener('message', ({ data }) => {
+    if (data?.type === 'xiyu.performance') setSpeed(data.speed)
+  })
+  // The host invokes this read-only function only for an explicit return
+  // from the tray. Never include project state or personal text in its reply.
+  window.xiyuReturnHome = () => {
+    if (
+      !initialized ||
+      current !== -1 ||
+      projects !== sample.projects ||
+      live ||
+      following() ||
+      mirror?.projects?.length ||
+      archive.projects.length ||
+      importing ||
+      composing ||
+      searchOn ||
+      starredOnly ||
+      query ||
+      filter !== -1 ||
+      photoBusy() ||
+      studio ||
+      (canvas && (!canvas.readyToLeave?.() || canvas.blockChange())) ||
+      packages.pending ||
+      packages.busy ||
+      !prefs.readyToLeave() ||
+      root.inert ||
+      document.querySelector('dialog[open],#pop > *') ||
+      document.body.classList.contains('watching') ||
+      document.activeElement?.matches('input,textarea,[contenteditable=true]') ||
+      sample.projects.some((p) => p.draft || p.rev || p.log.length)
+    )
+      return null
+    return nativeOverview(packages.status.installed)
+  }
+  const { speed, action } = (await desktopRequest('surface.ready').catch(() => null)) || {}
+  setSpeed(speed)
+  if (!action) return
+  // Never replay a pointer location or text in the page. Native routes may
+  // only navigate or open a known panel. No execution, approvals or sends.
+  if (/^project[0-3]$/.test(action) && projects === sample.projects) return navigate(+action.at(-1))
+  if (/^slot[0-2]$/.test(action)) return switchPreset(+action.at(-1))
+  if (action === 'resources') {
+    await openComponent('resources')
+    // The monitor script is lazy. Only expand the same card that opened
+    // this preview, and stop immediately if the user switches or closes it.
+    const preview = document.querySelector('#utility-peek[open][data-view="resources"]')
+    if (!preview) return
+    const observer = new MutationObserver(expand)
+    const timer = setTimeout(stop, 5000)
+    function stop() {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
+    function expand() {
+      if (!preview.open || preview.dataset.view !== 'resources') return stop()
+      const more = preview.querySelector('#widget-resources .rs-more')
+      if (!more) return
+      stop()
+      more.click()
+    }
+    observer.observe(preview, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open', 'data-view'],
+    })
+    return expand()
+  }
+  if (
+    [
+      'packs',
+      'links',
+      'market',
+      'components',
+      'studio',
+      'peek',
+      'widgets',
+      'layout',
+      'backdrop',
+      'goSync',
+      'import',
+      'settings',
+      'commands',
+      'rail',
+      'search',
+    ].includes(action)
+  )
+    act(action)
 }
 void startWorkspace()

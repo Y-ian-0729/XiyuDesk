@@ -621,6 +621,11 @@ export function createPlanner({
       if (calendarOn === showCalendarCard && tasksOn === showTaskCard) return
       calendarOn = showCalendarCard
       tasksOn = showTaskCard
+      if (!tasksOn) {
+        // Rows are derived. The editor, draft, filters and undo stack stay live.
+        expanded = null
+        list.replaceChildren()
+      }
       schedule()
       render()
     },

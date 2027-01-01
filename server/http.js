@@ -110,7 +110,7 @@ export function createWorkbench(options = {}) {
       weather.handle(req, res).catch(() => res.destroy())
       return
     }
-    if (media && req.url === '/api/media') {
+    if (media && (req.url === '/api/media' || req.url.startsWith('/api/media/audio/'))) {
       media.handle(req, res).catch(() => res.destroy())
       return
     }

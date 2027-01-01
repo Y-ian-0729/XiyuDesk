@@ -59,6 +59,30 @@ internal static class CatalogChecks
         Check(!catalog.Launch(valid.Id) && catalog.Icon(valid.Id) == null, "removed ID rejected");
         catalog.Dispose();
         Check(released == 7 && !catalog.Launch(valid.Id), "no launches after disposal");
+        // Replaying small or missing items cannot grow the native cache
+        // without a bound. Access order wins over insertion order.
+        int hits = 0;
+        using var loads = new AppCatalog(() => Enumerable.Range(0, 100).Select(i => new AppCatalog.Source(
+            "record-" + i, i.ToString("D3"), () => { }, () => { hits++; return null; }, () => { })));
+        var ids = loads.Scan().Select(x => x.Id).ToArray();
+        foreach (var id in ids.Take(96)) loads.Icon(id);
+        loads.Icon(ids[0]);
+        loads.Icon(ids[96]);
+        loads.Icon(ids[0]);
+        Check(hits == 97, "retained hot negative lookup");
+        loads.Icon(ids[1]);
+        Check(hits == 98, "least recently used item evicted by count");
+        hits = 0;
+        using var large = new AppCatalog(() => Enumerable.Range(0, 4).Select(i => new AppCatalog.Source(
+            "large-" + i, i.ToString(), () => { }, () => { hits++; return new string('x', (i == 3 ? 400 : 192) * 1024); }, () => { })));
+        ids = large.Scan().Select(x => x.Id).ToArray();
+        foreach (var id in ids.Take(3)) large.Icon(id);
+        large.Icon(ids[0]);
+        Check(hits == 4, "least recently used item evicted by byte budget");
+        large.Icon(ids[3]);
+        large.Icon(ids[3]);
+        large.Icon(ids[0]);
+        Check(hits == 6, "oversized image is returned without polluting the cache");
         Console.WriteLine($"Passed {count} application catalog checks.");
     }
 }

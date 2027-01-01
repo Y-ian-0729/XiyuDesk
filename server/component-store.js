@@ -373,6 +373,30 @@ export function createComponentStore({ root, source, publicKey, files }) {
   root = absolute(root)
   const config = options(files, publicKey)
   const download = reader(source, root)
+  // Installation metadata remains resident. Expanded files are shared across
+  // screens, evicted in access order and dropped after the last request.
+  const decoded = new Map()
+  const byteLimit = 512 * 1024
+  let retained = 0,
+    expiry
+  function evict(id) {
+    const slot = decoded.get(id)
+    if (slot) retained -= slot.cacheBytes
+    decoded.delete(id)
+    if (!decoded.size) clearTimeout(expiry)
+  }
+  function retain(id, slot) {
+    if (slot.cacheBytes > byteLimit) return
+    evict(id)
+    while (retained + slot.cacheBytes > byteLimit) evict(decoded.keys().next().value)
+    decoded.set(id, slot)
+    retained += slot.cacheBytes
+    clearTimeout(expiry)
+    expiry = setTimeout(() => {
+      decoded.clear()
+      retained = 0
+    }, 30000).unref()
+  }
   let installed = {},
     available = {},
     revision,
@@ -386,7 +410,7 @@ export function createComponentStore({ root, source, publicKey, files }) {
     }
   }
   // Revalidate disk contents at boot and before comparing against a caller's
-  // revision. Cache decoded immutable bytes only while the digest matches.
+  // revision. Keep only the metadata after successful validation.
   function scan() {
     const next = {}
     let index = {},
@@ -410,9 +434,10 @@ export function createComponentStore({ root, source, publicKey, files }) {
           const prev = installed[id]
           const item = prev?.sha256 === hash(raw) ? prev : unpack(raw, id, config)
           if (index[id]?.version === item.version) forward(index[id], item)
-          next[id] = item
+          next[id] = { version: item.version, size: item.size, sha256: item.sha256 }
         })
     }
+    for (const [id, slot] of decoded) if (slot.sha256 !== next[id]?.sha256) evict(id)
     installed = next
     available = index
     error = alert
@@ -478,7 +503,22 @@ export function createComponentStore({ root, source, publicKey, files }) {
   }
   function asset(id, name) {
     if (!config.ids.includes(id) || !config.names[id].includes(name)) return null
-    const item = installed[id]?.assets.get(name)
+    const meta = installed[id]
+    if (!meta) return null
+    let slot = decoded.get(id)
+    if (!slot) {
+      // Never serve a file changed since the trusted scan, even if it is
+      // another valid release. Reload only that component on a cache miss.
+      try {
+        const raw = read(join(root, packageName(id)), packageLimit)
+        if (!raw || raw.length !== meta.size || hash(raw) !== meta.sha256) return null
+        slot = unpack(raw, id, config)
+      } catch {
+        return null
+      }
+    }
+    retain(id, slot)
+    const item = slot.assets.get(name)
     return item ? Buffer.from(item) : null
   }
   const version = (id) => (config.ids.includes(id) ? (installed[id]?.version ?? null) : null)
@@ -486,7 +526,7 @@ export function createComponentStore({ root, source, publicKey, files }) {
   // Count it once per slot, irrespective of the number of active screens.
   // These are cached asset bytes only, not JavaScript heap or process memory.
   const footprint = () =>
-    Object.fromEntries(Object.entries(installed).map(([id, item]) => [id, item.cacheBytes]))
+    Object.fromEntries(Object.keys(installed).map((id) => [id, decoded.get(id)?.cacheBytes ?? 0]))
   const installedSummary = () => summary(installed)
   return { status, change, asset, version, footprint, installedSummary }
 }

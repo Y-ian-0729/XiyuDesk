@@ -140,6 +140,8 @@ async function run() {
     await input.fill('还没填完的草稿')
     await page.evaluate(() => {
       window.planner.setActive(false, false)
+      if (document.querySelector('.plan-items > *, .plan-dates > *'))
+        throw Error('Hidden rows retained')
       window.planner.setActive(false, true)
       window.planner.setActive(true, true)
     })

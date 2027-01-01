@@ -242,7 +242,8 @@ export function createCalendar({
       if (on === calendarOn) return
       calendarOn = on
       schedule()
-      if (on && !planner && readTasks) replace(readTasks())
+      if (!on) calendarGrid.replaceChildren()
+      else if (!planner && readTasks) replace(readTasks())
       else showCalendar()
     },
   }

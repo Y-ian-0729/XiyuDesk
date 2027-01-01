@@ -40,6 +40,8 @@ internal static class Program
         var automatic = Environment.GetEnvironmentVariable("XIYU_AUTOSTART") == "1";
         Environment.SetEnvironmentVariable("XIYU_DESKTOP_MODE", null);
         Environment.SetEnvironmentVariable("XIYU_AUTOSTART", null);
+        var overview = Environment.GetEnvironmentVariable("XIYU_NATIVE_HOME");
+        Environment.SetEnvironmentVariable("XIYU_NATIVE_HOME", null);
         var mode = !DesktopRequest.Token(token) ? "preview" : live ? "live" : "desktop";
         SessionInstance instance;
         try { instance = new SessionInstance(mode, automatic); }
@@ -66,6 +68,7 @@ internal static class Program
             {
                 using var window = new Workbench(site, token, syncToken);
                 window.ConfigureHost(instance, attempt != 0);
+                window.ConfigurePerformance(live ? null : overview);
                 Application.Run(window);
                 if (!window.DesktopWindowLost) break;
             }
@@ -131,6 +134,7 @@ internal sealed partial class Workbench : Form
         menu.Items.Add(multiMenu);
         menu.Items.Add(startAtLogin);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(performanceMenu);
         menu.Items.Add(reload);
         remember.Click += (_, _) => ToggleRemember();
         startAtLogin.Click += (_, _) => ToggleLogin();
@@ -152,7 +156,7 @@ internal sealed partial class Workbench : Form
             else
             {
                 if (leader == null && mode.Enabled) ReconcileScreens();
-                InitializeBrowser(this, EventArgs.Empty);
+                if (!StartOverview()) InitializeBrowser(this, EventArgs.Empty);
             }
         };
     }
@@ -166,9 +170,9 @@ internal sealed partial class Workbench : Form
         loading.Start();
         try
         {
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            var profile = OwnerWindow.preferences?.WebProfile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "XiyuDesk", "WebView2");
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            var env = await OwnerWindow.BrowserEnvironment(profile);
             if (!Current()) return;
             await target.EnsureCoreWebView2Async(env);
             if (!Current()) return;
@@ -224,7 +228,7 @@ internal sealed partial class Workbench : Form
                     BrowserFailed("本地服务未连接。若服务已停止，请退出后重新启动汐屿。");
                     return;
                 }
-                loading.Stop();
+                if (!activating) loading.Stop();
                 SendMotionHint(initial: true);
                 reload.Enabled = true;
                 attach.Enabled = layer is null;
@@ -236,6 +240,11 @@ internal sealed partial class Workbench : Form
                     BeginInvoke(() => { if (Current() && layer == null) Mount(display); });
                 }
             };
+            if (ticket != null)
+            {
+                await web.AddScriptToExecuteOnDocumentCreatedAsync("window.xiyuSurface = true");
+                if (!Current()) return;
+            }
             web.Navigate(site.Root.AbsoluteUri);
         }
         catch (Exception) when (!Current()) { }
@@ -266,7 +275,14 @@ internal sealed partial class Workbench : Form
             var request = DesktopRequest.Read(args.WebMessageAsJson, args.Source, site, ticket);
             if (request == null) return;
             string reply;
-            if (request.Method == "sessions.connect")
+            if (request.Method == "surface.ready")
+            {
+                var action = startAction;
+                startAction = null;
+                reply = JsonSerializer.Serialize(new { id = request.Id, result = new { speed = OwnerWindow.speed, action } });
+                BeginInvoke(() => { if (Current()) FinishActivation(); });
+            }
+            else if (request.Method == "sessions.connect")
             {
                 // Only the trusted WebView receives the session credential.
                 reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
@@ -360,18 +376,21 @@ internal sealed partial class Workbench : Form
             SendMotionHint();
         }
         const int DisplayChanged = 0x007E, DpiChanged = 0x02E0, SettingChanged = 0x001A;
-        if (m.Msg is DisplayChanged or DpiChanged or SettingChanged && layer != null && !layoutQueued &&
+        const int WindowMoved = 0x0003;
+        if (m.Msg is DisplayChanged or DpiChanged or SettingChanged or WindowMoved &&
+            (layer != null && m.Msg != WindowMoved || overview != null && !moving) && !layoutQueued &&
             IsHandleCreated && !Disposing)
         {
             layoutQueued = true;
-            BeginInvoke(() => { layoutQueued = false; RefreshLayer(); });
+            BeginInvoke(() => { layoutQueued = false; RefreshLayer(); CheckOverviewScreen(); });
         }
     }
 
     protected override void OnGotFocus(EventArgs e)
     {
         base.OnGotFocus(e);
-        if (layer is { Paused: false } && browser.CanFocus && !browser.ContainsFocus)
+        if (overview != null && overview.CanFocus) overview.Focus();
+        else if (layer is { Paused: false } && browser.CanFocus && !browser.ContainsFocus)
             browser.Focus();
     }
 
@@ -429,6 +448,7 @@ internal sealed partial class Workbench : Form
         {
             WindowState = FormWindowState.Normal;
             layer = DesktopLayer.Attach(Handle, bound?.Info.Id.ToUpperInvariant() ?? display);
+            CheckOverviewScreen();
             attach.Enabled = false;
             detach.Enabled = true;
             pause.Text = "暂时显示桌面图标";
@@ -467,9 +487,10 @@ internal sealed partial class Workbench : Form
         {
             layer.Restore();
             layer = null;
+            CheckOverviewScreen();
             SendMotionHint();
             layoutTimer.Stop();
-            attach.Enabled = !failed && activeWeb != null;
+            attach.Enabled = !failed && (activeWeb != null || overview != null);
             detach.Enabled = false;
             pause.Visible = false;
             if (wasMaximized) WindowState = FormWindowState.Maximized;
@@ -489,6 +510,8 @@ internal sealed partial class Workbench : Form
         if (disposing)
         {
             activeWeb = null;
+            environment = null;
+            overview?.Dispose();
             loading.Dispose();
             wakeTimer.Dispose();
             layoutTimer.Dispose();

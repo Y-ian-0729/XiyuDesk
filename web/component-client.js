@@ -17,9 +17,13 @@ export async function componentClient({ key, before, apply, notify, previous = [
     tail = Promise.resolve(),
     channel,
     retry,
+    jobs = 0,
     closed = false
   const serialize = (fn) => {
-    const result = tail.then(fn)
+    jobs++
+    const result = tail.then(fn).finally(() => {
+      jobs--
+    })
     tail = result.catch(() => {})
     return result
   }
@@ -92,6 +96,9 @@ export async function componentClient({ key, before, apply, notify, previous = [
     },
     get error() {
       return state.error ? failure(state.error) : ''
+    },
+    get busy() {
+      return jobs > 0
     },
     get pending() {
       return changes().length > 0

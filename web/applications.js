@@ -229,12 +229,30 @@ export function createDesktop({
       : (tools[id]?.[0] ?? catalog.get(id)?.name ?? (scanned ? '应用不可用' : '正在载入'))
   const group = (item) => (library && groups[item.id]) || item.category
   const icons = new Map(),
+    inflight = new Map(),
     waiting = new Set()
+  let retained = 0
+  const mode = () => document.documentElement.dataset.performance
+  const overscan = () => ({ lean: 1, smooth: 3, studio: 4 })[mode()] ?? 2
+  function resetIcons() {
+    icons.clear()
+    inflight.clear()
+    retained = 0
+  }
+  function trimIcons() {
+    const slots = { lean: 32, smooth: 96, studio: 128 }[mode()] ?? 64
+    while (icons.size > slots || retained > slots * 8192) {
+      const key = icons.keys().next().value
+      retained -= (icons.get(key)?.length || 0) * 2
+      icons.delete(key)
+    }
+  }
+  listen(window, 'xiyu:performance', trimIcons)
   let jobs = 0
   const observer = new IntersectionObserver((entries) => {
     if (signal.aborted) return
     for (const { target, isIntersecting } of entries) {
-      if (isIntersecting) waiting.add(target)
+      if (isIntersecting && target.isConnected) waiting.add(target)
       else waiting.delete(target)
     }
     pump()
@@ -242,24 +260,35 @@ export function createDesktop({
   // Share the icon cache with manually bound application widgets. Never pass a
   // path or command from a widget to the OS, only stable IDs in the catalog.
   function picture(id) {
-    if (!icons.has(id)) {
-      jobs++
-      icons.set(
-        id,
-        request('apps.icon', { id })
-          .then((src) =>
-            typeof src === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(src)
-              ? src
-              : null,
-          )
-          .catch(() => null)
-          .finally(() => {
-            jobs--
-            pump()
-          }),
-      )
+    if (icons.has(id)) {
+      const hit = icons.get(id)
+      icons.delete(id)
+      icons.set(id, hit)
+      return Promise.resolve(hit)
     }
-    return icons.get(id)
+    if (inflight.has(id)) return inflight.get(id)
+    jobs++
+    const pending = request('apps.icon', { id })
+      .then((src) =>
+        typeof src === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(src)
+          ? src
+          : null,
+      )
+      .catch(() => null)
+      .then((src) => {
+        if (signal.aborted || inflight.get(id) !== pending) return null
+        inflight.delete(id)
+        icons.set(id, src)
+        retained += (src?.length || 0) * 2
+        trimIcons()
+        return src
+      })
+      .finally(() => {
+        jobs--
+        pump()
+      })
+    inflight.set(id, pending)
+    return pending
   }
   // Limit shell calls in flight, so starting an app never queues behind an entire grid.
   function pump() {
@@ -324,7 +353,7 @@ export function createDesktop({
       .then((items) => {
         if (signal.aborted) return
         catalog = new Map(items.filter((a) => isWindowsId(a.id)).map((a) => [a.id, a]))
-        icons.clear()
+        resetIcons()
         scanned = true
       })
       .catch((e) => notify(e.message))
@@ -583,27 +612,93 @@ export function createDesktop({
         )
         .join('')
       $('[data-result]').textContent = loading ? '正在扫描本机应用…' : filtered.length + ' 个应用'
-      list.innerHTML =
-        filtered
-          .map((item) => {
-            const { id } = item
-            const name = esc(item.name)
-            const pinned = order.includes(id)
-            const label = esc(group(item))
-            const chooser =
-              !library || defaults.includes(id)
-                ? `<span class="shelf-category">${label}</span>`
-                : `<label class="shelf-category"><span>${label}</span>${icon('down', 12)}
-            <select aria-label="${name} 的分类" data-classify="${id}">${names.map((n, k) => '<option value="' + k + '" ' + (n === group(item) ? 'selected' : '') + '>' + esc(n) + '</option>').join('')}
-            <option value="new">新建分类…</option><option value="auto">恢复自动分类</option></select></label>`
-            return `<div class="shelf-tile"><button class="shelf-launch" data-launch="${id}" draggable="${dock}" title="打开 ${name}">
+      list.replaceChildren()
+      tiles.clear()
+      matches = filtered
+      const style = getComputedStyle(list)
+      columns = style.gridTemplateColumns.split(' ').length
+      step = parseFloat(style.gridAutoRows) + parseFloat(style.rowGap)
+      virtual = matches.length > 50 && columns > 0 && step > 0
+      list.style.gridTemplateRows = virtual
+        ? 'repeat(' + Math.ceil(matches.length / columns) + ', ' + style.gridAutoRows + ')'
+        : ''
+      if (!matches.length) list.innerHTML = '<div class="shelf-empty">没有匹配的应用</div>'
+      list.scrollTop = y
+      paintRows()
+      observe()
+    }
+    // Maintain the same grid geometry as the full list. Scroll only mounts
+    // nearby rows and keeps the current keyboard or drag target alive.
+    let matches = [],
+      columns,
+      step,
+      virtual
+    const tiles = new Map()
+    list.style.overflowAnchor = 'none'
+    list.addEventListener(
+      'scroll',
+      () => {
+        if (virtual && panel.isConnected) paintRows()
+      },
+      { passive: true },
+    )
+    function paintRows() {
+      const padding = overscan()
+      const start = virtual ? Math.max(0, Math.floor(list.scrollTop / step) - padding) * columns : 0
+      const end = virtual
+        ? Math.min(
+            matches.length,
+            (Math.ceil((list.scrollTop + list.clientHeight) / step) + padding) * columns,
+          )
+        : matches.length
+      for (const [i, el] of tiles) {
+        if (
+          (i >= start && i < end) ||
+          el.contains(document.activeElement) ||
+          matches[i].id === dragging
+        )
+          continue
+        const art = el.querySelector('[data-image]')
+        if (art) {
+          waiting.delete(art)
+          observer.unobserve(art)
+        }
+        el.remove()
+        tiles.delete(i)
+      }
+      let next = list.firstElementChild
+      for (let i = start; i < end; i++) {
+        if (tiles.has(i)) continue
+        const el = document.createElement('div')
+        el.className = 'shelf-tile'
+        el.innerHTML = tile(matches[i])
+        if (virtual) {
+          el.style.gridRowStart = 1 + Math.floor(i / columns)
+          el.style.gridColumnStart = 1 + (i % columns)
+        }
+        while (next && Number(next.dataset.index) < i) next = next.nextElementSibling
+        el.dataset.index = i
+        list.insertBefore(el, next)
+        tiles.set(i, el)
+        const art = el.querySelector('[data-image]')
+        if (art) observer.observe(art)
+      }
+    }
+    function tile(item) {
+      const { id } = item
+      const name = esc(item.name)
+      const pinned = order.includes(id)
+      const label = esc(group(item))
+      const chooser =
+        !library || defaults.includes(id)
+          ? `<span class="shelf-category">${label}</span>`
+          : `<label class="shelf-category"><span>${label}</span>${icon('down', 12)}
+      <select aria-label="${name} 的分类" data-classify="${id}">${names.map((n, k) => '<option value="' + k + '" ' + (n === group(item) ? 'selected' : '') + '>' + esc(n) + '</option>').join('')}
+      <option value="new">新建分类…</option><option value="auto">恢复自动分类</option></select></label>`
+      return `<button class="shelf-launch" data-launch="${id}" draggable="${dock}" title="打开 ${name}">
           ${art(id)}<span class="shelf-name">${name}</span></button>
           ${dock ? `<button class="shelf-pin" data-pin="${id}" aria-pressed="${pinned}" aria-label="${pinned ? '取消固定' : '固定'} ${name}" title="${pinned ? '取消固定' : '固定到 Dock'}">${icon(pinned ? 'check' : 'plus', 15, 2.3)}</button>` : ''}
-          ${chooser}</div>`
-          })
-          .join('') || '<div class="shelf-empty">没有匹配的应用</div>'
-      list.scrollTop = y
-      observe()
+          ${chooser}`
     }
     function custom(id) {
       const box = document.createElement('div')
@@ -682,7 +777,24 @@ export function createDesktop({
       active = '全部应用'
       render(true)
     })
-    view = { panel, render }
+    // The host can dismiss the dialog by navigating or replacing its root,
+    // even if the user never presses the close button. Watch only while open.
+    const popup = new MutationObserver(() => {
+      if (panel.isConnected) return
+      release()
+    })
+    function release() {
+      popup.disconnect()
+      matches = []
+      tiles.clear()
+      if (view?.panel !== panel) return
+      view = null
+      dragging = null
+      // Clears pending grid elements while keeping dock icons observed.
+      observe()
+    }
+    popup.observe(document.getElementById('pop'), { childList: true })
+    view = { panel, render, release }
     render()
     if (host && ready && !scanned) void refresh()
     search.focus()
@@ -693,10 +805,10 @@ export function createDesktop({
     stopLens?.()
     observer.disconnect()
     waiting.clear()
-    icons.clear()
+    resetIcons()
     catalog.clear()
     if (view?.panel.isConnected) dismiss()
-    view = null
+    view?.release()
     ready = false
   }
   return { start, dockHTML: dock ? dockHTML : undefined, launch, apps, appIcon, openApp, dispose }

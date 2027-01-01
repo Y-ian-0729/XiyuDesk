@@ -181,6 +181,33 @@ internal sealed class ScreenSwitch
 internal sealed class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
+    internal string WebProfile => Path.Combine(directory, "WebView2");
+    private readonly string speed = Path.Combine(directory, "performance-v1.json");
+
+    internal static bool ValidSpeed(string? value) => value is "lean" or "balanced" or "smooth" or "studio";
+
+    private static bool SpeedDocument(byte[] bytes)
+    {
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 2 });
+        var item = doc.RootElement;
+        return item.ValueKind == JsonValueKind.Object && item.EnumerateObject().Count() == 2 &&
+            item.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n == 1 &&
+            item.TryGetProperty("mode", out var m) && m.ValueKind == JsonValueKind.String && ValidSpeed(m.GetString());
+    }
+
+    internal string LoadSpeed()
+    {
+        var text = ReadDocument(speed, 128, validate: SpeedDocument);
+        if (text == null) return "lean";
+        using var doc = JsonDocument.Parse(text);
+        return doc.RootElement.GetProperty("mode").GetString()!;
+    }
+
+    internal void SaveSpeed(string mode)
+    {
+        if (!ValidSpeed(mode)) throw new InvalidDataException();
+        SaveDocument(speed, JsonSerializer.SerializeToUtf8Bytes(new { version = 1, mode }), 128, validate: SpeedDocument);
+    }
     private readonly string packs = Path.Combine(directory, "packs-v1.json");
     internal const int PackLimit = 4096;
     private readonly string screens = Path.Combine(directory, "multiscreen-v1.json");
@@ -436,6 +463,12 @@ internal sealed class WindowSettings(string directory)
             Utf8.GetByteCount(text) > limit) return null;
         var bytes = Utf8.GetBytes(text);
         return IsDocument(bytes, personal ? 1 : requiredVersion) ? bytes : null;
+    }
+
+    internal string? ReadForOverview()
+    {
+        if (ExistsForDocument(layout)) throw new InvalidDataException();
+        return ReadDocument(workspace, WorkspaceLimit, requiredVersion: 1);
     }
 
     public string? LoadWorkspace()

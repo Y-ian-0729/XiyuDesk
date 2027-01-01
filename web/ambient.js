@@ -218,7 +218,7 @@ export function createBackdrop({ native, save, load, jump }) {
       due = Math.max(due + 1000 / fps, now + 500 / fps)
       draw(dt)
       // Fall back only on sustained delays. Hidden tabs restart their own clock.
-      lag = fps === 60 && gap > 25 ? lag + 1 : Math.max(0, lag - 1)
+      lag = fps >= 60 && gap > 25 ? lag + 1 : Math.max(0, lag - 1)
       if (lag > 35) {
         overloaded = true
         frame = 0
@@ -244,7 +244,11 @@ export function createBackdrop({ native, save, load, jump }) {
           ? 20
           : overloaded
             ? 30
-            : 60
+            : document.documentElement.dataset.performance === 'studio'
+              ? 120
+              : document.documentElement.dataset.performance === 'smooth'
+                ? 90
+                : 60
     // A bundled still and the moving seascape are mutually exclusive.
     const portrait = !custom && !!art && mode === 'still'
     if (art) {
@@ -463,6 +467,10 @@ export function createBackdrop({ native, save, load, jump }) {
   listen(window, 'resize', layout)
   listen(document, 'visibilitychange', sync)
   listen(reduce, 'change', sync)
+  listen(window, 'xiyu:performance', () => {
+    overloaded = false
+    sync()
+  })
   const observer = new MutationObserver(sync)
   observer.observe(pop, { childList: true })
   observer.observe(desk, { attributes: true, attributeFilter: ['class'] })

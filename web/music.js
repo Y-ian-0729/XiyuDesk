@@ -49,6 +49,7 @@ const queue = []
 const modes = { order: '顺序播放', one: '单曲循环', loop: '列表循环', shuffle: '随机播放' }
 let index = -1
 let source = ''
+let releaseTrack
 let message = ''
 let playback = 'order'
 let audibleVolume = 45
@@ -254,7 +255,8 @@ function releaseSource() {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
-  if (source) URL.revokeObjectURL(source)
+  releaseTrack?.()
+  releaseTrack = undefined
   source = ''
 }
 
@@ -322,9 +324,10 @@ async function loadCurrent(autoplay) {
   playWhenReady = autoplay
   render()
   try {
-    const file = track.file ?? (await mediaStore.file('music', track.id))
-    if (ticket !== generation) return
-    source = URL.createObjectURL(file)
+    const playback = await mediaStore.playback(track)
+    if (ticket !== generation) return playback.release()
+    source = playback.url
+    releaseTrack = playback.release
     audio.src = source
     loading = false
     if (playWhenReady) return playCurrent()

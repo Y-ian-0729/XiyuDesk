@@ -4,10 +4,8 @@ import { constants as fs } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import { promisify } from 'node:util'
-import { constants as zlib, zstdDecompress } from 'node:zlib'
+import { constants as zlib, createZstdDecompress } from 'node:zlib'
 
-const decompress = promisify(zstdDecompress)
 const limit = 32 * 1024 * 1024
 const rowsLimit = 20000
 const projectKey = /^(?:--[A-Za-z0-9._~-]{1,251}--|_no-cwd)$/
@@ -33,7 +31,7 @@ async function directory(path) {
     throw unsafe()
 }
 
-async function snapshot(path, maximum, expected) {
+async function snapshot(path, maximum, expected, read = readBytes) {
   const before = await lstat(path, { bigint: true })
   if (
     !plain(before) ||
@@ -47,12 +45,7 @@ async function snapshot(path, maximum, expected) {
     const opened = await handle.stat({ bigint: true })
     if (!plain(opened) || stamp(opened) !== stamp(before)) throw unsafe()
     // Only the identified prefix. A newly appended batch belongs to the next scan.
-    const bytes = Buffer.alloc(Number(opened.size))
-    for (let offset = 0; offset < bytes.length; ) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
-      if (!bytesRead) throw unsafe()
-      offset += bytesRead
-    }
+    const result = await read(handle, Number(opened.size))
     const after = await handle.stat({ bigint: true })
     if (
       !plain(after) ||
@@ -60,10 +53,19 @@ async function snapshot(path, maximum, expected) {
       (after.size === opened.size && stamp(after) !== stamp(opened))
     )
       throw unsafe()
-    return bytes
+    return result
   } finally {
     await handle.close()
   }
+}
+async function readBytes(handle, size) {
+  const bytes = Buffer.alloc(size)
+  for (let offset = 0; offset < size; ) {
+    const { bytesRead } = await handle.read(bytes, offset, size - offset, offset)
+    if (!bytesRead) throw unsafe()
+    offset += bytesRead
+  }
+  return bytes
 }
 
 // DSH stores archive membership outside the log in the workspace singleton.
@@ -87,7 +89,8 @@ async function workspace(root) {
   } catch {
     throw invalid()
   }
-  if (document?.unit?.name !== 'workspace' || ![1, 2].includes(document.unit.version)) throw invalid()
+  if (document?.unit?.name !== 'workspace' || ![1, 2].includes(document.unit.version))
+    throw invalid()
   const state = document.global
   if (state == null) return empty
   if (typeof state !== 'object' || Array.isArray(state)) throw invalid()
@@ -99,7 +102,8 @@ async function workspace(root) {
   return { archived: ids('archivedSessionIds'), pinned: ids('pinnedSessionIds') }
 }
 
-const decode = (name) => name.replace(/~([0-9A-F]{4})/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
+const decode = (name) =>
+  name.replace(/~([0-9A-F]{4})/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
 async function latest(folder) {
   let selected = null,
     count = 0
@@ -201,23 +205,35 @@ function frameEnd(bytes, start) {
   return null
 }
 
-async function parse(bytes, compressed) {
+// Keep the original append boundary even while a writer extends the file.
+// Reuse a 64 KiB buffer and grow only for an individual large Zstd frame.
+async function parse(handle, size, compressed, accept) {
   let header,
     used = 0,
-    partial = false
+    count = 0,
+    frames = 0
   const events = []
   const utf8 = new TextDecoder('utf-8', { fatal: true })
+  const fragments = []
   function records(data) {
-    let pos = 0
-    while (pos < data.length) {
+    used += data.length
+    if (used > limit) throw invalid()
+    for (let pos = 0; pos < data.length; ) {
       const end = data.indexOf(10, pos)
       if (end === -1) {
-        if (compressed) throw invalid()
-        partial = true
+        // The read buffer will be reused. Decode only complete lines so a
+        // split UTF-8 character or an uncommitted append cannot leak out.
+        fragments.push(Buffer.from(data.subarray(pos)))
         return
       }
-      if (events.length >= rowsLimit || pos === end) throw invalid()
-      const value = JSON.parse(utf8.decode(data.subarray(pos, end)))
+      let line = data.subarray(pos, end)
+      if (fragments.length) {
+        fragments.push(line)
+        line = Buffer.concat(fragments)
+        fragments.length = 0
+      }
+      if (count >= rowsLimit || !line.length) throw invalid()
+      const value = JSON.parse(utf8.decode(line))
       if (typeof value?.type !== 'string') throw invalid()
       if (!header) {
         if (
@@ -230,35 +246,58 @@ async function parse(bytes, compressed) {
         header = value
       } else {
         if (value.type === 'session') throw invalid()
-        events.push(value)
+        count++
+        if (accept) accept(value)
+        else events.push(value)
       }
       pos = end + 1
     }
   }
-  if (compressed) {
-    let frames = 0
-    for (let pos = 0; pos < bytes.length; ) {
-      const end = frameEnd(bytes, pos)
-      if (end === null) {
-        partial = true
-        break
-      }
+  let bytes = Buffer.alloc(Math.min(size, 65536))
+  let pending = 0
+  for (let offset = 0; offset < size; ) {
+    if (pending === bytes.length) {
+      const grown = Buffer.alloc(Math.min(size, bytes.length * 2))
+      bytes.copy(grown)
+      bytes = grown
+    }
+    const available = Math.min(bytes.length - pending, size - offset)
+    const { bytesRead } = await handle.read(bytes, pending, available, offset)
+    if (!bytesRead) throw unsafe()
+    offset += bytesRead
+    if (!compressed) {
+      records(bytes.subarray(0, bytesRead))
+      continue
+    }
+    pending += bytesRead
+    const loaded = bytes.subarray(0, pending)
+    let pos = 0
+    while (pos < pending) {
+      const end = frameEnd(loaded, pos)
+      if (end === null) break
       if (++frames > rowsLimit + 1 || used >= limit) throw invalid()
-      const chunk = await decompress(bytes.subarray(pos, end), {
-        maxOutputLength: limit - used,
+      const prior = used
+      const decoder = createZstdDecompress({
         params: { [zlib.ZSTD_d_windowLogMax]: 25 },
       })
-      if (!chunk.length) throw invalid()
-      used += chunk.length
-      records(chunk)
+      decoder.end(loaded.subarray(pos, end))
+      for await (const chunk of decoder) records(chunk)
+      if (prior === used || fragments.length) throw invalid()
       pos = end
     }
-  } else records(bytes)
+    if (pos) {
+      bytes.copyWithin(0, pos, pending)
+      pending -= pos
+    }
+  }
+  const partial = !!(pending || fragments.length)
   if (!header) throw invalid()
   return { header, events, partial }
 }
 
-export async function readSession(root, file) {
+// The optional visitor accumulates a private, provisional projection only.
+// Never publish it until the identity, checksum and final stat checks pass.
+export async function readSession(root, file, accept) {
   if (
     !isAbsolute(root) ||
     typeof file?.path !== 'string' ||
@@ -284,13 +323,14 @@ export async function readSession(root, file) {
   await directory(root)
   await directory(parent)
   await directory(folder)
-  const bytes = await snapshot(path, limit, file.stamp)
-  try {
-    const parsed = await parse(bytes, path.endsWith('.zstd'))
-    if (parsed.header.id !== decode(id)) throw invalid()
-    return parsed
-  } catch {
-    // JSON errors and provider rows can contain private message fragments.
-    throw invalid()
-  }
+  return snapshot(path, limit, file.stamp, async (handle, size) => {
+    try {
+      const parsed = await parse(handle, size, path.endsWith('.zstd'), accept)
+      if (parsed.header.id !== decode(id)) throw invalid()
+      return parsed
+    } catch {
+      // JSON errors and provider rows can contain private message fragments.
+      throw invalid()
+    }
+  })
 }

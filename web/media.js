@@ -5,6 +5,7 @@ import { changes, check, metadata, validId, validKey } from './media-schema.js'
 // Only its trusted WebView can obtain the credential for the local service.
 // Preview pages use their own browser database, including when offline.
 const desktop = canSync && !!document.querySelector('meta[name="xiyu-media"]')
+const ranges = desktop && !!document.querySelector('meta[name="xiyu-media"][data-audio="ranges"]')
 const pending = new Map()
 const known = new Map()
 let channel
@@ -147,6 +148,25 @@ export const mediaStore = {
       check(validId(id))
       return access(key, null, null, id)
     }),
+  // Saved desktop tracks stream through the native loopback service. Local
+  // previews, signed updates on older hosts, and newly added Files continue
+  // using file-backed object URLs and never grant access to an external path.
+  async playback(track) {
+    if (!track.file && ranges) {
+      const { grant } = await serial('music', async () => {
+        check(validId(track.id))
+        return (await send({ op: 'audio', key: 'music', id: track.id })).json()
+      })
+      check(validId(grant))
+      return {
+        url: location.origin + '/api/media/audio/' + grant,
+        release: () => void send({ op: 'release', key: 'music', grant }).catch(() => {}),
+      }
+    }
+    const file = track.file ?? (await this.file('music', track.id))
+    const url = URL.createObjectURL(file)
+    return { url, release: () => URL.revokeObjectURL(url) }
+  },
   async write(key, value) {
     // Freeze the order, file handles and selection at the time of the request.
     const next = metadata(key, value)

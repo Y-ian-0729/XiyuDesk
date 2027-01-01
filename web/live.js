@@ -1,11 +1,35 @@
 import * as activity from './modules.js'
 activity.registerCalls?.('sessions')
-import { projectEvents, emptyLibrary } from './sessions.js'
+import * as sessions from './sessions.js'
 
 const nonce = document.querySelector('meta[name="xiyu-live"]')?.content
-export const live = nonce ? emptyLibrary() : null
+export const live = nonce ? sessions.emptyLibrary() : null
 const modelName = (model) => (model === 'deepseek-v4-pro' ? 'DeepSeek V4 Pro' : 'DeepSeek Flash')
 export const setup = `<div class="live-form"><label>项目名称<input id="live-name" maxlength="40" placeholder="例如，下一季度的发布计划" autocomplete="off"></label><label>对话模型<select id="live-model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><p>每个项目使用独立的 DSH 会话。手动发送时会将消息交给 DeepSeek 官方 API，可能产生费用。终端与文件工具已关闭。</p><p>空闲 30 分钟后会话结束。刷新或关闭页面将清除本页记录。</p></div>`
+// Current hosts retain one projected list. The same market component can
+// run against an older host that only supplies the batch projector.
+function createTimeline() {
+  const projection = sessions.eventProjection?.(true, 5000)
+  const legacy = projection ? null : []
+  return {
+    length: 0,
+    ended: false,
+    reason: undefined,
+    push(...items) {
+      for (const item of items) {
+        if (projection) projection.push(item)
+        else legacy.push(item)
+        this.length++
+        this.ended = item.type === 'turn/end'
+        if (this.ended) this.reason = item.data?.reason?.kind
+      }
+    },
+    read() {
+      return projection ? projection.finish() : sessions.projectEvents(legacy, true)
+    },
+  }
+}
+
 export function createProject(name, model, color) {
   const p = {
     id: crypto.randomUUID(),
@@ -23,7 +47,7 @@ export function createProject(name, model, color) {
     seq: 0,
     usage: null,
     nodes: [],
-    timeline: [],
+    timeline: createTimeline(),
     draft: '',
     log: [],
     focus: -1,
@@ -99,20 +123,19 @@ function close(p, reason) {
 
 function update(p, changed) {
   const i = live.projects.indexOf(p)
-  const { events, summary, nodes, rounds, max, done, state, status, usage } = projectEvents(
-    p.timeline,
-    true,
-  )
+  const { events, summary, nodes, rounds, max, done, state, status, usage } = p.timeline.read()
   Object.assign(p, { nodes, rounds, max, done, usage })
   if (p.busy) {
     nodes.at(-1)[2] = 1
     nodes.at(-1)[3] = p.status
     p.state = 1
   } else if (!p.closed) Object.assign(p, { state, status })
-  if (p.reason) {
-    events.push(['', 'info', nodes.length - 1, p.reason, '会话状态', '本页保留已收到的消息。'])
-  }
-  live.sessions[i] = events
+  // Temporary notices must never be appended to the shared transcript.
+  live.sessions[i] = p.reason
+    ? events.concat([
+        ['', 'info', nodes.length - 1, p.reason, '会话状态', '本页保留已收到的消息。'],
+      ])
+    : events
   live.content[i].summary =
     summary || p.reason || (p.busy ? '正在等待模型回复…' : '本轮没有可展示的助手文本。')
   changed(p)
@@ -120,7 +143,7 @@ function update(p, changed) {
 export function endProject(p, changed, reason = '会话已结束，可新建项目开始对话。') {
   if (p.closed) return
   release(p)
-  if (p.busy && p.timeline.at(-1)?.type !== 'turn/end') {
+  if (p.busy && !p.timeline.ended) {
     p.timeline.push({ type: 'turn/end', time: Date.now(), data: { reason: { kind: 'aborted' } } })
   }
   close(p, reason)
@@ -182,7 +205,7 @@ export async function sendLive(p, changed, notify) {
       if (p.closed) return
       if (frame.type === 'error') throw frame.code
       if (frame.type === 'done') {
-        const reason = p.timeline.findLast((e) => e.type === 'turn/end')?.data?.reason?.kind
+        const reason = p.timeline.reason
         p.busy = false
         if (reason === 'error') {
           p.reason = issues.FAILED
@@ -211,10 +234,10 @@ export async function sendLive(p, changed, notify) {
       typeof code === 'string' && Object.hasOwn(issues, code)
         ? issues[code]
         : '无法继续连接 DSH，会话已结束。'
-    if (p.timeline.at(-1)?.type !== 'turn/end')
+    if (!p.timeline.ended)
       p.timeline.push({ type: 'turn/end', time: Date.now(), data: { reason: { kind: 'error' } } })
     if (code === 'CAPACITY') {
-      p.timeline.splice(-3)
+      p.timeline = createTimeline()
       Object.assign(p, {
         seq: 0,
         busy: false,

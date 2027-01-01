@@ -280,7 +280,13 @@ export function createUtilities({
   function deferred(id, load, create) {
     let view, pending
     return async function sync() {
-      if (view) return view.setActive(enabled(id) && !editing)
+      if (view) {
+        view.setActive(enabled(id) && !editing, enabled(id) && editing)
+        // A hidden card may drop only rebuildable views. Keep live editors,
+        // requests, unsaved state and timers under the controller's ownership.
+        if (!enabled(id)) view.releaseIdle?.()
+        return
+      }
       if (pending || !enabled(id)) return
       pending = true
       try {
@@ -382,7 +388,11 @@ export function createUtilities({
     if (!(await store.settled())) throw new Error('更改暂未写入本机，请检查空间')
   }
   async function syncExtension(id, entry) {
-    if (entry.controller) return entry.controller.setActive(enabled(id) && !editing)
+    if (entry.controller) {
+      entry.controller.setActive(enabled(id) && !editing, enabled(id) && editing)
+      if (!enabled(id)) entry.controller.releaseIdle?.()
+      return
+    }
     if (!enabled(id) || entry.pending) return
     entry.pending = true
     try {
@@ -505,6 +515,8 @@ export function createUtilities({
         ''
       )
     },
+    readyToLeave: () =>
+      !signal.aborted && !writes.size && !connection && !library && (!loading || !!store?.ready()),
     async settled() {
       if (signal.aborted) return true
       try {

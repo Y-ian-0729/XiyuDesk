@@ -14,7 +14,12 @@ internal sealed class AppCatalog : IDisposable
     internal sealed record Source(string Key, string Name, Action Open, Func<string?> Icon, Action Release);
     private readonly Func<IEnumerable<Source>> enumerate;
     private Dictionary<string, Source> apps = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string?> icons = new(StringComparer.Ordinal);
+    // UTF-16 data URLs can be larger than the PNG itself. Bound both the
+    // retained payload and the number of entries (including failed lookups).
+    private const int IconBytes = 768 * 1024, IconCount = 96;
+    private readonly Dictionary<string, (string? Image, LinkedListNode<string> Node)> icons = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> usage = new();
+    private int retained;
     private bool disposed;
 
     public AppCatalog() : this(EnumerateShell) { }
@@ -52,7 +57,7 @@ internal sealed class AppCatalog : IDisposable
 
         foreach (var source in apps.Values) source.Release();
         apps = next;
-        icons.Clear();
+        ClearIcons();
         return entries.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(a => a.Id, StringComparer.Ordinal).ToArray();
     }
@@ -60,12 +65,36 @@ internal sealed class AppCatalog : IDisposable
     public string? Icon(string id)
     {
         if (string.IsNullOrEmpty(id) || !apps.TryGetValue(id, out var app)) return null;
-        if (icons.TryGetValue(id, out var cached)) return cached;
-        try { return icons[id] = app.Icon(); }
+        if (icons.TryGetValue(id, out var cached))
+        {
+            usage.Remove(cached.Node);
+            usage.AddLast(cached.Node);
+            return cached.Image;
+        }
+        string? image;
+        try { image = app.Icon(); }
         catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidCastException)
         {
-            return icons[id] = null;
+            image = null;
         }
+        int length = image?.Length ?? 0;
+        if (length > IconBytes / sizeof(char)) return image;
+        int bytes = length * sizeof(char);
+        while ((icons.Count >= IconCount || retained + bytes > IconBytes) && usage.First is { } oldest)
+        {
+            usage.RemoveFirst();
+            if (icons.Remove(oldest.Value, out var prior)) retained -= (prior.Image?.Length ?? 0) * sizeof(char);
+        }
+        icons.Add(id, (image, usage.AddLast(id)));
+        retained += bytes;
+        return image;
+    }
+
+    private void ClearIcons()
+    {
+        icons.Clear();
+        usage.Clear();
+        retained = 0;
     }
 
     public bool Launch(string id)
@@ -87,7 +116,7 @@ internal sealed class AppCatalog : IDisposable
         disposed = true;
         foreach (var source in apps.Values) source.Release();
         apps.Clear();
-        icons.Clear();
+        ClearIcons();
     }
 
     private static string Category(string name)
@@ -200,7 +229,7 @@ internal sealed class AppCatalog : IDisposable
                 finally { bitmap.UnlockBits(bits); }
             }
             else bitmap.Save(stream, ImageFormat.Png);
-            return "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+            return "data:image/png;base64," + Convert.ToBase64String(stream.GetBuffer(), 0, checked((int)stream.Length));
         }
         finally
         {

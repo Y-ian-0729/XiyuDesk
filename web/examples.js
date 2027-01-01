@@ -1,3 +1,30 @@
+export const sampleColors = ['#71e3d4', '#f8bb83', '#99a9ff', '#8bcafa']
+export const sampleTasks = [
+  '确认第 12 秒的钟声',
+  '确认归档目录结构',
+  '测试多屏切换',
+  '查看选题与大纲',
+]
+
+// Only immutable example metadata is allowed across this boundary.
+export function nativeOverview(installed) {
+  return {
+    components: Object.keys(installed),
+    projects: sampleWorkspace(sampleColors).projects.map(
+      ({ name, state, done, max, day, days, c }, i) => ({
+        name,
+        state,
+        done,
+        max,
+        day,
+        days,
+        color: c,
+        task: sampleTasks[i],
+      }),
+    ),
+  }
+}
+
 export function sampleWorkspace(hue) {
   const info = [
     ['视频号管理', 'film', 0, 2, 5, 57600, 327600, '星期天多了七秒'],
@@ -51,8 +78,12 @@ export function sampleWorkspace(hue) {
         ['分类清单', '图片 7 张　／　视频 3 个　／　文档 2 份。快捷方式和已有文件夹不参与归档。'],
       ],
       example: '保留原目录结构，按文件类型生成清单，先不移动文件。',
-      answer: '归档方案已调整。保留原目录，在清单中按图片、视频和文档分组，12 个文件的位置保持不变。',
-      result: ['归档方案', '保留原目录。图片 7 张、视频 3 个、文档 2 份。只更新分组清单，不执行移动。'],
+      answer:
+        '归档方案已调整。保留原目录，在清单中按图片、视频和文档分组，12 个文件的位置保持不变。',
+      result: [
+        '归档方案',
+        '保留原目录。图片 7 张、视频 3 个、文档 2 份。只更新分组清单，不执行移动。',
+      ],
     },
     {
       summary:
@@ -158,7 +189,12 @@ export function sampleWorkspace(hue) {
         0,
         '把《星期天多了七秒》做成 20 秒短片。先出脚本和分镜，字幕一起做，合成前让我确认缺的素材。',
       ],
-      ['17:42', 'ai', 0, '我会先检查素材和脚本长度，再把画面拆成 5 个镜头。字幕和音效可以同时准备。'],
+      [
+        '17:42',
+        'ai',
+        0,
+        '我会先检查素材和脚本长度，再把画面拆成 5 个镜头。字幕和音效可以同时准备。',
+      ],
       [
         '17:42',
         'plan',
@@ -279,7 +315,15 @@ export function sampleWorkspace(hue) {
         '图片 7 张 · 视频 3 个 · 文档 2 份',
         '图片  7 张    PNG × 4，JPG × 3\n视频  3 个    MP4 × 3\n文档  2 份    PDF × 1，DOCX × 1',
       ],
-      ['16:13', 'write', 1, '生成分类清单', '已完成', '已归类  12 / 12\n冲突    0 项\n移动    0 项', 0],
+      [
+        '16:13',
+        'write',
+        1,
+        '生成分类清单',
+        '已完成',
+        '已归类  12 / 12\n冲突    0 项\n移动    0 项',
+        0,
+      ],
       [
         '16:14',
         'approval',
@@ -291,7 +335,12 @@ export function sampleWorkspace(hue) {
       ['16:14', 'answer', 2, content[1].summary, '', '', [0]],
     ],
     [
-      ['15:12', 'me', 0, '帮我检查插件的全局快捷键，特别注意冲突、窗口切换和多显示器。先出测试结果。'],
+      [
+        '15:12',
+        'me',
+        0,
+        '帮我检查插件的全局快捷键，特别注意冲突、窗口切换和多显示器。先出测试结果。',
+      ],
       [
         '15:12',
         'ai',
@@ -339,7 +388,14 @@ export function sampleWorkspace(hue) {
         '+1  −1',
         'shortcuts.test.json\n−  Ctrl + Shift + J\n+  Ctrl + Shift + K\n仅修改测试夹具，用户配置保持不变。',
       ],
-      ['15:17', 'ok', 1, '重新测试冲突和设置', '3 / 3 通过', '✓ 冲突提示\n✓ 保存设置\n✓ 重新加载配置'],
+      [
+        '15:17',
+        'ok',
+        1,
+        '重新测试冲突和设置',
+        '3 / 3 通过',
+        '✓ 冲突提示\n✓ 保存设置\n✓ 重新加载配置',
+      ],
       [
         '15:18',
         'write',
@@ -385,7 +441,12 @@ export function sampleWorkspace(hue) {
         '演示效果    桌面整理前后变化最明显\n准备成本    自动剪辑需要预先准备视频\n理解门槛    多项目管理需要解释项目背景',
       ],
       ['14:08', 'write', 1, '整理选题对比', '3 个主题', '已完成三个主题的比较和适用场景说明。', 0],
-      ['14:09', 'ai', 2, '我建议先拍桌面整理。开头直接把整理前后的桌面放在一起，观众无需先学会操作。'],
+      [
+        '14:09',
+        'ai',
+        2,
+        '我建议先拍桌面整理。开头直接把整理前后的桌面放在一起，观众无需先学会操作。',
+      ],
       ['14:10', 'me', 3, '就选这个，记得最后演示一下怎么撤销。'],
       [
         '14:11',

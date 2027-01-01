@@ -110,9 +110,13 @@ test('signed asset cache includes decoded bytes once per slot, follows updates a
   const change = async (id, action = 'install') =>
     store.change({ id, action, revision: (await store.status(true)).revision })
   await change('resources')
+  assert.deepEqual(store.footprint(), { resources: 0 })
+  assert.equal(store.asset('resources', 'resources.js').toString(), js)
   const expected = { resources: Buffer.byteLength(css + js) }
   assert.deepEqual(store.footprint(), expected)
   const next = await change('notes')
+  assert.equal(store.footprint().notes, 0)
+  assert.equal(store.asset('notes', 'notes.js').toString(), notes)
   expected.notes = Buffer.byteLength(notes)
   const first = await (await read()).json()
   assert.deepEqual(first, { installed: next.installed, cache: expected, traffic: empty() })
@@ -124,6 +128,8 @@ test('signed asset cache includes decoded bytes once per slot, follows updates a
   await writeFile(join(web, 'notes.js'), notes + notes)
   await publish('1.1.0')
   await change('notes', 'update')
+  assert.equal(store.footprint().notes, 0)
+  assert.equal(store.asset('notes', 'notes.js').toString(), notes + notes)
   expected.notes *= 2
   assert.deepEqual((await (await read()).json()).cache, expected)
   await change('notes', 'remove')

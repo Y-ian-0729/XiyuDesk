@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -208,3 +209,42 @@ test(
     assert.equal((await readSession(root.toLowerCase(), files[0])).header.id, 'abc')
   },
 )
+
+test('UTF-8 and JSON lines can span multiple read buffers without publishing the trailing row', async (t) => {
+  const { put, load } = await fixture(t)
+  const prefix = head('a') + '{"type":"note","text":"'
+  const text = 'v'.repeat(65535 - Buffer.byteLength(prefix)) + '鱼'.repeat(27000)
+  await put('a', prefix + text + '"}\n' + first + '{"type":"unfinished"')
+  const log = await load()
+  assert.ok(log.partial)
+  assert.deepEqual(log.events, [{ type: 'note', text }, JSON.parse(first)])
+})
+
+test('large Zstd frames cross read buffers and feed the visitor without retaining raw events', async (t) => {
+  const { root, put, scan } = await fixture(t)
+  const text = randomBytes(130000).toString('base64')
+  const big = frame(JSON.stringify({ type: 'note', text }) + '\n')
+  assert.ok(big.length > 65536)
+  await put(
+    'a',
+    Buffer.concat([frame(head('a') + first), big, frame(last).subarray(0, -1)]),
+    'session.v4.jsonl.zstd',
+  )
+  const visited = []
+  const log = await readSession(root, (await scan()).files[0], (row) => visited.push(row))
+  assert.deepEqual(visited, [JSON.parse(first), { type: 'note', text }])
+  assert.ok(log.partial)
+  assert.deepEqual(log.events, [])
+})
+
+test('the row limit is enforced even if no events are buffered', async (t) => {
+  const { root, put, scan } = await fixture(t)
+  const file = await put('a', head('a') + first.repeat(20000))
+  let count = 0
+  const collect = async () => readSession(root, (await scan()).files[0], () => count++)
+  const log = await collect()
+  assert.equal(count, 20000)
+  assert.deepEqual(log.events, [])
+  await appendFile(file, last)
+  await assert.rejects(collect())
+})

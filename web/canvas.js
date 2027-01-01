@@ -1850,6 +1850,7 @@ export function createCanvas({
     },
     personal: utilities.personal,
     links: utilities.links,
+    readyToLeave: () => !editor && !disposed && utilities.readyToLeave?.(),
     settled: utilities.settled,
     peek: utilities.peek,
     utilities: () => utilities.items.filter(available),

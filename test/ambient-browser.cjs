@@ -22,6 +22,11 @@ async function run() {
     page.on('pageerror', (e) => issues.push(e.message))
     await page.addInitScript(() => {
       const hub = new EventTarget()
+      window.xiyuSurface = true
+      window.preset = (speed) =>
+        hub.dispatchEvent(
+          new MessageEvent('message', { data: { type: 'xiyu.performance', speed } }),
+        )
       window.motion = (paused, saver) =>
         hub.dispatchEvent(
           new MessageEvent('message', { data: { type: 'xiyu.motion', paused, saver } }),
@@ -31,6 +36,7 @@ async function run() {
         addEventListener: (k, fn) => hub.addEventListener(k, fn),
         postMessage({ method, params, id }) {
           let result = null
+          if (method === 'surface.ready') result = { speed: 'lean' }
           if (method === 'background.load') result = localStorage.getItem('motion')
           if (method === 'background.save') {
             localStorage.setItem('motion', params.mode)
@@ -48,6 +54,17 @@ async function run() {
     const transform = () => disc.evaluate((el) => el.style.transform)
     await page.goto(url)
     await rate(60)
+    await page.waitForFunction(() => document.documentElement.dataset.performance === 'lean')
+    for (const [name, max] of [
+      ['smooth', 90],
+      ['studio', 120],
+      ['unknown', 120],
+      ['balanced', 60],
+      ['lean', 60],
+    ]) {
+      await page.evaluate((speed) => window.preset(speed), name)
+      await rate(max)
+    }
     const count = () => page.locator('#ambient *').count()
     const nodes = await count()
     assert.equal(await page.locator('#ambient video,#ambient canvas,#ambient img').count(), 0)

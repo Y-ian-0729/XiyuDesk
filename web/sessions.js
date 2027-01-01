@@ -86,7 +86,8 @@ export function parseSession(text) {
     }
   }
   const header = read(lines.shift(), 1)
-  if (header?.type !== 'session') throw new Error('缺少 DSH 会话头。请选择 /export 导出的原始记录。')
+  if (header?.type !== 'session')
+    throw new Error('缺少 DSH 会话头。请选择 /export 导出的原始记录。')
   if (hidden(header)) throw new Error('该会话标记为非公开，无法导入。')
   function* records() {
     for (const [index, line] of lines.entries()) {
@@ -105,6 +106,14 @@ export function parseSession(text) {
 }
 
 export function projectEvents(records, live = false, limit = 5000) {
+  const projection = eventProjection(live, limit)
+  for (const row of records) projection.push(row)
+  return projection.finish()
+}
+
+// The disk reader feeds one validated event at a time. A catalog scan needs
+// just the counters and a title, never a second complete in-memory transcript.
+export function eventProjection(live, limit, detail = true) {
   const events = [],
     turns = [],
     tools = new Map()
@@ -113,19 +122,29 @@ export function projectEvents(records, live = false, limit = 5000) {
     usage = null,
     answer = '',
     calls = 0,
-    visible = 0
+    visible = 0,
+    total = 0,
+    count = 0,
+    base = 0,
+    done = 0,
+    firstPrompt = ''
   function start() {
-    turn = { number: turns.length + 1, state: 'unknown', prompt: '', tools: 0, last: '' }
-    turns.push(turn)
+    turn = { number: ++total, state: 'unknown', prompt: '', tools: 0, last: '' }
+    if (detail) {
+      if (turns.length === 4) turns.shift()
+      turns.push(turn)
+    }
   }
-  function add(time, kind, body, hint = '', detail = '') {
+  function add(time, kind, body, hint = '', output = '') {
     if (!turn) start()
-    if (events.length >= limit)
-      throw new Error('单次最多显示 ' + limit.toLocaleString('zh-CN') + ' 条消息。请导入较短的会话。')
-    events.push([clock(time), kind, turn.number - 1, body, hint, detail])
+    if (++count > limit)
+      throw new Error(
+        '单次最多显示 ' + limit.toLocaleString('zh-CN') + ' 条消息。请导入较短的会话。',
+      )
+    if (detail) events.push([clock(time), kind, turn.number - 1 - base, body, hint, output])
   }
-  for (const event of records) {
-    if (!event || typeof event.type !== 'string') continue
+  function push(event) {
+    if (!event || typeof event.type !== 'string') return
     const { type, time, surfaceOp } = event,
       data = event.data ?? {}
     switch (type) {
@@ -156,7 +175,8 @@ export function projectEvents(records, live = false, limit = 5000) {
         const body = messageText(data.content)
         if (!body) break
         if (!turn || turn.state !== 'unknown') start()
-        if (!turn.prompt) turn.prompt = body
+        if (!firstPrompt) firstPrompt = body.slice(0, 48)
+        if (detail && !turn.prompt) turn.prompt = body
         add(time, 'me', body)
         visible++
         break
@@ -166,8 +186,7 @@ export function projectEvents(records, live = false, limit = 5000) {
         const body = messageText(data.message?.content)
         if (body) {
           add(time, 'ai', body)
-          answer = body
-          turn.last = body
+          if (detail) answer = turn.last = body
           visible++
         }
         const u = data.usage
@@ -202,13 +221,15 @@ export function projectEvents(records, live = false, limit = 5000) {
       }
       case 'tool/call': {
         const name = typeof data.name === 'string' ? data.name.slice(0, 100) : '未命名工具'
-        if (data.callId != null) tools.set(String(data.callId), name)
+        if (detail && data.callId != null) tools.set(String(data.callId), name)
         add(
           time,
           'read',
           '调用 ' + name,
           '工具请求',
-          typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments ?? {}),
+          typeof data.arguments === 'string'
+            ? data.arguments
+            : JSON.stringify(data.arguments ?? {}),
         )
         calls++
         turn.tools++
@@ -239,18 +260,19 @@ export function projectEvents(records, live = false, limit = 5000) {
           label,
           '本轮状态为「' + label + '」。',
         )
+        if (turn.state === 'completed') done--
         turn.state = Object.hasOwn(endLabels, reason) ? reason : 'unknown'
+        if (turn.state === 'completed') done++
         break
       }
     }
   }
-  if (!visible)
-    throw new Error('未找到可显示的用户消息、助手回复或工具调用。当前支持 DSH v4 事件格式。')
-  // Use the last four turns for the graph only. The detail view keeps every visible message.
-  const offset = Math.max(0, turns.length - 4)
-  const nodes = turns
-    .slice(offset)
-    .map((t) => [
+  function finish() {
+    if (!visible)
+      throw new Error('未找到可显示的用户消息、助手回复或工具调用。当前支持 DSH v4 事件格式。')
+    // Use the last four turns for the graph only. The detail view keeps every visible message.
+    const offset = total - turns.length
+    const nodes = turns.map((t) => [
       '第 ' + t.number + ' 轮',
       t.tools ? 'term' : 'chat',
       t.state === 'completed' ? 2 : t.state === 'unknown' ? 3 : 0,
@@ -259,21 +281,28 @@ export function projectEvents(records, live = false, limit = 5000) {
         .filter(Boolean)
         .join('\n'),
     ])
-  for (const row of events) row[2] = Math.max(-1, row[2] - offset)
-  const last = turns.at(-1)
-  const state = last.state === 'completed' ? 2 : last.state === 'unknown' ? 1 : 0
-  const done = turns.filter((t) => t.state === 'completed').length
-  return {
-    title: title || turns.find((t) => t.prompt)?.prompt.slice(0, 48) || '未命名会话',
-    done,
-    max: turns.length,
-    state,
-    status: endLabels[last.state] ?? '未记录结束',
-    calls,
-    usage,
-    events,
-    nodes,
-    rounds: turns.slice(offset).map(({ number, prompt, tokens }) => ({ number, prompt, tokens })),
-    summary: answer || (live ? '' : '尚未收到可展示的助手回复。'),
+    // Live views call finish after each frame. Renumber only when another
+    // turn enters the graph, and never revisit its already retired prefix.
+    if (detail && offset > base) {
+      for (let i = events.length - 1; i >= 0 && events[i][2] >= 0; i--)
+        events[i][2] = Math.max(-1, events[i][2] - (offset - base))
+      base = offset
+    }
+    const last = turn
+    const state = last.state === 'completed' ? 2 : last.state === 'unknown' ? 1 : 0
+    return {
+      title: title || firstPrompt || '未命名会话',
+      done,
+      max: total,
+      state,
+      status: endLabels[last.state] ?? '未记录结束',
+      calls,
+      usage,
+      events,
+      nodes,
+      rounds: turns.map(({ number, prompt, tokens }) => ({ number, prompt, tokens })),
+      summary: answer || (live ? '' : '尚未收到可展示的助手回复。'),
+    }
   }
+  return { push, finish }
 }

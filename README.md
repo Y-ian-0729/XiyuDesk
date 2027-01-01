@@ -5,9 +5,15 @@
 
 面向 Windows 的 DeepSeek Harness 项目工作台。左侧选项目，右侧在流程图和会话详情之间切换。点击某一步可以定位对应的执行记录。
 
-**0.25.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
+**0.26.0 · Windows x64**　自带运行环境，支持便携使用和当前用户安装。固定到桌面后，可在原会话中追问、继续执行、处理一次性审批、停止本轮。默认不连接 DSH。可以按需开启只读同步或双向交互，在「连接检查」中查看当前 DSH 支持的功能。
 
 ![项目总览与分时用量，图中为示例数据](docs/overview.png)
+
+## 0.26 轻量化试验版
+
+Windows 托盘右键「性能模式」，可选极致轻量、均衡、高帧率、高性能。默认极致轻量。标准示例主页和已安装的系统资源面板可在同一个原生窗口运行，首次需要完整功能时再加载 WebView2。完成操作后，可在标准示例总览从托盘选择「返回轻量主页」。
+
+**100 MiB 是整棵进程树的优化目标。** 完整界面、全部组件安装和复杂桌面仍会超过该目标。各模式的适用条件、回收保护和复测命令见[内存与性能模式](docs/performance.md)。
 
 ## 0.25 系统资源监控
 
@@ -510,7 +516,7 @@ dotnet run --project windows/tests/EndpointTests.csproj -c Release
 ./windows/package.ps1
 ```
 
-Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.25.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.25.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
+Windows 测试用独立临时目录验证预览、移动与恢复，应用启动使用模拟入口。打包脚本在 x64 Windows 和 .NET 10 SDK 环境下生成 `artifacts/XiyuDesk-0.26.0-win-x64.zip` 和 `artifacts/XiyuDesk-Market-0.26.0.zip`。首次打包从 Node.js 与 Microsoft 获取固定版本并核对摘要。安装测试支持 `./windows/tests/SetupChecks.ps1 -Package <完整解压目录>`，会在隔离路径演练安装、更新失败、用户文件保留和卸载。
 
 [上游兼容测试](https://github.com/Y-ian-0729/XiyuDesk/actions/workflows/compat.yml) 每周二检查 npm 的 `latest` 和 `alpha` 两个发布通道，也可手动触发。它在 Windows 临时配置中安装同版本的官方 `dsh`、`dsh-base` 和 `dsh-web-app`，验证真实插件的会话读取、上下文追问、审批、停止和队列恢复。只使用本机模拟模型，不访问用户账号。测试环境对临时存储的刷盘做了模拟，结果仅代表运行时接口。上游检查失败不会自动更改用户的 DSH 安装。
 

@@ -349,6 +349,13 @@ export function displayWorkspace(base, { request, busy, notify, changed, modeCha
   return {
     ...base,
     state,
+    readyToLeave: () =>
+      base.readyToLeave?.() &&
+      !unreachable &&
+      !pending &&
+      [...screens.values()].every(
+        (s) => !s.saving && !s.restoring && !s.next && s.lastOK !== false,
+      ),
     whenSaved,
     restorePresets,
     update,

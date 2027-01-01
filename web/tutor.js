@@ -447,26 +447,37 @@ function collectNow(view, initial = false, includeRecent = false) {
   for (const node of view.log.querySelectorAll('.ai8[data-row]'))
     visible.set(Number(node.dataset.row), node)
   view.nodes.clear()
-  const seen = new Set()
+  const seen = new Map()
   const candidates = []
+  const queued = new Set()
+  let pos = 0
   for (const [index, row] of view.rows.entries()) {
+    const included = view.filtered ? view.filtered[pos] === index : visible.has(index)
+    if (included) pos++
     if (!eligible(row)) continue
+    // Index the existing string rather than retaining JSON copies of every
+    // translated or filtered message in a long transcript.
+    const key = row[0] + '/' + row[2]
+    if (seen.get(row[3])?.has(key)) continue
+    if (!seen.has(row[3])) seen.set(row[3], new Set())
+    seen.get(row[3]).add(key)
+    if (!included) continue
     const id = signature(row)
-    if (seen.has(id)) continue
-    seen.add(id)
     const node = visible.get(index)
-    if (!node) continue
-    view.nodes.set(id, node)
     const result = view.results.get(id)
-    if (result) paintResult(view, node, result)
-    else if (includeRecent || (!initial && !view.seen.has(id)))
-      candidates.push({ id, source: row[3], text: '' })
+    if (node) {
+      view.nodes.set(id, node)
+      if (result) paintResult(view, node, result)
+    }
+    if (view.queue.length && view.queue.some((item) => item.id === id)) queued.add(id)
+    if (!result && (includeRecent || (!initial && !view.seen.get(row[3])?.has(key)))) {
+      if (includeRecent && candidates.length === 5) candidates.shift()
+      if (candidates.length < 20) candidates.push({ id, source: row[3], text: '' })
+    }
   }
   view.seen = seen
-  view.queue = view.queue.filter((item) => view.nodes.has(item.id))
-  view.queue.push(
-    ...(includeRecent ? candidates.slice(-5) : candidates).slice(0, 20 - view.queue.length),
-  )
+  view.queue = view.queue.filter((item) => queued.has(item.id))
+  view.queue.push(...candidates.slice(0, 20 - view.queue.length))
   if (view.queue.length) void processQueue(view)
 }
 
@@ -507,13 +518,28 @@ export function paintTranslation(...args) {
     ? activity.measure('translation', paintTranslationNow, args)
     : paintTranslationNow(...args)
 }
-function paintTranslationNow(project, log, rows, notify) {
+function paintTranslationNow(project, log, rows, notify, filtered, moved = false) {
+  // Moving the virtual window never sends old content for translation and
+  // never cancels an in-flight reply that moved off screen.
+  if (moved) {
+    if (current?.log !== log || !current.on) return
+    current.nodes.clear()
+    for (const node of log.querySelectorAll('.ai8[data-row]')) {
+      const row = rows[Number(node.dataset.row)]
+      if (!eligible(row)) continue
+      const id = signature(row)
+      current.nodes.set(id, node)
+      const result = current.results.get(id)
+      if (result) paintResult(current, node, result)
+    }
+    return
+  }
   if (current?.project !== project || (project.synced && !project.detailVersion)) stopTranslation()
   current ??= {
     project,
     on: false,
     queue: [],
-    seen: new Set(),
+    seen: new Map(),
     results: new Map(),
     nodes: new Map(),
     notify,
@@ -521,6 +547,7 @@ function paintTranslationNow(project, log, rows, notify) {
   const view = current
   view.log = log
   view.rows = rows
+  view.filtered = filtered
   const tools = log.closest('.threadCore').querySelector('.convoHead .buttons8')
   let button = tools.querySelector('[data-tutor-translate]')
   if (!button) {

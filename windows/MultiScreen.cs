@@ -193,6 +193,7 @@ internal sealed partial class Workbench
     {
         if (enable)
         {
+            if (overview != null) ActivateWeb(null);
             var info = DesktopLayer.CurrentDisplay(Handle, layer);
             if (info == null)
             {
@@ -329,6 +330,7 @@ internal sealed partial class Workbench
     {
         moving = false;
         base.OnResizeEnd(e);
+        CheckOverviewScreen();
         if (bound != null && layer == null) OwnerWindow.ReconcileScreens();
     }
 

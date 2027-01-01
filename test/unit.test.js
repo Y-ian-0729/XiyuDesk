@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { fixture, archive } from './fixtures.js'
-import { parseSession } from '../web/sessions.js'
+import { eventProjection, parseSession, projectEvents } from '../web/sessions.js'
 import { readExport } from '../web/archive.js'
 import { addFiles, emptyLibrary } from '../web/library.js'
 import { createWorkbench } from '../server/http.js'
@@ -31,6 +31,49 @@ test('short graph keeps older turns in the transcript and does not infer missing
   assert.equal(parsed.events.filter((x) => x[1] === 'me').length, 6)
   assert.equal(parsed.usage, null)
   assert.equal(parsed.events[0][2], -1)
+})
+test('streaming catalog matches full counters without retaining turns or transcript rows', () => {
+  const input = fixture().split('\n').slice(2).map(JSON.parse)
+  const events = Array.from({ length: 10 }, () => input).flat()
+  events.push({ type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+  const catalog = eventProjection(false, 20000, false)
+  for (const row of events) catalog.push(row)
+  const full = projectEvents(events)
+  assert.equal(full.done, 9)
+  assert.equal(full.title, '请列出下周的工作。')
+  assert.deepEqual(
+    full.rounds.map((turn) => turn.number),
+    [7, 8, 9, 10],
+  )
+  assert.deepEqual(catalog.finish(), {
+    ...full,
+    nodes: [],
+    rounds: [],
+    events: [],
+    summary: '尚未收到可展示的助手回复。',
+  })
+  const limited = eventProjection(false, 1, false)
+  limited.push(input[0])
+  assert.throws(() => limited.push(input[1]), /最多显示/)
+})
+test('incremental live projection preserves row identity and graph indices across frame updates', () => {
+  const timeline = eventProjection(true, 5000)
+  const records = []
+  const turn = fixture().split('\n').slice(2).map(JSON.parse)
+  let firstRow
+  for (let i = 1; i <= 12; i++) {
+    for (const event of turn) {
+      timeline.push(event)
+      records.push(event)
+      if (records.length < 2) continue
+      const view = timeline.finish()
+      firstRow ??= view.events[0]
+      assert.equal(view.events[0], firstRow)
+      assert.deepEqual(view, projectEvents(records, true))
+      assert.deepEqual(timeline.finish(), view)
+    }
+  }
+  assert.equal(firstRow[2], -1)
 })
 test('bad headers, truncated logs and unsupported events fail clearly', () => {
   assert.throws(() => parseSession('{}'), /会话头/)

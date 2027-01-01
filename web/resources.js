@@ -343,6 +343,13 @@ export function createResources({
       document.removeEventListener('visibilitychange', sync)
       bridge?.removeEventListener?.('message', onMotion)
     },
+    releaseIdle() {
+      if (!active && !paused) {
+        history.length = 0
+        inspection = lastReading = undefined
+        display?.releaseIdle?.()
+      }
+    },
     setActive(value) {
       active = Boolean(value)
       sync()
@@ -492,7 +499,7 @@ function appRows(snapshot) {
     )
     .map((x) => ({ ...x, count: x.processes.length }))
 }
-function drawLine(values, color) {
+function linePath(values) {
   const peak = Math.max(1, ...values.filter(valid))
   let last = false,
     d = ''
@@ -505,6 +512,10 @@ function drawLine(values, color) {
         (95 - (v / peak) * 84).toFixed(2)
     last = valid(v)
   })
+  return d
+}
+function drawLine(values, color) {
+  const d = linePath(values)
   return (
     '<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 24H1000M0 59H1000M0 95H1000" vector-effect="non-scaling-stroke" stroke="#96b9dc30" stroke-dasharray="4 6" stroke-width="1"/><path d="' +
     d +
@@ -513,29 +524,56 @@ function drawLine(values, color) {
     '" fill="none" stroke-linejoin="round"/></svg>'
   )
 }
-function block(label, number, other = '') {
-  return (
-    '<div class="rm-stat"><small>' +
-    label +
-    '</small><strong>' +
-    number +
-    '</strong><small>' +
-    other +
-    '</small></div>'
+// All user and native names are text nodes. A sample only writes changed
+// values. Keyed nodes survive reordering, including the active row button.
+function setText(el, value) {
+  if (el.textContent !== value) el.textContent = value
+}
+function setAttr(el, key, value) {
+  const text = String(value)
+  if (el.getAttribute(key) !== text) el.setAttribute(key, text)
+}
+function keyed(parent, rows, key, tag, markup, update) {
+  const prior = new Map()
+  for (const node of parent.children) prior.set(node.dataset.id, node)
+  let cursor = parent.firstElementChild
+  for (const row of rows) {
+    const id = String(row[key])
+    let node = prior.get(id)
+    if (node) prior.delete(id)
+    else {
+      node = document.createElement(tag)
+      node.dataset.id = id
+      node.innerHTML = markup
+    }
+    if (node !== cursor) parent.insertBefore(node, cursor)
+    cursor = node.nextElementSibling
+    update(node, row)
+  }
+  for (const stale of prior.values()) stale.remove()
+}
+function updateStats(el, cards) {
+  if (!el.firstElementChild)
+    el.innerHTML =
+      '<div class="rm-stat"><small></small><strong></strong><small></small></div>'.repeat(
+        cards.length,
+      )
+  cards.forEach((values, i) =>
+    values.forEach((value, j) => setText(el.children[i].children[j], value)),
   )
 }
 function deskStats(snapshot) {
   const group = snapshot?.desk
-  return (
-    block('汐屿进程组 CPU', percent(group?.cpu), '按整机归一') +
-    block(
+  return [
+    ['汐屿进程组 CPU', percent(group?.cpu), '按整机归一'],
+    [
       snapshot?.memoryKind === 'workingSet' ? '工作集 · 含共享' : '专用工作集',
       size(group?.memory),
       group ? group.processes.length + ' 个进程' : '暂无宿主读数',
-    ) +
-    block('I/O 读取', rate(group?.read), '进程组总计') +
-    block('I/O 写入', rate(group?.write), '进程组总计')
-  )
+    ],
+    ['I/O 读取', rate(group?.read), '进程组总计'],
+    ['I/O 写入', rate(group?.write), '进程组总计'],
+  ]
 }
 
 function monitor({ root, icon, diagnostics, request, native, activeCard, sample, onMode }) {
@@ -664,8 +702,9 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
       cache: !!remote,
     }
     failed = false
-    if (!dialog?.open && pinned && kind === 1) {
+    if (!dialog?.open && pinned && kind === 1)
       frame.rows = frame.rows.filter((row) => row.id === pinned.id)
+    if (kind === 1) {
       frame.payload = {
         memoryKind: payload.memoryKind,
         unavailable: payload.unavailable,
@@ -676,14 +715,37 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
       // Store bounded snapshots. Detailed process trees are kept only for the
       // newest reading. Never serialize names or activity to storage.
       const prior = history[kind].at(-1)
+      if (prior && kind === 2) {
+        // The replay uses only the ranking values. Release child processes
+        // and per-window measurements immediately after the latest frame.
+        prior.payload = null
+        prior.rows = prior.rows.map(({ id, name, script, calls, cache, speed, bytes }) => ({
+          id,
+          name,
+          script,
+          calls,
+          cache,
+          speed,
+          bytes,
+        }))
+      }
       if (prior && kind === 1) {
         const { memoryKind } = prior.payload
         prior.payload = { memoryKind }
-        for (const row of prior.rows) delete row.processes
         if (prior.rows.length > 20) {
           prior.rows = prior.rows.sort(sorting('cpu', -1)).slice(0, 20)
           prior.capped = true
         }
+        prior.rows = prior.rows.map(({ id, name, cpu, memory, read, write, gpu, count }) => ({
+          id,
+          name,
+          cpu,
+          memory,
+          read,
+          write,
+          gpu,
+          count,
+        }))
       }
       history[kind].push(frame)
       if (history[kind].length > maxSamples) history[kind].shift()
@@ -696,28 +758,38 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
     const active = pinned && history[pinned.tab].at(-1)
     compact.hidden = !pinned
     root.classList.toggle('rs-following', !!pinned)
-    if (!pinned) return
+    if (!pinned) {
+      if (compact.firstChild) compact.replaceChildren()
+      return
+    }
+    if (!compact.firstElementChild)
+      compact.innerHTML = '<div><b></b><button data-release>恢复整机</button></div>'
+    setText(compact.querySelector('div > b'), pinned.name)
     const hit = active?.rows.find((r) => r.id === pinned.id)
+    if (!hit) {
+      if (!compact.querySelector(':scope > small')) {
+        compact.querySelector('section')?.remove()
+        compact.insertAdjacentHTML('beforeend', '<small>当前未运行或暂时不可见</small>')
+      }
+      return
+    }
     const use =
       pinned.tab === 1
         ? ['CPU', '内存', 'I/O 读取', 'I/O 写入']
         : ['脚本耗时', '解压缓存', '正文速率', '累计正文']
-    compact.innerHTML =
-      '<div><b>' +
-      safe(pinned.name) +
-      '</b><button data-release>恢复整机</button></div>' +
-      (hit
-        ? '<section>' +
-          use
-            .map((name) => {
-              const f = fields(pinned.tab).find((f) => f[1] === name)
-              return (
-                '<span><small>' + name + '</small><b>' + safe(displayFor(f, hit)) + '</b></span>'
-              )
-            })
-            .join('') +
-          '</section>'
-        : '<small>当前未运行或暂时不可见</small>')
+    let section = compact.querySelector('section')
+    if (!section) {
+      compact.querySelector(':scope > small')?.remove()
+      section = document.createElement('section')
+      section.innerHTML = '<span><small></small><b></b></span>'.repeat(use.length)
+      compact.append(section)
+    }
+    use.forEach((name, i) => {
+      const field = fields(pinned.tab).find((f) => f[1] === name)
+      const cell = section.children[i]
+      setText(cell.firstElementChild, name)
+      setText(cell.lastElementChild, displayFor(field, hit))
+    })
   }
   compact.onclick = (e) => {
     if (!e.target.closest('[data-release]')) return
@@ -862,140 +934,145 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
         temp(values.diskTemperature) +
         '　·　CPU 封装暂无可靠读数。',
     ]
-    const grid = surfaces
-      .map((f, i) => {
-        const line = history[0].map((frame) => frame.system[f[0]])
-        return (
-          '<button style="--ink:' +
-          f[3] +
-          '" data-axis="' +
-          i +
-          '" aria-pressed="' +
-          (axis === i) +
-          '"><span><i></i>' +
-          f[1] +
-          '</span><div><b>' +
-          displayFor(f, values) +
-          '</b>' +
-          drawLine(line, f[3]) +
-          '</div><small>' +
-          details[i] +
-          '</small></button>'
-        )
-      })
-      .join('')
+    if (!$('.rm-grid')) {
+      $('.rm-content').innerHTML =
+        '<div class="rm-grid">' +
+        surfaces
+          .map(
+            (f, i) =>
+              '<button style="--ink:' +
+              f[3] +
+              '" data-axis="' +
+              i +
+              '"><span><i></i>' +
+              f[1] +
+              '</span><div><b></b>' +
+              drawLine([], f[3]) +
+              '</div><small></small></button>',
+          )
+          .join('') +
+        '</div><section class="rm-graph"><header><b></b><small></small></header>' +
+        drawLine([], surfaces[axis][3]) +
+        '<small></small><p></p></section>'
+    }
     const chosen = surfaces[axis]
-    const trace = history[0].map((entry) => entry.system[chosen[0]])
+    const grid = $('.rm-grid')
+    let trace
+    surfaces.forEach((spec, i) => {
+      const button = grid.children[i]
+      const line = history[0].map((entry) => entry.system[spec[0]])
+      if (axis === i) trace = line
+      setAttr(button, 'aria-pressed', axis === i)
+      setText(button.querySelector('b'), displayFor(spec, values))
+      setText(button.querySelector('small'), details[i])
+      setAttr(button.querySelector('path:last-child'), 'd', linePath(line))
+    })
     const ok = trace.filter(valid)
     const avg = ok.reduce((s, v) => s + v, 0) / ok.length
-    return (
-      '<div class="rm-grid">' +
-      grid +
-      '</div><section class="rm-graph"><header><b>' +
-      chosen[1] +
-      '趋势</b><small>均值 ' +
-      chosen[2](avg) +
-      '　·　峰值 ' +
-      chosen[2](Math.max(...ok)) +
-      '</small></header>' +
-      drawLine(trace, chosen[3]) +
-      '<small>' +
-      (trace.length > 1 ? clock(history[0][0].at) + '　—　' + clock(frame.at) : '等待连续读数') +
-      '</small><p>' +
-      caption[axis] +
-      '</p></section>'
+    setText($('.rm-graph header b'), chosen[1] + '趋势')
+    setText(
+      $('.rm-graph header small'),
+      '均值 ' + chosen[2](avg) + '　·　峰值 ' + chosen[2](Math.max(...ok)),
     )
+    const path = $('.rm-graph path:last-child')
+    setAttr(path, 'd', linePath(trace))
+    setAttr(path, 'stroke', chosen[3])
+    setText(
+      $('.rm-graph > small'),
+      trace.length > 1 ? clock(history[0][0].at) + '　—　' + clock(frame.at) : '等待连续读数',
+    )
+    setText($('.rm-graph p'), caption[axis])
   }
   function detail(row, frame) {
-    if (!row) return '<h3>选择一项查看明细</h3><p>可按名称搜索，或切换到关注列表。</p>'
+    const aside = $('.rm-split aside')
+    if (!row) {
+      if (aside.childElementCount !== 2)
+        aside.innerHTML = '<h3>选择一项查看明细</h3><p>可按名称搜索，或切换到关注列表。</p>'
+      return
+    }
     const isApp = tab === 1
     const following = pinned?.id === row.id && pinned.tab === tab
     const key = sorts[tab][0]
     const spec = fields(tab).find((f) => f[0] === key)
     const series = history[tab].slice(-40).map((f) => f.rows.find((r) => r.id === row.id)?.[key])
-    const buttons =
-      '<div class="rm-actions"><button data-star aria-pressed="' +
-      watched[tab].has(row.id) +
-      '">' +
-      (watched[tab].has(row.id) ? '已关注' : '＋ 关注') +
-      '</button><button data-pin aria-pressed="' +
-      following +
-      '">' +
-      (following ? '恢复整机卡片' : '卡片跟踪') +
-      '</button></div>'
-    const title =
-      '<h3>' +
-      safe(row.name) +
-      '</h3><small>' +
-      safe(
-        isApp
-          ? row.count + ' 个进程' + (row.partial ? ' · 部分读数' : '')
-          : row.state + ' · ' + row.version,
-      ) +
-      '</small>' +
-      buttons +
-      '<div class="rm-trace"><small>' +
-      spec[1] +
-      '　' +
-      displayFor(spec, row) +
-      '</small>' +
-      (series.filter(valid).length >= 2
-        ? drawLine(series, '#78ddcb')
-        : '<small class="rm-warming">等待连续有效读数</small>') +
-      '</div>'
-    if (isApp) {
-      return (
-        title +
-        '<h4>进程明细</h4><div class="rm-processes">' +
-        row.processes
-          .slice()
-          .sort(sorting('cpu', -1))
-          .map(
-            (p) =>
-              '<div><strong>' +
-              safe(p.name) +
-              '</strong><small>PID ' +
-              safe(p.pid) +
-              '　·　CPU ' +
-              percent(p.cpu) +
-              '　·　' +
-              size(p.memory) +
-              '</small><small>读 ' +
-              rate(p.read) +
-              '　写 ' +
-              rate(p.write) +
-              '　GPU ' +
-              percent(p.gpu) +
-              '</small></div>',
-          )
-          .join('') +
-        '</div><p>通用 I/O 包含文件、网络及设备操作，无法单独推算应用网速。' +
-        (row.partial ? ' 部分子进程尚无完整样本。' : '') +
-        '</p>'
-      )
+    if (!aside.querySelector('.rm-actions')) {
+      aside.innerHTML =
+        '<h3></h3><small></small><div class="rm-actions"><button data-star></button><button data-pin></button></div>' +
+        '<div class="rm-trace"><small></small></div><h4></h4>' +
+        (isApp
+          ? '<div class="rm-processes"></div><p></p>'
+          : '<div class="rm-data"></div>' +
+            '<p>脚本耗时为每秒已登记回调的执行时间，扣除嵌套调用。解压缓存只计本机服务已解压的脚本与样式。共享渲染、堆内存等保留在进程组总量中。</p>' +
+            '<p>外网仅计成功的天气、主题社区、讲解和翻译请求正文。按本次服务运行及连续安装期间累计，排除回环、缓存命中和外部应用。</p>')
     }
-    return (
-      title +
-      '<h4>同步脚本 · ' +
-      frame.screens +
-      ' 个窗口</h4>' +
-      (row.views
-        .map(
-          (v) =>
-            '<div class="rm-line"><span>' + safe(v.screen) + '</span><b>' + ms(v.ms) + '</b></div>',
-        )
-        .join('') || '<small>本轮还未观测到已登记的调用。</small>') +
-      [
-        ['解压缓存', size(row.cache)],
-        ['安装文件', size(row.size)],
-        ['外网发送', size(row.sent)],
-        ['外网接收', size(row.received)],
-      ]
-        .map(([k, v]) => '<div class="rm-line"><span>' + k + '</span><b>' + v + '</b></div>')
-        .join('') +
-      '<p>脚本耗时为每秒已登记回调的执行时间，扣除嵌套调用。解压缓存只计本机服务已解压的脚本与样式。共享渲染、堆内存等保留在进程组总量中。</p>' +
-      '<p>外网仅计成功的天气、主题社区、讲解和翻译请求正文。按本次服务运行及连续安装期间累计，排除回环、缓存命中和外部应用。</p>'
+    setText(aside.firstElementChild, row.name)
+    setText(
+      aside.children[1],
+      isApp
+        ? row.count + ' 个进程' + (row.partial ? ' · 部分读数' : '')
+        : row.state + ' · ' + row.version,
     )
+    const star = $('[data-star]'),
+      pin = $('[data-pin]')
+    const watchedNow = watched[tab].has(row.id)
+    setAttr(star, 'aria-pressed', watchedNow)
+    setText(star, watchedNow ? '已关注' : '＋ 关注')
+    setAttr(pin, 'aria-pressed', following)
+    setText(pin, following ? '恢复整机卡片' : '卡片跟踪')
+    const trace = $('.rm-trace')
+    setText(trace.firstElementChild, spec[1] + '　' + displayFor(spec, row))
+    const ready = series.filter(valid).length >= 2
+    const prev = trace.children[1]
+    if (prev?.matches('svg') !== ready) {
+      prev?.remove()
+      trace.insertAdjacentHTML(
+        'beforeend',
+        ready ? drawLine(series, '#78ddcb') : '<small class="rm-warming">等待连续有效读数</small>',
+      )
+    } else if (ready) setAttr(prev.lastElementChild, 'd', linePath(series))
+    if (isApp) {
+      setText(aside.querySelector('h4'), '进程明细')
+      keyed(
+        $('.rm-processes'),
+        row.processes.slice().sort(sorting('cpu', -1)),
+        'pid',
+        'div',
+        '<strong></strong><small></small><small></small>',
+        (node, p) => {
+          setText(node.children[0], p.name)
+          setText(
+            node.children[1],
+            'PID ' + p.pid + '　·　CPU ' + percent(p.cpu) + '　·　' + size(p.memory),
+          )
+          setText(
+            node.children[2],
+            '读 ' + rate(p.read) + '　写 ' + rate(p.write) + '　GPU ' + percent(p.gpu),
+          )
+        },
+      )
+      setText(
+        aside.lastElementChild,
+        '通用 I/O 包含文件、网络及设备操作，无法单独推算应用网速。' +
+          (row.partial ? ' 部分子进程尚无完整样本。' : ''),
+      )
+      return
+    }
+    setText(aside.querySelector('h4'), '同步脚本 · ' + frame.screens + ' 个窗口')
+    const lines = row.views.map((v) => [v.screen, ms(v.ms)])
+    if (!lines.length) lines.push(['本轮还未观测到已登记的调用。', ''])
+    lines.push(
+      ['解压缓存', size(row.cache)],
+      ['安装文件', size(row.size)],
+      ['外网发送', size(row.sent)],
+      ['外网接收', size(row.received)],
+    )
+    const list = $('.rm-data')
+    if (list.childElementCount !== lines.length)
+      list.innerHTML = '<div class="rm-line"><span></span><b></b></div>'.repeat(lines.length)
+    lines.forEach(([k, v], i) => {
+      setText(list.children[i].firstElementChild, k)
+      setText(list.children[i].lastElementChild, v)
+    })
   }
   function refreshList(frame) {
     const isApp = tab === 1
@@ -1017,113 +1094,97 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
     pageIndex = Math.max(0, Math.min(pages - 1, pageIndex))
     const shown = matches.slice(pageIndex * limit, (pageIndex + 1) * limit)
     $('.rm-pages').hidden = pages < 2
-    $('.rm-pages span').textContent = pageIndex + 1 + ' / ' + pages
+    setText($('.rm-pages span'), pageIndex + 1 + ' / ' + pages)
     $('[data-page="-1"]').disabled = pageIndex === 0
     $('[data-page="1"]').disabled = pageIndex === pages - 1
     const focused = matches.find((row) => row.id === selected) || shown[0]
     selected = focused?.id
-    $('.rm-tools b').textContent =
-      (isApp ? '应用' : '已安装') + ' ' + matches.length + ' / ' + rows.length
-    $('[data-watchlist]').setAttribute('aria-pressed', String(filter))
+    setText(
+      $('.rm-tools b'),
+      (isApp ? '应用' : '已安装') + ' ' + matches.length + ' / ' + rows.length,
+    )
+    setAttr($('[data-watchlist]'), 'aria-pressed', filter)
     const payload = frame?.payload
-    $('.rm-stats').innerHTML = isApp
-      ? block(
-          '运行应用',
-          rows.length + ' 个',
-          rows.reduce((a, r) => a + r.count, 0) + ' 个可见进程',
-        ) +
-        block('最高 CPU', percent(Math.max(-1, ...rows.map((r) => r.cpu ?? -1))), '按整机归一') +
-        block(
-          '最高内存',
-          size(Math.max(...rows.map((r) => r.memory ?? -1))),
-          payload?.memoryKind === 'workingSet' ? '工作集 · 含共享' : '专用工作集',
-        ) +
-        block(
-          '关注中',
-          watched[tab].size + ' 个',
-          payload?.unavailable ? '跳过 ' + payload.unavailable + ' 个受限进程' : '当前登录会话',
-        )
-      : deskStats(payload)
+    updateStats(
+      $('.rm-stats'),
+      isApp
+        ? [
+            [
+              '运行应用',
+              rows.length + ' 个',
+              rows.reduce((a, r) => a + r.count, 0) + ' 个可见进程',
+            ],
+            ['最高 CPU', percent(Math.max(-1, ...rows.map((r) => r.cpu ?? -1))), '按整机归一'],
+            [
+              '最高内存',
+              size(Math.max(...rows.map((r) => r.memory ?? -1))),
+              payload?.memoryKind === 'workingSet' ? '工作集 · 含共享' : '专用工作集',
+            ],
+            [
+              '关注中',
+              watched[tab].size + ' 个',
+              payload?.unavailable ? '跳过 ' + payload.unavailable + ' 个受限进程' : '当前登录会话',
+            ],
+          ]
+        : deskStats(payload),
+    )
     const specs = fields(tab)
-    const within = $('.rm-tbl')
-    const oldFocus = within.contains(document.activeElement) ? document.activeElement.dataset : null
-    const headings =
-      '<tr><th>' +
-      (isApp ? '应用' : '组件') +
-      '</th>' +
-      specs
-        .map(
-          ([k, n]) =>
-            '<th><button data-by="' +
-            k +
-            '" aria-pressed="' +
-            (key === k) +
-            '">' +
-            n +
-            (key === k ? (dir < 0 ? ' ↓' : ' ↑') : '') +
-            '</button></th>',
-        )
-        .join('') +
-      '</tr>'
-    if ($('thead').innerHTML !== headings) $('thead').innerHTML = headings
-    const markup = shown
-      .map((row) => {
-        const id = safe(row.id)
-        return (
-          '<tr data-id="' +
-          id +
-          '" class="' +
-          (selected === row.id ? 'chosen' : '') +
-          '"><td><button data-row="' +
-          id +
-          '" title="' +
-          safe(row.name) +
-          '">' +
-          (watched[tab].has(row.id) ? '★ ' : '') +
-          safe(row.name) +
-          '</button><small>' +
-          safe(isApp ? row.count + ' 个进程' + (row.partial ? ' · 部分' : '') : row.state) +
-          '</small></td>' +
-          specs
-            .map(
-              (f) =>
-                '<td class="' + (key === f[0] ? 'hot' : '') + '">' + displayFor(f, row) + '</td>',
-            )
-            .join('') +
-          '</tr>'
-        )
-      })
-      .join('')
-    $('tbody').innerHTML =
-      markup ||
-      '<tr><td colspan="' +
-        (specs.length + 1) +
-        '" class="rm-empty">' +
-        (failed
+    const header = $('thead')
+    if (!header.firstElementChild)
+      header.innerHTML =
+        '<tr><th>' +
+        (isApp ? '应用' : '组件') +
+        '</th>' +
+        specs.map(([field]) => '<th><button data-by="' + field + '"></button></th>').join('') +
+        '</tr>'
+    specs.forEach(([k, n], i) => {
+      const button = header.rows[0].cells[i + 1].firstElementChild
+      setAttr(button, 'aria-pressed', key === k)
+      setText(button, n + (key === k ? (dir < 0 ? ' ↓' : ' ↑') : ''))
+    })
+    const body = $('tbody')
+    const focus = body.contains(document.activeElement) ? document.activeElement : null
+    if (shown.length) {
+      keyed(
+        body,
+        shown,
+        'id',
+        'tr',
+        '<td><button></button><small></small></td>' + '<td></td>'.repeat(specs.length),
+        (tr, row) => {
+          tr.classList.toggle('chosen', selected === row.id)
+          const name = tr.cells[0].firstElementChild
+          setAttr(name, 'data-row', row.id)
+          setAttr(name, 'title', row.name)
+          setText(name, (watched[tab].has(row.id) ? '★ ' : '') + row.name)
+          setText(
+            tr.cells[0].lastElementChild,
+            isApp ? row.count + ' 个进程' + (row.partial ? ' · 部分' : '') : row.state,
+          )
+          specs.forEach((f, i) => {
+            const td = tr.cells[i + 1]
+            td.classList.toggle('hot', key === f[0])
+            setText(td, displayFor(f, row))
+          })
+        },
+      )
+      if (focus?.isConnected && document.activeElement !== focus)
+        focus.focus({ preventScroll: true })
+    } else {
+      if (!body.querySelector('.rm-empty'))
+        body.innerHTML = '<tr><td colspan="' + (specs.length + 1) + '" class="rm-empty"></td></tr>'
+      setText(
+        body.firstElementChild.firstElementChild,
+        failed
           ? '应用采样不可用，请检查 Windows 宿主版本。'
           : !frame
             ? '正在读取…'
             : filter
               ? '暂无符合条件的关注项'
-              : '未找到匹配项') +
-        '</td></tr>'
-    if (oldFocus) {
-      const next = Array.from(within.querySelectorAll('button')).find((el) =>
-        oldFocus.row ? el.dataset.row === oldFocus.row : el.dataset.by === oldFocus.by,
+              : '未找到匹配项',
       )
-      next?.focus({ preventScroll: true })
     }
-    const aside = $('.rm-split aside')
-    const scroll = aside.scrollTop
-    const focusedAction = aside.contains(document.activeElement)
-      ? document.activeElement.dataset
-      : null
-    aside.innerHTML = detail(focused, frame)
-    aside.scrollTop = scroll
-    if (focusedAction)
-      $(focusedAction.pin !== undefined ? '[data-pin]' : '[data-star]')?.focus({
-        preventScroll: true,
-      })
+    detail(focused, frame)
   }
   function playhead() {
     const list = history[latest]
@@ -1184,7 +1245,7 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
     if (!dialog?.open) return
     const frame = history[tab]?.at(-1)
     $('[data-freeze]').disabled = tab === 3
-    $('[data-freeze]').textContent = tab === 3 ? '回放中' : frozen ? '继续' : '暂停'
+    setText($('[data-freeze]'), tab === 3 ? '回放中' : frozen ? '继续' : '暂停')
     $('select').disabled = tab === 3
     const msg =
       tab === 3
@@ -1207,11 +1268,9 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
                         ? '脚本按窗口统计，缓存与网络全局只计一次'
                         : '仅显示可用读数 · 缓存及流量需新版服务'
                       : '— 表示正在采样或硬件暂不支持')
-    $('.rm-foot span').textContent = msg
+    setText($('.rm-foot span'), msg)
     if (tab === 0) {
-      const keep = document.activeElement?.dataset.axis
-      $('.rm-content').innerHTML = overview(frame)
-      if (keep !== undefined) $('[data-axis="' + axis + '"]')?.focus({ preventScroll: true })
+      overview(frame)
     } else if (tab < 3) refreshList(frame)
     else {
       const list = history[latest]
@@ -1316,6 +1375,11 @@ function monitor({ root, icon, diagnostics, request, native, activeCard, sample,
   btn.onclick = show
   return {
     basic: () => !dialog?.open && !pinned,
+    releaseIdle() {
+      if (dialog?.open || pinned) return
+      reading = system = previous = undefined
+      for (const list of history) list.length = 0
+    },
     reading(data) {
       reading = data
     },

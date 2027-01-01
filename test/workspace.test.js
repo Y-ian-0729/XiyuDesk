@@ -243,6 +243,8 @@ test('failed writes do not freeze the UI, and a newer schema remains intact', as
   unavailable.edit({ compact: true })
   assert.equal(unavailable.current().compact, true)
   assert.equal(notices, 2)
+  assert.equal(prefs.readyToLeave(), false)
+  assert.equal(unavailable.readyToLeave(), false)
 })
 test('slow storage keeps last value even with overlapping edits and widget saves', async () => {
   const snapshots = [],
@@ -257,7 +259,9 @@ test('slow storage keeps last value even with overlapping edits and widget saves
     },
     assert.fail,
   )
+  assert.equal(prefs.readyToLeave(), true)
   prefs.edit({ shade: 20 })
+  assert.equal(prefs.readyToLeave(), false)
   prefs.update({ volume: 43 })
   prefs.edit({ shade: 35 })
   assert.equal(snapshots.length, 1)
@@ -266,5 +270,8 @@ test('slow storage keeps last value even with overlapping edits and widget saves
   assert.equal(snapshots.length, 2)
   assert.equal(snapshots[1].profiles[0].shade, 35)
   assert.equal(snapshots[1].volume, 43)
+  assert.equal(prefs.readyToLeave(), false)
   pending.shift()(true)
+  assert.equal(await prefs.whenSaved(), true)
+  assert.equal(prefs.readyToLeave(), true)
 })

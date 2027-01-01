@@ -1,3 +1,4 @@
+import { sampleTasks } from './examples.js'
 // This report is exclusively for the sample workspace. Synced sessions and
 // imported transcripts have their own renderers and never use demo estimates.
 let cover, plotObserver
@@ -63,7 +64,7 @@ function dial(done, max, icon) {
 function nextTask(p, i) {
   if (p.draft) return '继续编辑草稿'
   if (p.rev && i < 2) return i === 0 ? '查看短片预览方案' : '查看素材归档方案'
-  return ['确认第 12 秒的钟声', '确认归档目录结构', '测试多屏切换', '查看选题与大纲'][i]
+  return sampleTasks[i]
 }
 
 export function sampleOverview(

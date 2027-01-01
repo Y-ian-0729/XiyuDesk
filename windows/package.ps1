@@ -80,7 +80,7 @@ try {
         'server/tutor.js', 'server/links.js', 'server/community.js', 'server/weather.js', 'server/media.js', 'server/assets.js', 'server/dsh-client.js', 'server/http.js', 'server/live.js', 'server/plugin.js',
         'server/profile.js', 'server/public-events.js', 'server/start.js', 'server/session-reader.js', 'server/mirror.js',
         'server/component-store.js', 'server/component-traffic.js', 'server/component-files.js', 'server/component-host.js', 'server/component-api.js',
-        'docs/component-market.md', 'docs/resource-monitor.md'
+        'docs/component-market.md', 'docs/resource-monitor.md', 'docs/performance.md'
     )) { $files[$path] = Join-Path $root $path }
     # The component market is distributed separately. Pin only its public key
     # and the optional HTTPS source. Never put signing material in the archive.

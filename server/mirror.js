@@ -4,7 +4,7 @@ import { controlSession, validAction } from './control.js'
 import { fields, safeCode, uuid } from '../bridge/protocol.js'
 import { defaultSessionRoot, findSessions, readSession } from './session-reader.js'
 import { publicEvent, hidden, visible as publicRow } from '../bridge/public-events.js'
-import { projectEvents } from '../web/sessions.js'
+import { eventProjection } from '../web/sessions.js'
 
 const send = (res, status, data) => {
   res.writeHead(status, {
@@ -37,33 +37,44 @@ async function selection(req) {
 
 // Project only public surface events. Physical IDs, workspace directories, runtime
 // context, request headers, streams and private reasoning never enter the response.
-function project(log) {
-  const { header, events, partial } = log
-  if (hidden(header) || ['subagent', 'side'].includes(header.origin) || header.delegationDepth > 0)
-    return null
-  let model =
-    typeof header.model === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(header.model) ? header.model : ''
-  const safe = []
-  for (const row of events) {
+function project(detail) {
+  const parsed = eventProjection(false, 20000, detail)
+  let model = '',
+    content = false
+  function push(row) {
     if (row?.type === 'request/context') {
-      if (!publicRow(row)) continue
+      if (!publicRow(row)) return
       const value = row.data?.model
       if (typeof value === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(value)) model = value
-      continue
+      return
     }
     const item = publicEvent(row)
-    if (item) safe.push(item)
+    if (!item) return
+    if (['user/message', 'assistant/message', 'tool/call'].includes(item.type)) content = true
+    parsed.push(item)
   }
-  if (!safe.some((row) => ['user/message', 'assistant/message', 'tool/call'].includes(row.type)))
-    return null
-  const parsed = projectEvents(safe, false, 20000)
-  const { title, events: visible, summary, nodes, rounds, ...stats } = parsed
-  const waiting = stats.status === '未记录结束'
-  if (waiting) stats.status = '未结束'
-  return {
-    meta: { ...stats, name: title, model, partial, waiting },
-    detail: { events: visible, summary, nodes, rounds },
+  function finish({ header, events, partial }) {
+    if (
+      hidden(header) ||
+      ['subagent', 'side'].includes(header.origin) ||
+      header.delegationDepth > 0
+    )
+      return null
+    // The bridge provides an array. Disk snapshots have fed the same visitor
+    // during parsing, so raw records need not outlive their read chunk.
+    for (const row of events) push(row)
+    if (!content) return null
+    if (!model && typeof header.model === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(header.model))
+      model = header.model
+    const { title, events: visible, summary, nodes, rounds, ...stats } = parsed.finish()
+    const waiting = stats.status === '未记录结束'
+    if (waiting) stats.status = '未结束'
+    return {
+      meta: { ...stats, name: title, model, partial, waiting },
+      detail: { events: visible, summary, nodes, rounds },
+    }
   }
+  return { push, finish }
 }
 
 // Cache the small catalog only. A change to a file replaces its previous
@@ -190,10 +201,11 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
         }
         loaded++
         try {
+          const projection = project(!!selected && previous.get(file.sessionId)?.id === selected)
           const log = file.instance
             ? await bridge.history(file.sessionId, file.instance)
-            : await readSession(root, file)
-          const value = project(log)
+            : await readSession(root, file, projection.push)
+          const value = projection.finish(log)
           if (value && file.instance && log.partial) {
             value.meta.truncated = true
             value.meta.partial = false
@@ -203,7 +215,9 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
           record = {
             source: log.header.id,
             // This stable local bookmark never serves as a selection or control token.
-            bookmark: createHash('sha256').update('xiyu.star.v1\0' + log.header.id).digest('hex'),
+            bookmark: createHash('sha256')
+              .update('xiyu.star.v1\0' + log.header.id)
+              .digest('hex'),
             id,
             stamp: file.stamp,
             instance: file.instance,
@@ -279,7 +293,8 @@ export function sessionMirror({ token, root = defaultSessionRoot(), batch = 16, 
         req.headers['x-xiyu-sessions'] !== token
       )
         return send(res, 403, { code: 'DENIED' })
-      if (req.headers['content-type'] !== 'application/json') return send(res, 415, { code: 'TYPE' })
+      if (req.headers['content-type'] !== 'application/json')
+        return send(res, 415, { code: 'TYPE' })
       const input = await selection(req).catch(() => null)
       if (!input) return send(res, 400, { code: 'INVALID' })
       if (req.url === '/api/sessions/end') {

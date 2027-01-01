@@ -153,7 +153,9 @@ export function routes(
   const weather = !!(enableWeather && desktopToken)
   const csp =
     components || nonce || syncEnabled || media || weather || community || links || tutorKey
-      ? policy.replace("connect-src 'none'", "connect-src 'self'")
+      ? policy
+          .replace("connect-src 'none'", "connect-src 'self'")
+          .replace('media-src blob:', media ? "media-src blob: 'self'" : 'media-src blob:')
       : policy
   const entries = new Map()
   for (const name of names) {
@@ -180,7 +182,7 @@ export function routes(
         (market && desktopToken ? '<meta name="xiyu-market" content="1">' : '') +
         (community ? '<meta name="xiyu-community" content="' + community + '">' : '') +
         (weather ? '<meta name="xiyu-weather" content="1">' : '') +
-        (media ? '<meta name="xiyu-media" content="1">' : '') +
+        (media ? '<meta name="xiyu-media" content="1" data-audio="ranges">' : '') +
         (nonce ? '<meta name="xiyu-live" content="' + nonce + '">' : '') +
         (desktopToken ? '<meta name="xiyu-desktop" content="' + desktopToken + '">' : '')
       buffer = Buffer.from(buffer.toString().replace('<head>', '<head>' + tags))

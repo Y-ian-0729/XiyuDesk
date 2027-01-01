@@ -59,7 +59,7 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
                 "workspace.load" or "widgets.load" or "system.sample" or "market.load" or "packs.load" => Fields(args),
-                "system.apps" or "system.desk" or "system.hardware" => Fields(args),
+                "system.apps" or "system.desk" or "system.hardware" or "surface.ready" => Fields(args),
                 "packs.save" => WindowSettings.PackBytes(args) != null,
                 "studio.load" or "player.list" or "downloads.pick" or "downloads.list" => Fields(args),
                 "display.current" => Fields(args),

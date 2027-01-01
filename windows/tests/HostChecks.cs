@@ -93,6 +93,101 @@ internal static class HostChecks
                 else Reject(() => settings.Read(), "invalid preference");
             }
 
+            var store = Path.Combine(temp.FullName, "new");
+            var s = new WindowSettings(store);
+            var seed = JsonSerializer.Serialize(new {
+                components = new[] { "resources" },
+                projects = Enumerable.Range(0, 4).Select(i => new {
+                    name = $"Project {i}", state = i % 3, done = i, max = 5,
+                    day = 100, days = 200, color = "#123abc", task = "Waiting"
+                })
+            });
+            Check(s.LoadSpeed() == "lean" && !Directory.Exists(store), "lean by default without writes");
+            foreach (var speed in new[] { "studio", "balanced", "smooth", "lean" })
+            {
+                s.SaveSpeed(speed);
+                Check(new WindowSettings(store).LoadSpeed() == speed, "saved performance level");
+            }
+            Reject(() => s.SaveSpeed("unknown"), "unknown speed");
+            var preferencePath = Path.Combine(store, "performance-v1.json");
+            const string invalid = """{"version":1,"mode":"lean","mode":"smooth"}""";
+            File.WriteAllText(preferencePath, invalid);
+            Reject(() => s.LoadSpeed(), "duplicate performance mode");
+            Reject(() => s.SaveSpeed("lean"), "corrupt preference preserved");
+            Check(File.ReadAllText(preferencePath) == invalid, "invalid preference intact");
+            Check(OverviewModel.Open(null, s) == null && OverviewModel.Open("{}", s) == null &&
+                OverviewModel.Open(seed.Replace("resources", "music"),s) == null &&
+                OverviewModel.Open(seed.Replace("#123abc","#12ZZZZ"), s) == null, "reject unsafe overview data");
+            var model = OverviewModel.Open(seed, s)!;
+            Check(model.Edit("week") && model.Edit("bars") && model.Edit("order") &&
+                  model.Edit("star1") && model.IsStar(1), "edit directly in native overview");
+            var again = OverviewModel.Open(seed, s)!;
+            Check(again.Week && again.ByUsage && again.Bars && again.IsStar(1), "restore native selections");
+            Check(again.Edit("star1") && !again.IsStar(1) && !model.Edit("line"), "stale editor cannot overwrite");
+            var v1 = Path.Combine(store, "workspace-v1.json");
+            var a = new DisplayLayouts.Info(new string('a', 64), "A", 1920, 1080, true);
+            var b = new DisplayLayouts.Info(new string('b', 64), "B", 1600, 900, false);
+            var pathA = Path.Combine(store, $"display-{a.Id}-v1.json");
+            var pathB = Path.Combine(store, $"display-{b.Id}-v1.json");
+            const string shared = """{"version":1,"active":0,"profiles":[{"palette":"blue","chart":"bars"}],"minutes":30}""";
+            File.WriteAllText(v1, shared);
+            Check(OverviewModel.Open(seed, s, a with { Id = "DISPLAY1" }) == null, "unstable display rejected");
+            var screenA = OverviewModel.Open(seed, s, a)!;
+            var screenB = OverviewModel.Open(seed, s, b)!;
+            Check(screenA.DisplayId == a.Id && screenB.DisplayId == b.Id && screenA.Palette == "blue" &&
+                screenA.Bars && !screenA.Week && !File.Exists(pathA) && !File.Exists(pathB), "inherit shared look without writing");
+            Check(screenA.Edit("week") && screenA.Edit("line") && screenA.Edit("order") &&
+                !File.Exists(pathB) && File.ReadAllText(v1) == shared, "target display fixed after another is observed");
+            var currentA = File.ReadAllText(pathA);
+            Check(currentA.Contains("[1,0,0,0,0,1,1,1,0,0,0,1,1,1,0]") &&
+                screenA.Edit("star2") && screenA.Week && screenA.ByUsage && !screenA.Bars &&
+                File.ReadAllText(pathA) == currentA && File.ReadAllText(v1).Contains("\"minutes\":30"),
+                "native edits match encodeLook and stars only write the shared file");
+            Check(!screenB.Edit("star3") && screenB.Edit("order"), "external star update blocks only stale shared writes");
+            var restoredA = OverviewModel.Open(seed, new WindowSettings(store), a)!;
+            var restoredB = OverviewModel.Open(seed, new WindowSettings(store), b)!;
+            Check(restoredA.Week && !restoredA.Bars && restoredA.ByUsage && restoredA.Palette == "blue" &&
+                !restoredB.Week && restoredB.Bars && restoredB.ByUsage && restoredA.IsStar(2) && restoredB.IsStar(2),
+                "restart preserves per-screen charts and shared bookmarks");
+            const string first = "[5,0,0,0,0,1,1,1,0,0,0,0,0,1,0]";
+            const string second = "[2,1,20,1,1,0,1,0,0,0,1,1,1,0,2]";
+            const string extra = """{"frames":{"home":{"tasks":[0,0,800,600]}},"forms":{}}""";
+            const string localLook = """{"version":1,"active":0,"profiles":[null,""" + extra +
+                """,null],"looks":[""" + first + "," + second + ",null]}";
+            File.WriteAllText(pathA, localLook);
+            Check(!restoredA.Edit("day") && restoredA.Week && File.ReadAllText(pathA) == localLook,
+                "stale display editor cannot overwrite an external update");
+            var customA = OverviewModel.Open(seed, s, a)!;
+            Check(customA.Palette == "leaf" && customA.Bars && customA.ByUsage && !customA.Week &&
+                customA.Edit("week") && File.ReadAllText(pathA) ==
+                localLook.Replace(first, "[5,0,0,0,0,1,1,1,0,0,0,1,0,1,0]"), "other slots and fields remain intact");
+            foreach (var custom in new[] {
+                localLook.Replace("\"active\":0", "\"active\":1"),
+                localLook.Replace("\"active\":0", "\"switches\":[]"),
+                localLook.Replace("null," + extra, extra + ",null"),
+                localLook.Replace(first, second),
+                localLook.Replace(first, first.Replace("[5", "[6")),
+                localLook.Replace(second, second.Replace("[2", "[99")), "{}" })
+            {
+                File.WriteAllText(pathA, custom);
+                Check(OverviewModel.Open(seed, s, a) == null && File.ReadAllText(pathA) == custom,
+                    "unsupported display content remains untouched");
+            }
+            File.WriteAllText(v1, shared.Replace("\"active\":0", "\"active\":0,\"switches\":[]"));
+            Check(OverviewModel.Open(seed, s) == null && OverviewModel.Open(seed, s, b) == null, "shared switches require web");
+            foreach (var appearance in new[] { """{"palette":"unknown"}""", """{"layout":"projects"}""",
+                """{"dockSize":"small"}""", """{"chart":"future"}""", """{"opening":"flow"}""",
+                """{"frames":{"home":{"tasks":[1,1,10,10]}}}""", """{"cost":false}""" })
+            {
+                File.WriteAllText(v1, """{"version":1,"active":0,"profiles":[""" + appearance + "]}");
+                Check(OverviewModel.Open(seed, s) == null, "custom layout always uses full renderer");
+            }
+            File.WriteAllText(v1, "{}");
+            Check(OverviewModel.Open(seed,s) == null, "damaged document cannot be used as a blank profile");
+            File.Delete(v1);
+            File.WriteAllText(Path.Combine(store,"workspace-v2.json"), "{}");
+            Check(OverviewModel.Open(seed,s) == null, "newer layouts remain in web");
+
             var local = Path.Combine(temp.FullName, "User Profile");
             var root = Path.Combine(local, "Programs", "XiyuDesk");
             var exe = Path.Combine(root, "XiyuDesk.exe");

@@ -526,10 +526,15 @@ export function createWeather({ node, icon, notify, store }) {
       observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     },
-    setActive(value) {
+    releaseIdle() {
+      if (!active && host.firstChild) host.replaceChildren()
+    },
+    setActive(value, preview = false) {
+      if (preview && !active && !host.firstChild) paint()
       if (active === value) return
       active = value
       onVisibility()
+      if (active && !host.firstChild) paint()
       if (!active) {
         view = 'forecast'
         candidate = null
