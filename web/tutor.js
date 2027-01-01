@@ -1,3 +1,4 @@
+import { sheet } from './modules.js'
 import { translatable, unsafeText, tutorSettings, official } from './tutor-text.js'
 import { canSync, sessionKey } from './desktop.js'
 
@@ -241,7 +242,7 @@ export async function openTutor({ text, mode, openCard }) {
     submit.hidden = !!pending
     submit.textContent = history.length ? '发送追问' : '发送并' + mode
     submit.disabled = !!history.length && !question.value.trim()
-    save.hidden = !!pending || !latest
+    save.hidden = !openCard || !!pending || !latest
     if (info.version) find('[data-forget-model]').disabled = !!pending || !!latest || !!current?.on
   }
   question.oninput = refresh
@@ -252,6 +253,7 @@ export async function openTutor({ text, mode, openCard }) {
     }
   }
   save.onclick = () => {
+    if (!openCard) return
     dialog.close()
     openCard({
       question: (latest.question || mode + ' · ' + excerpt).slice(0, 512),
@@ -457,6 +459,12 @@ function collect(view, initial = false, includeRecent = false) {
 }
 
 async function confirmTranslation(view) {
+  try {
+    await sheet('kmp')
+  } catch {
+    return view.notify('无法加载翻译面板，请重试。')
+  }
+  if (view !== current || document.querySelector('dialog[open]')) return
   const { dialog, find, ready } = panel(
     '实时翻译',
     '<strong class="tu-project"></strong>' +

@@ -1,7 +1,8 @@
 import { palettes, presets, slots, shareCode, readCode, shareLimit } from './workspace.js'
 import { installed } from './packs.js'
 let mediaStore
-import { scenePanel } from './scenes.js'
+import { optional } from './modules.js'
+const loadScenePanel = optional(() => import('./scene-panel.js'), 'scenes')
 
 // Photo files live in their own per-profile media slots. They never become
 // part of the JSON preferences or the appearance code. Only the visible slot
@@ -324,7 +325,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         .join('')}</nav>
       <div class="studioPage">${page === 'look' ? look() : page === 'tools' ? options() : page === 'scenes' ? '<div id="scene-settings"></div>' : transfer()}</div>
       <div class="row sb studioEnd"><button id="restoreProfile" class="row">${icon('reset', 17)}重置当前方案</button><button class="btn cta" data-act="close">完成</button></div>`
-    if (!installed('designer')) pane.querySelector('[data-studio-tab=scenes]')?.remove()
+    if (!installed('scenes')) pane.querySelector('[data-studio-tab=scenes]')?.remove()
     if (!installed('market')) pane.querySelector('[data-act=market]')?.remove()
     if (!installed('music')) pane.querySelector('[data-switch=player]')?.remove()
     if (!installed('focus')) {
@@ -333,7 +334,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
       times?.previousElementSibling?.remove()
       times?.remove()
     }
-    if (!installed('desktop')) {
+    if (!installed('dock')) {
       const dock = pane.querySelector('[data-setting=dockSize]')?.parentElement
       dock?.previousElementSibling?.remove()
       dock?.remove()
@@ -345,7 +346,16 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         node.remove()
     }
     if (page === 'look') reflectPhoto()
-    if (page === 'scenes') scenePanel(pane.querySelector('#scene-settings'), prefs, notify)
+    if (page === 'scenes' && installed('scenes')) {
+      const target = pane.querySelector('#scene-settings')
+      loadScenePanel()
+        .then(({ scenePanel }) => {
+          if (target.isConnected) scenePanel(target, prefs, notify)
+        })
+        .catch(() => {
+          if (target.isConnected) target.textContent = '动态布局载入失败，请重新打开设置。'
+        })
+    }
     if (page === 'code') {
       pane.querySelector('#shareOut').value = shareCode(prefs.current())
       pane.querySelector('#undoStyle').disabled = !imports.has(prefs.state.active)

@@ -24,13 +24,15 @@ const clean = (s) => s.trim().normalize('NFKC').toLowerCase()
 const group = (id) =>
   /^(netease|qq|baidu|app\d)$/.test(id)
     ? '软件组件'
-    : id.startsWith('kmp')
-      ? 'KMP 学习 · 哪里不会点哪里'
-      : id.startsWith('moyi')
-        ? '墨忆日记'
-        : id.startsWith('ext')
-          ? '组件扩展'
-          : '日常工具'
+    : id === 'kmpAsk'
+      ? '独立讲解'
+      : id.startsWith('kmp')
+        ? 'KMP 学习 · 哪里不会点哪里'
+        : id.startsWith('moyi')
+          ? '墨忆日记'
+          : id.startsWith('ext')
+            ? '组件扩展'
+            : '日常工具'
 export function createPeek({ container, icon, items, display, placed, layout }) {
   const dialog = document.createElement('dialog')
   dialog.id = 'utility-peek'

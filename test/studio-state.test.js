@@ -173,6 +173,39 @@ test('studio serializes concurrent edits against committed state and recovers af
   assert.equal((await openStudioStore(storage)).state.rules[1].enabled, true)
 })
 
+test('single-feature writes preserve the latest saved settings of the uninstalled editor', async () => {
+  const saved = contents()
+  const db = driver(JSON.stringify(saved))
+  const software = await openStudioStore(db, { rules: false })
+  const automation = await openStudioStore(db, { bindings: false })
+  await automation.change((draft) => {
+    draft.paused = true
+    draft.rules[0].value = '另一窗口'
+    draft.bindings = {}
+  })
+  assert.deepEqual(JSON.parse(db.read()).bindings, saved.bindings)
+  await software.change((draft) => {
+    draft.rules = []
+    draft.paused = false
+    delete draft.bindings.app4
+  })
+  const next = JSON.parse(db.read())
+  assert.equal(next.rules[0].value, '另一窗口')
+  assert.equal(next.paused, true)
+  assert.equal(next.bindings.app4, undefined)
+  await automation.change((draft) => {
+    draft.paused = false
+  })
+  assert.deepEqual(JSON.parse(db.read()).bindings, next.bindings)
+  db.write('{"version":22}')
+  await assert.rejects(
+    software.change((draft) => {
+      delete draft.bindings.app3
+    }),
+  )
+  assert.equal(db.read(), '{"version":22}')
+})
+
 const oldSlots =
   'side focus status dock music usage dial cards header graph summary composer thread index welcome footer search brand clock tools controls weather calendar tasks notes resources countdown ext0 ext1 ext2 ext3 ext4 ext5 moyiWrite moyiMood moyiReview kmpCards kmpReview kmpAsk'.split(
     ' ',

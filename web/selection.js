@@ -4,7 +4,8 @@ import { installed } from './packs.js'
 export function selectionTools({ writeDiary, makeCard, explain }, icon) {
   const diary = installed('moyi')
   const cards = installed('kmp')
-  if (!diary && !cards) return
+  const ask = installed('explain')
+  if (!diary && !cards && !ask) return
   const bar = document.createElement('div')
   bar.className = 'clip-tools'
   bar.setAttribute('role', 'group')
@@ -21,8 +22,8 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
     icon('pen', 16) +
     '写日记</button>'
   if (!diary) bar.querySelector('[data-pick=diary]').remove()
-  if (!cards)
-    for (const key of ['card', 'ask']) bar.querySelector('[data-pick=' + key + ']').remove()
+  if (!cards) bar.querySelector('[data-pick=card]').remove()
+  if (!ask) bar.querySelector('[data-pick=ask]').remove()
   document.body.append(bar)
   const hide = () => (bar.hidden = true)
   const selection = () => {

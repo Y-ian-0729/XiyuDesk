@@ -73,13 +73,29 @@ async function portablePhoto(record) {
     source.close()
   }
 }
-export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, openLibrary }) {
-  modal('主题市场', '<div id="theme-market"></div>')
+export function openMarket({
+  section,
+  prefs,
+  modal,
+  dismiss,
+  notify,
+  apply,
+  icon,
+  esc,
+  openLibrary,
+}) {
+  const themes = hasPack('market'),
+    extensions = hasPack('extensions')
+  if (!themes && !extensions) return
+  const enabledTab = (key) =>
+    key === 'extensions' ? extensions : themes && Object.hasOwn(tabs, key)
+  const importLabel = themes && extensions ? '导入桌面或组件' : themes ? '导入桌面' : '导入组件'
+  modal(themes ? '主题市场' : '组件扩展', '<div id="theme-market"></div>')
   const pane = document.getElementById('theme-market'),
     slot = prefs.state.active
   const $ = (selector) => pane.querySelector(selector)
   const valid = () => pane.isConnected && slot === prefs.state.active
-  let tab = 'featured',
+  let tab = !themes || (extensions && section === 'extensions') ? 'extensions' : 'featured',
     screen = 'grid',
     items = [],
     selected,
@@ -109,12 +125,13 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     [palettes[theme.profile.palette][0], ...highlights(theme)].slice(0, 4).map(chip).join('')
   const top = () => `<div class="market-bar">
    <nav>${Object.entries(tabs)
+     .filter(([key]) => enabledTab(key))
      .map(
        ([key, v]) =>
          `<button data-market="tab-${key}" aria-pressed="${tab === key && screen === 'grid'}">${v}${key === 'local' ? '<sup>' + saved().length + '</sup>' : ''}</button>`,
      )
      .join('')}</nav>
-   <div class="market-actions">${rollback.has(slot) ? action('undo', '撤销套用', 'reset') : ''}${action('import', '导入', 'importLog')}${action('create', '分享桌面', 'send', 'primary')}</div></div>`
+   <div class="market-actions">${themes && rollback.has(slot) ? action('undo', '撤销套用', 'reset') : ''}${action('import', '导入', 'importLog')}${themes ? action('create', '分享桌面', 'send', 'primary') : ''}</div></div>`
   const heading =
     () => `<div class="market-line"><div><strong>${tab === 'extensions' ? '组件扩展' : tab === 'local' ? '我的桌面' : tab === 'community' ? '社区主题' : '精选桌面'}</strong><span>${tab === 'extensions' ? '已安装 ' + Object.keys(installed()).length + ' / 6 · 仅运行内置视图' : tab === 'community' ? '经管理员审核后上架' : tab === 'local' ? '本机收藏与创作' : '一键套用到「' + profiles[slot] + '」，可撤销'}</span></div>
     <div class="market-actions">${tab === 'community' && network ? action('refresh', '刷新', 'reset') : ''}
@@ -138,7 +155,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
       board.innerHTML = `<div class="market-empty">${icon(communityTab ? 'world' : 'layout', 40)}
         <b>${communityTab ? (network ? '连接已配置的主题社区' : '还没有连接主题社区') : query ? '没有匹配的结果' : tab === 'local' ? '收藏喜欢的桌面，或保存自己的设计' : '社区还没有上架的主题'}</b>
         <p>${communityTab ? (network ? '点击后仅获取公开主题，不会上传工作台内容。' : '团队可通过 XIYU_MARKET_URL 连接自建社区。也可以直接导入朋友分享的桌面包。') : query ? '试试搜索「日历」或「专注」。' : '用桌面包或分享码把喜欢的设计带到另一台电脑。'}</p>
-        ${communityTab && network ? action('refresh', '加载社区', 'world', 'primary') : action('import', '导入桌面或组件', 'importLog')}</div>`
+        ${communityTab && network ? action('refresh', '加载社区', 'world', 'primary') : action('import', importLabel, 'importLog')}</div>`
       return
     }
     board.innerHTML = items
@@ -204,10 +221,10 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
      ${network ? action('publish', '投稿到社区', 'world') : ''}<div id="market-review"></div></div></div>`
   }
   function importing() {
-    return `<div class="market-import"><div class="market-drop">${icon('folder', 46)}<h2>导入桌面或组件</h2>
-   <p>支持 .xiyu.json 桌面包和 .widget.json 组件包。导入后先预览，由你决定是否套用或安装。</p>
+    return `<div class="market-import"><div class="market-drop">${icon('folder', 46)}<h2>${importLabel}</h2>
+   <p>支持 ${[themes && '.xiyu.json 桌面', extensions && '.widget.json 组件'].filter(Boolean).join(' 和 ')}。导入后先预览，由你决定是否使用。</p>
    <input type="file" accept=".json,.txt" hidden id="market-file">${action('pick', '选择文件', 'plus', 'primary')}</div>
-   <div class="market-copy"><label>或粘贴分享码<textarea id="market-source" maxlength="2097152" spellcheck="false" placeholder="XIYU-DESK-1 …、XIYU-1 … 或组件 JSON"></textarea></label>${action('decode', '读取并预览', 'arrow2')}</div></div>`
+   <div class="market-copy"><label>或粘贴分享码<textarea id="market-source" maxlength="2097152" spellcheck="false" placeholder="${themes && extensions ? '桌面分享码或组件 JSON' : themes ? '粘贴桌面分享码' : '粘贴组件 JSON'}"></textarea></label>${action('decode', '读取并预览', 'arrow2')}</div></div>`
   }
 
   function dispose() {
@@ -271,7 +288,9 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
   }
   async function read(text) {
     const value = decodePackage(text)
-    if (!value) throw new Error('这份桌面或组件包无效。请核对格式、版本和完整性。')
+    if (!value) throw new Error('这份文件无效。请核对格式、版本和完整性。')
+    if (value.profile && !themes) throw Error('这是桌面主题，请先在组件中心安装「主题市场」。')
+    if (!value.profile && !extensions) throw Error('这是独立扩展，请先在组件中心安装「组件扩展」。')
     if (value.wallpaper) await wallpaper.decode(value.wallpaper)
     if (valid()) preview(value, true)
   }
@@ -297,13 +316,16 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     )
   }
   async function changeTheme(theme, undo = false, fromBar = false) {
+    if (!themes) return
+    if (!undo && !extensions && Object.keys(theme.extensions).length)
+      throw Error('此主题包含第三方组件，请先在组件中心安装「组件扩展」。')
     if (!undo && theme.wallpaper && !hasPack('wallpaper'))
       throw Error('此主题包含自选壁纸，请先在组件中心安装「壁纸与海境」。')
     const proceed = () =>
       fromBar
         ? slot === prefs.state.active && !document.querySelector('#pop').children.length
         : valid()
-    const before = await wallpaper.current(slot)
+    const before = hasPack('wallpaper') ? await wallpaper.current(slot) : null
     const backup = rollback.get(slot)
     if (undo && !backup) return
     const target = undo ? backup : resolveTheme(theme, installed())
@@ -320,7 +342,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     if (!prefs.edit(target.profile)) throw new Error('方案空间不足，请精简常用指令后重试。')
     if (undo) rollback.delete(slot)
     else rollback.set(slot, previous)
-    if (before !== wall) wallpaper.set(slot, wall)
+    if (hasPack('wallpaper') && before !== wall) wallpaper.set(slot, wall)
     apply()
     dismiss()
     document.getElementById('theme-undo')?.remove()
@@ -361,6 +383,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
   }
   async function handle(key, button) {
     if (key.startsWith('tab-')) {
+      if (!enabledTab(key.slice(4))) return
       tab = key.slice(4)
       query = ''
       screen = 'grid'
@@ -388,7 +411,8 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     if (key === 'pick') return $('#market-file').click()
     if (key === 'decode') return read($('#market-source').value)
     if (key === 'create') {
-      photo = await wallpaper.current(slot)
+      if (!themes) return
+      photo = hasPack('wallpaper') ? await wallpaper.current(slot) : null
       sharePhoto = null
       if (valid()) {
         screen = 'create'
@@ -402,6 +426,7 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
       return downloadOrCopy(screen === 'create' ? await draft() : item, key === 'copy')
     if (key === 'apply' || key === 'undo') return changeTheme(item, key === 'undo')
     if (key === 'install') {
+      if (!extensions) return
       const manifest = validateExtension(item)
       if (!manifest) throw new Error('组件校验失败。')
       const target = installSlot(installed(), manifest)

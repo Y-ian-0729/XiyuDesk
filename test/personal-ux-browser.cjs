@@ -84,8 +84,12 @@ async function run() {
     await page.reload()
     for (const s of [
       '#widgets-open',
-      '[data-set=moyi]',
-      '[data-set=kmp]',
+      '[data-toggle=moyiWrite]',
+      '[data-toggle=moyiMood]',
+      '[data-toggle=moyiReview]',
+      '[data-toggle=kmpCards]',
+      '[data-toggle=kmpReview]',
+      '[data-toggle=kmpAsk]',
       '[data-cmd=arrange]',
       '[data-cmd=save]',
     ])

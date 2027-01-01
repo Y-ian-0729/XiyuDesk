@@ -16,7 +16,7 @@ export function personalTools({ nodes, icon, notify, insertDraft, retryCard }) {
       ids: ['moyiWrite', 'moyiMood', 'moyiReview'],
     }
   if (installed('kmp'))
-    groups.kmp = { load: loadKmp, init: 'createKmp', ids: ['kmpCards', 'kmpAsk', 'kmpReview'] }
+    groups.kmp = { load: loadKmp, init: 'createKmp', ids: ['kmpCards', 'kmpReview'] }
   let enabled = () => false,
     editing = false
   function load(kind) {
@@ -33,7 +33,7 @@ export function personalTools({ nodes, icon, notify, insertDraft, retryCard }) {
           notify,
           store,
           insertDraft,
-          writeDiary,
+          writeDiary: installed('moyi') ? writeDiary : undefined,
           makeCard: installed('kmp') ? makeCard : undefined,
           exportText: (type, text) => exportPersonal(personalStorage, type, text, notify),
         })
@@ -58,12 +58,7 @@ export function personalTools({ nodes, icon, notify, insertDraft, retryCard }) {
     const view = await load('kmp')
     if (view && !editing) view.openCard(fields)
   }
-  async function explain(text = '') {
-    if (!requirePack('kmp')) return
-    const view = await load('kmp')
-    if (view && !editing) view.openAsk(text)
-  }
-  const actions = { writeDiary, makeCard, explain }
+  const actions = { writeDiary, makeCard }
   return {
     ...actions,
     async access(kind) {

@@ -31,7 +31,9 @@ async function run() {
     await p.evaluate(async () => {
       const { openWidgetStore } = await import('./widget-store.js')
       const { createPlanner } = await import('./planner.js')
-      const { createNotes, createCountdown } = await import('./desk-tools.js')
+      const { createNotes } = await import('./desk-tools.js')
+      const { createCountdown } = await import('./countdown.js')
+      const { createCalendar } = await import('./calendar.js')
       const { mount } = await import('./shared-cards.js')
       const get = (id) => document.getElementById(id),
         icon = () => '',
@@ -55,7 +57,12 @@ async function run() {
         notify,
       )
       const planner = createPlanner({
-        calendar: get('calendar'),
+        calendar: createCalendar({
+          calendar: get('calendar'),
+          icon,
+          hasTasks: true,
+          publish: (k) => events.push(k),
+        }),
         tasks: get('tasks'),
         icon,
         notify,

@@ -1,3 +1,4 @@
+import { isUtility } from './studio-rules.js'
 import { validDay } from './dates.js'
 
 // The local interpreter returns a reviewable plan. Only installed utility slots
@@ -30,15 +31,6 @@ const aliases = {
 const normalize = (s) => s.normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
 const fail = (message) => {
   throw new Error(message)
-}
-const slot = (id) => typeof id === 'string' && /^(?:app[0-4]|ext[0-5])$/.test(id)
-
-export function isUtility(id, items) {
-  return (
-    typeof id === 'string' &&
-    (Object.hasOwn(aliases, id) ||
-      (slot(id) && Array.isArray(items) && items.some((i) => i?.id === id)))
-  )
 }
 function dictionary(items) {
   const names = new Map()

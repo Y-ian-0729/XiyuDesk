@@ -2,33 +2,67 @@
 // application allowlist. Layout imports cannot change this list.
 export const ids = Object.freeze([
   'sessions',
-  'agenda',
+  'archive',
+  'calendar',
+  'tasks',
+  'notes',
+  'countdown',
   'focus',
   'moyi',
   'kmp',
-  'desktop',
+  'explain',
+  'translation',
+  'apps',
+  'dock',
+  'organizer',
   'music',
   'weather',
   'resources',
   'wallpaper',
   'designer',
+  'scenes',
   'studio',
+  'software',
   'market',
+  'extensions',
 ])
+// Preserve the exact capabilities of an older installation, even when its
+// old and new identifiers are identical. New selections never expand.
+const legacy = new Map(
+  Object.entries({
+    sessions: ['sessions', 'archive'],
+    agenda: ['calendar', 'tasks', 'notes', 'countdown'],
+    focus: ['focus'],
+    moyi: ['moyi'],
+    kmp: ['kmp', 'explain', 'translation'],
+    desktop: ['apps', 'dock', 'organizer'],
+    music: ['music'],
+    weather: ['weather'],
+    resources: ['resources'],
+    wallpaper: ['wallpaper'],
+    designer: ['designer', 'scenes'],
+    studio: ['studio', 'software'],
+    market: ['market', 'extensions'],
+  }),
+)
 export const initial = Object.freeze(['sessions'])
 const key = 'xiyu.packs.v1'
 const owners = new Map(
   Object.entries({
-    agenda: ['tasks', 'notes', 'calendar', 'countdown'],
+    tasks: ['tasks'],
+    notes: ['notes'],
+    calendar: ['calendar'],
+    countdown: ['countdown'],
     focus: ['focus'],
     music: ['music'],
-    desktop: ['dock'],
+    dock: ['dock'],
     weather: ['weather'],
     resources: ['resources'],
     moyi: ['moyiWrite', 'moyiMood', 'moyiReview'],
-    kmp: ['kmpAsk', 'kmpCards', 'kmpReview'],
-    studio: ['netease', 'qq', 'baidu', ...Array.from({ length: 5 }, (_, i) => 'app' + i)],
-    market: Array.from({ length: 6 }, (_, i) => 'ext' + i),
+    explain: ['kmpAsk'],
+    kmp: ['kmpCards', 'kmpReview'],
+    software: ['netease', 'qq', 'baidu', ...Array.from({ length: 5 }, (_, i) => 'app' + i)],
+    extensions: Array.from({ length: 6 }, (_, i) => 'ext' + i),
   }).flatMap(([name, cards]) => cards.map((card) => [card, name])),
 )
 export const ownerOf = (id) => owners.get(id)
@@ -51,15 +85,18 @@ export function parsePacks(text) {
   const data = JSON.parse(text)
   if (
     !data ||
-    data.version !== 1 ||
+    ![1, 2].includes(data.version) ||
     Object.keys(data).length !== 2 ||
     !Array.isArray(data.installed) ||
     data.installed.length > ids.length ||
     new Set(data.installed).size !== data.installed.length ||
-    !data.installed.every((id) => ids.includes(id))
+    !data.installed.every((id) => (data.version === 1 ? legacy.has(id) : ids.includes(id)))
   )
     throw Error('无法识别组件清单，已保留原文件。')
-  return ids.filter((name) => data.installed.includes(name))
+  const choices = new Set(
+    data.version === 1 ? data.installed.flatMap((id) => legacy.get(id)) : data.installed,
+  )
+  return ids.filter((name) => choices.has(name))
 }
 export function localPacks(storage, compat = false) {
   return {
@@ -127,7 +164,7 @@ export async function registry(storage, notify, initialize = true) {
     await read()
     // Remember the initial profile before an empty desktop writes any preferences.
     if (previous === null && initialize) {
-      const value = JSON.stringify({ version: 1, installed: chosen })
+      const value = JSON.stringify({ version: 2, installed: chosen })
       try {
         if ((await storage.write(value, null)) !== true) throw Error()
         previous = value
@@ -170,8 +207,8 @@ export async function registry(storage, notify, initialize = true) {
     async save(list, original = chosen) {
       if (original.join() !== chosen.join()) throw Error(conflict)
       if (locked || busy) throw Error('组件清单暂时只读。')
-      const next = parsePacks(JSON.stringify({ version: 1, installed: list }))
-      const value = JSON.stringify({ version: 1, installed: next })
+      const next = parsePacks(JSON.stringify({ version: 2, installed: list }))
+      const value = JSON.stringify({ version: 2, installed: next })
       if (next.join() === chosen.join()) return
       busy = true
       revision++

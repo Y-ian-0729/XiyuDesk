@@ -112,7 +112,8 @@ async function run() {
     const base = (server) => 'http://127.0.0.1:' + server.address().port + '/'
     const openAsk = async () => {
       await click('#widgets-open')
-      await click('[data-set=kmp]')
+      await click('[data-toggle=kmpCards]')
+      await click('[data-toggle=kmpAsk]')
       await click('[data-cmd=save]')
       await $('#widget-kmpAsk .km-quote').fill(topic)
       await click('#widget-kmpAsk [data-tutor]')

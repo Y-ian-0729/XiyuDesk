@@ -248,6 +248,18 @@
   border-color: var(--pl);
   background: transparent;
 }
+#pack-center article button[data-open] {
+  color: var(--pt);
+  background: #6ee8d00e;
+  border-color: #6ee8d032;
+}
+#pack-center article button[data-open] + button {
+  margin-left: 0;
+}
+#pack-center article button {
+  flex-shrink: 0;
+  padding-inline: 11px;
+}
 #pack-center article button:hover:enabled {
   background: #6ee8d01f;
   border-color: #6ee8d063;

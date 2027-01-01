@@ -20,7 +20,9 @@ export async function openOrganizer({ modal, openLibrary, request, icon, esc, no
   modal('整理桌面', '<div id="organizer"></div>')
   const panel = document.getElementById('organizer')
   const $ = (query) => panel.querySelector(query)
-  const back = `<button class="textbtn" data-org="library">${icon('back', 17)}应用库</button>`
+  const back = !openLibrary
+    ? ''
+    : `<button class="textbtn" data-org="library">${icon('back', 17)}应用库</button>`
   const refresh = `<button class="textbtn" data-org="refresh">${icon('reset', 17)}刷新预览</button>`
   let plan, groups, boxes
   let busy = false
@@ -137,7 +139,8 @@ export async function openOrganizer({ modal, openLibrary, request, icon, esc, no
     try {
       const result = await request(undo ? 'organize.undo' : 'organize.apply', params)
       let report = (undo ? '已还原 ' : '已移动 ') + result.moved + ' 个文件'
-      if (result.skipped) report += '，跳过 ' + result.skipped + ' 个文件。请检查重名、占用或文件变更。'
+      if (result.skipped)
+        report += '，跳过 ' + result.skipped + ' 个文件。请检查重名、占用或文件变更。'
       if (!panel.isConnected) return notify(report)
       await preview(report, result.skipped > 0)
     } catch {
@@ -161,7 +164,7 @@ export async function openOrganizer({ modal, openLibrary, request, icon, esc, no
     e.stopPropagation()
     switch (button.dataset.org) {
       case 'library':
-        openLibrary()
+        openLibrary?.()
         break
       case 'refresh':
         void preview()

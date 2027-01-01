@@ -5,20 +5,28 @@ const { once } = require('node:events')
 const assert = require('node:assert/strict')
 
 const groups = {
-  agenda: ['calendar', 'tasks', 'notes', 'countdown'],
+  calendar: ['calendar'],
+  tasks: ['tasks'],
+  notes: ['notes'],
+  countdown: ['countdown'],
   moyi: ['moyiWrite', 'moyiReview', 'moyiMood'],
-  kmp: ['kmpAsk', 'kmpCards', 'kmpReview'],
+  kmp: ['kmpCards', 'kmpReview'],
+  explain: ['kmpAsk'],
   weather: ['weather'],
   resources: ['resources'],
-  market: ['ext0'],
+  extensions: ['ext0'],
 }
 const views = {
-  agenda: ['notes', '.memo-pad'],
+  calendar: ['calendar', '.plan-cal'],
+  tasks: ['tasks', '.plan-tasks'],
+  notes: ['notes', '.memo-pad'],
+  countdown: ['countdown', '.goal-pad'],
+  explain: ['kmpAsk', '.km-quote'],
   moyi: ['moyiWrite', '.my-panel'],
   kmp: ['kmpCards', '.km-list'],
   weather: ['weather', '.wx'],
   resources: ['resources', '.rs-browser'],
-  market: ['ext0', '.xw-root'],
+  extensions: ['ext0', '.xw-root'],
 }
 
 async function run() {
@@ -33,7 +41,10 @@ async function run() {
       [],
       ...Object.keys(groups).map((id) => [id]),
       ['moyi', 'kmp'],
-      ['moyi', 'agenda'],
+      ['moyi', 'tasks'],
+      ['calendar', 'tasks'],
+      ['notes', 'moyi'],
+      ['explain', 'kmp'],
       Object.keys(groups),
     ]) {
       const p = await browser.newPage({
@@ -59,7 +70,7 @@ async function run() {
       // Keep an existing extension and notes in every profile, including when
       // those packs are absent. Uninstallation must not change either file.
       const data = {
-        'xiyu.packs.v1': JSON.stringify({ version: 1, installed: packs }),
+        'xiyu.packs.v1': JSON.stringify({ version: 2, installed: packs }),
         'xiyu.market.v1': JSON.stringify({
           version: 1,
           themes: [],
@@ -78,17 +89,21 @@ async function run() {
       await visible('#manage-packs')
       await count('#manage-packs', 1)
       await count('#components-open', 1)
-      await count('.clip-tools [data-pick]', Number(has('moyi')) + 2 * Number(has('kmp')))
-      await count('#widget-library [data-kit]', Number(has('agenda')))
-      for (const kind of ['kmp', 'moyi'])
-        await count('#widget-library [data-set=' + kind + ']', Number(has(kind)))
+      await count(
+        '.clip-tools [data-pick]',
+        Number(has('moyi')) + Number(has('kmp')) + Number(has('explain')),
+      )
+      await count('#widget-library [data-kit],#widget-library [data-set]', 0)
       const listed = await p
         .locator('.shelf-entry')
         .evaluateAll((rows) => rows.map((el) => el.dataset.toggle).sort())
       assert.deepEqual(listed, expected)
-      assert(await p.locator('.shelf-kits').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      assert(await p.locator('.shelf-foot').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
       for (const name of [
         'planner',
+        'calendar',
+        'countdown',
+        'explain',
         'desk-tools',
         'widget-store',
         'personal-store',
@@ -113,27 +128,47 @@ async function run() {
           await click('[data-peek=' + id + ']')
           await visible('#widget-' + id + ' ' + selector)
         }
-        await count('[data-memo=diary]', Number(has('agenda') && has('moyi')))
-        await count('[data-memo=card]', Number(has('agenda') && has('kmp')))
-        await count('.plan-import', Number(has('agenda') && has('moyi')))
-        if (has('agenda'))
+        await count('[data-memo=diary]', Number(has('notes') && has('moyi')))
+        await count('[data-memo=task]', Number(has('notes') && has('tasks')))
+        await count('[data-memo=card]', Number(has('notes') && has('kmp')))
+        await count('.plan-import', Number(has('tasks') && has('moyi')))
+        await count('#widget-kmpAsk [data-card]', Number(has('explain') && has('kmp')))
+        await count('.plan-new', Number(has('calendar') && has('tasks')))
+        if (has('notes'))
           assert.equal(await p.locator('#widget-notes textarea').inputValue(), '原有便签')
+        if (has('calendar') && packs.length === 1) {
+          await click('[data-plan-month="1"]')
+          await click('[data-plan-day]:not([data-outside])')
+          await visible('.plan-dates [aria-pressed=true]')
+        }
+        if (has('explain') && !has('kmp')) {
+          await p.fill('.km-quote', '模型独立讲解')
+          await click('#widget-kmpAsk [data-preview]')
+          await visible('.km-dialog[open] [readonly]')
+          await count('.km-dialog [data-lookup]', 0)
+          await click('.km-dialog .km-close')
+        }
         await click('[data-peek-close]')
       }
-      const links = has('kmp') || (has('moyi') && has('agenda'))
-      if (has('kmp') || has('moyi')) {
+      const links = has('moyi') || has('kmp')
+      if (links) {
         await click('#links-open')
-        if (links) {
-          await visible('.library-links[open]')
-          await count('[data-link=moyi]', Number(has('moyi') && has('agenda')))
-          await count('[data-link=kmp]', Number(has('kmp')))
-        } else await visible('#pack-center [data-pack=agenda]')
+        await visible('.library-links[open]')
+        await count('[data-link=moyi]', Number(has('moyi')))
+        await count('[data-link=kmp]', Number(has('kmp')))
+        if (has('moyi') && !has('tasks'))
+          assert.match(await p.locator('.library-links').innerText(), /仅同步墨忆日记/)
       }
       const flags = {
-        'planner.js': has('agenda'),
-        'desk-tools.js': has('agenda'),
-        'planner.css': has('agenda'),
-        'widget-store.js': has('agenda') || has('weather'),
+        'planner.js': has('tasks'),
+        'calendar.js': has('calendar'),
+        'desk-tools.js': has('notes'),
+        'countdown.js': has('countdown'),
+        'explain.js': has('explain'),
+        'ask-prompt.js': has('explain'),
+        'kmp-data.js': has('kmp'),
+        'planner.css': has('tasks') || has('notes') || has('calendar'),
+        'widget-store.js': has('tasks') || has('notes') || has('countdown') || has('weather'),
         'task-import.js': false,
         'moyi.js': has('moyi'),
         'kmp.js': has('kmp'),
@@ -141,9 +176,9 @@ async function run() {
         'personal.js': has('moyi') || has('kmp'),
         'links.js': links,
         'links.css': links,
-        'market-store.js': has('market'),
-        'extension-view.js': has('market'),
-        'extensions.css': has('market'),
+        'market-store.js': has('extensions'),
+        'extension-view.js': has('extensions'),
+        'extensions.css': has('extensions'),
         'weather.js': has('weather'),
         'resources.js': has('resources'),
       }
@@ -155,7 +190,7 @@ async function run() {
       await p.close()
     }
     console.log(
-      'Widget packs passed: 10 profiles, library and quick view, lazy assets, local data preservation and sync eligibility.',
+      'Independent widgets passed: 17 profiles, library and quick view, lazy assets, local data preservation and sync eligibility.',
     )
   } finally {
     await browser.close()

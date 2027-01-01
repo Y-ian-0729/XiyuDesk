@@ -1,11 +1,9 @@
 import { publish } from './work-events.js'
-import { openTutor } from './tutor.js'
 import {
   dayKey,
   duplicate,
   limits,
   makeCard,
-  makePrompt,
   maxFileBytes,
   parseCard,
   queue,
@@ -19,7 +17,7 @@ const $ = (node, selector) => node.querySelector(selector)
 const put = (node, selector, value) => ($(node, selector).textContent = value)
 const text = (s) => (typeof s === 'string' ? s : '')
 
-export function createKmp({ nodes, store, notify, icon, exportText, insertDraft, writeDiary }) {
+export function createKmp({ nodes, store, notify, icon, exportText, writeDiary }) {
   let cards = readDeck(store.get())
   const locked = cards === null
   if (locked) {
@@ -30,7 +28,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     lastRating,
     shortcut,
     confirmClose
-  const { kmpCards: library, kmpReview: review, kmpAsk: ask } = nodes
+  const { kmpCards: library, kmpReview: review } = nodes
   const dialog = document.createElement('dialog')
   dialog.className = 'km-dialog'
   dialog.setAttribute('aria-labelledby', 'km-title')
@@ -255,10 +253,12 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     $(dialog, '.km-paper').focus({ preventScroll: true })
     $(dialog, '[data-edit]').onclick = () => openCard(card, card, readers)
     $(dialog, '[data-review]').onclick = () => quiz([card])
-    $(dialog, '[data-journal]').onclick = () => {
-      close()
-      writeDiary('学习摘记 · ' + card.question + '\n\n' + card.answer)
-    }
+    if (!writeDiary) $(dialog, '[data-journal]').remove()
+    else
+      $(dialog, '[data-journal]').onclick = () => {
+        close()
+        writeDiary('学习摘记 · ' + card.question + '\n\n' + card.answer)
+      }
     const remove = $(dialog, '[data-remove]')
     remove.onclick = async () => {
       if (remove.textContent === '删除') {
@@ -560,94 +560,6 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
     start.onclick = upcoming ? () => quiz(pending.length ? pending : [upcoming]) : choose
   }
 
-  const composer = (expanded) => `
-    <div class="km-modes" role="group" aria-label="提问方式">
-      <button>讲解</button><button>举例</button><button>出题</button>
-    </div>
-    <textarea class="km-quote" aria-label="提问原文" placeholder="粘贴原文，或在项目中选中文字…" rows="4"></textarea>
-    ${expanded ? '<div class="km-lookup"><button data-lookup>查本机卡片</button><small>匹配问题和答案 · 仅供对照</small></div><div class="km-matches" hidden></div><label>提问预览 · 写入后请核对并手动发送<textarea readonly rows="4"></textarea></label>' : ''}
-    <div class="km-actions">
-      <button data-copy aria-label="复制提问" title="复制提问">${icon('copy', 16)}${expanded ? '复制提问' : ''}</button>
-      <button data-card>存为卡片</button><button data-tutor>独立讲解</button><button data-draft class="km-main">写入草稿</button>
-    </div>`
-  function setupAsk(root, excerpt) {
-    const quote = $(root, '.km-quote')
-    const preview = $(root, '[readonly]')
-    let mode = '讲解'
-    quote.value = excerpt
-    const render = () => {
-      if (preview) preview.value = makePrompt(mode, quote.value)
-      for (const action of root.querySelectorAll('.km-actions button'))
-        action.disabled = !quote.value.trim()
-      for (const button of root.querySelectorAll('.km-modes button'))
-        button.setAttribute('aria-pressed', String(button.textContent === mode))
-    }
-    for (const button of root.querySelectorAll('.km-modes button'))
-      button.onclick = () => {
-        mode = button.textContent
-        render()
-      }
-    if (preview) {
-      const matches = $(root, '.km-matches')
-      $(root, '[data-lookup]').onclick = () => {
-        const found = relatedCards(cards, quote.value)
-        matches.replaceChildren()
-        matches.hidden = false
-        if (!found.length) matches.textContent = '没有匹配的卡片，试试只保留几个关键词。'
-        for (const card of found) {
-          const row = document.createElement('details')
-          row.innerHTML = '<summary></summary><div class="km-paper"></div>'
-          put(row, 'summary', card.question)
-          put(row, '.km-paper', card.answer)
-          matches.append(row)
-        }
-      }
-    }
-    quote.oninput = () => {
-      if (preview) $(root, '.km-matches').hidden = true
-      render()
-    }
-    $(root, '[data-copy]').onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(makePrompt(mode, quote.value))
-        report('已复制提问')
-      } catch {
-        if (!preview) openAsk(quote.value, mode)
-        $(dialog, '[readonly]')?.select()
-        report('请手动复制提问预览。')
-      }
-    }
-    $(root, '[data-tutor]').onclick = () => openTutor({ text: quote.value, mode, openCard })
-    $(root, '[data-card]').onclick = () => openCard({ answer: quote.value })
-    $(root, '[data-draft]').onclick = () => {
-      const prompt = makePrompt(mode, quote.value)
-      if (preview) close()
-      if (insertDraft(prompt)) notify('已写入项目草稿，核对后可手动发送。')
-      else if (preview) {
-        openAsk(quote.value, mode)
-        report('无法写入。请检查当前项目和草稿长度，或复制提问。')
-      }
-    }
-    render()
-    return (value) => {
-      mode = value
-      render()
-    }
-  }
-  function openAsk(excerpt, mode = '讲解') {
-    if (busy) return
-    panel('划词讲解', composer(true))
-    setupAsk(dialog, text(excerpt))(mode)
-    $(dialog, '.km-quote').focus()
-  }
-  ask.innerHTML = `<div class="km-body">
-    ${head('spark', '划词讲解', `<button data-preview>预览 ${icon('expand', 15)}</button>`)}
-    ${composer(false)}
-  </div>`
-  setupAsk(ask, '')
-  $(ask, '[data-preview]').onclick = () =>
-    openAsk($(ask, '.km-quote').value, $(ask, '[aria-pressed=true]').textContent)
-
   function refresh() {
     showReview()
     showList()
@@ -665,7 +577,7 @@ export function createKmp({ nodes, store, notify, icon, exportText, insertDraft,
   document.addEventListener('visibilitychange', tick)
   refresh()
   return {
-    openAsk,
+    lookup: (query) => relatedCards(cards, query),
     openCard,
     ready: () => !locked && !busy && !reading && !dialog.open,
     syncRows(list) {

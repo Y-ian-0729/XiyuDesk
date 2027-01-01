@@ -2,9 +2,8 @@ import { sessionOverview } from './live-dashboard.js'
 import { parseSession } from './sessions.js'
 import { readExport } from './archive.js'
 
-export function emptyLibrary() {
-  return { projects: [], content: [], sessions: [] }
-}
+export { emptyLibrary } from './sessions.js'
+export { overviewOrder } from './live-dashboard.js'
 export async function addFiles(library, files, palette) {
   let added = 0
   const errors = []

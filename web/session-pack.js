@@ -1,5 +1,4 @@
-// One entry for DSH projects, offline exports, live chat, sync and controls.
-export * from './library.js'
+// Online sessions and controls. Reading offline exports has a separate entry point.
 export * from './live.js'
 export * from './live-dashboard.js'
 export * from './mirror.js'

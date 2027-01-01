@@ -142,9 +142,15 @@ async function run() {
     await page.keyboard.press('Escape')
     for (const s of [
       '#widgets-open',
-      '[data-set=moyi]',
-      '[data-set=kmp]',
-      '[data-kit]',
+      '[data-toggle=moyiWrite]',
+      '[data-toggle=moyiMood]',
+      '[data-toggle=moyiReview]',
+      '[data-toggle=kmpCards]',
+      '[data-toggle=kmpReview]',
+      '[data-toggle=kmpAsk]',
+      '[data-toggle=calendar]',
+      '[data-toggle=tasks]',
+      '[data-toggle=notes]',
       '[data-cmd=arrange]',
       '[data-cmd=save]',
     ])

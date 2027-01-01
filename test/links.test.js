@@ -25,6 +25,75 @@ const deck = (...cards) => ({ cards })
 const card = { id: id(), question: 'q', answer: 'a', source: 's', due: '', last: '', interval: 0 }
 const task = { id: id(), date, title: '清单', priority: 'medium', done: false }
 
+test('Moyi diary-only sync preserves both task collections and their last shared baseline', async (t) => {
+  const { send, put, get, restart } = await fixture(t)
+  const scope = id()
+  const peer = { version: 1, scope, rev: id(), ack: '', entries: [entry('原文')], tasks: [task] }
+  await put(peer)
+  await send('enable', { scope })
+  assert.deepEqual((await send('probe', { entriesOnly: true })).moyi.counts, [1])
+  const full = await send('plan', { local: book() })
+  assert.deepEqual(full.next.tasks, [task])
+  await send('commit', { token: full.token })
+  const backup = await get('moyi.previous')
+  const remote = { ...task, title: '来源修改' }
+  const another = { ...task, id: id(), title: '新建的待办' }
+  peer.tasks = [remote, another]
+  peer.rev = id()
+  peer.entries = [entry('来源日记')]
+  await put(peer)
+  await assert.rejects(send('plan', { entriesOnly: true, local: full.next }))
+  const diary = await send('plan', { entriesOnly: true, local: { entries: full.next.entries } })
+  assert.deepEqual(diary.next, { entries: peer.entries })
+  assert.deepEqual(await get('moyi.previous'), backup)
+  assert.deepEqual((await get('moyi.diary-previous')).local, { entries: full.next.entries })
+  // Restart after only the journal was persisted. Recovery must not adopt
+  // unobserved remote tasks, including an item unknown to the desktop.
+  await restart()
+  const resumed = await send('plan', { entriesOnly: true, local: diary.next })
+  await send('commit', { token: resumed.token })
+  assert.deepEqual((await get('moyi.state')).base.tasks, [task])
+  const local = { entries: [entry('本地日记')] }
+  const outbound = await send('plan', { entriesOnly: true, local })
+  assert.equal((await send('commit', { token: outbound.token })).pending, true)
+  const desk = await get('moyi.desk')
+  assert.deepEqual(desk.tasks, peer.tasks)
+  assert.deepEqual(desk.entries, local.entries)
+  peer.entries = desk.entries
+  peer.ack = desk.op
+  peer.rev = id()
+  await put(peer)
+  await restart()
+  const both = await send('plan', { local: { ...local, tasks: [{ ...task, title: '本地修改' }] } })
+  assert.equal(both.count, 1)
+  assert.equal(both.details[0].key, 'tasks')
+  const includingTasks = await send('plan', { local: { ...local, tasks: [task] } })
+  assert.deepEqual(includingTasks.next.tasks, peer.tasks)
+  await assert.rejects(send('plan', { entriesOnly: true, local }), /上次待办/)
+})
+
+test('first diary-only connection does not prime a destructive task sync', async (t) => {
+  const { send, put, get, restart } = await fixture(t)
+  const scope = id()
+  const peer = { version: 1, scope, rev: id(), ack: '', entries: [entry('日记')], tasks: [task] }
+  await put(peer)
+  await send('enable', { scope })
+  const plan = await send('plan', {
+    local: { entries: [] },
+    entriesOnly: true,
+    missing: ['entries'],
+  })
+  assert.deepEqual(plan.next, { entries: peer.entries })
+  await send('commit', { token: plan.token })
+  assert.deepEqual((await get('moyi.state')).base.tasks, [])
+  await restart()
+  const merged = await send('plan', {
+    local: { entries: peer.entries, tasks: [] },
+    missing: ['tasks'],
+  })
+  assert.deepEqual(merged.next.tasks, [task])
+})
+
 test('three way merge handles insert, update, delete, delete/edit, protected and duplicate data', () => {
   const a = entry('旧'),
     b = entry('修改'),

@@ -1,4 +1,4 @@
-import { validateRule } from './automation.js'
+import { validateRule } from './studio-rules.js'
 import { localComponent } from './workspace.js'
 
 export const templates = {
@@ -103,7 +103,7 @@ export function cleanStudio(x) {
   return structuredClone(x)
 }
 // Serialize changes and commit the in-memory version only after the host acknowledges it.
-export async function openStudioStore(storage) {
+export async function openStudioStore(storage, { rules = true, bindings = true } = {}) {
   let state = { version: 1, rules: [], paused: false, bindings: {} },
     locked = false
   try {
@@ -119,9 +119,23 @@ export async function openStudioStore(storage) {
   let queue = Promise.resolve()
   function change(edit) {
     const update = queue.then(async () => {
-      if (locked) throw new Error('未能读取联动设置，已保留原文件。请重新打开工作台。')
+      if (locked) throw new Error('未能读取组件设置，已保留原文件。请重新打开工作台。')
       const draft = structuredClone(state)
       edit(draft)
+      // A v1 host keeps both settings in a single document. When only one
+      // editor is installed, never replace the other editor's last saved data
+      // with a stale snapshot from this window.
+      if (!rules || !bindings) {
+        const raw = await storage.read()
+        const saved =
+          raw === null ? { rules: [], paused: false, bindings: {} } : cleanStudio(JSON.parse(raw))
+        if (!saved) throw new Error('组件设置已变化，无法安全保存。请重新加载工作台。')
+        if (!rules) {
+          draft.rules = saved.rules
+          draft.paused = saved.paused
+        }
+        if (!bindings) draft.bindings = saved.bindings
+      }
       const next = cleanStudio(draft)
       if (!next) throw new Error('请检查软件绑定、规则内容和数量上限。')
       const raw = JSON.stringify(next)

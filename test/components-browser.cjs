@@ -172,7 +172,7 @@ async function run() {
     ])
     await p.keyboard.press('Escape')
     await p.click('#widgets-open')
-    await p.click('[data-kit]')
+    await p.click('[data-toggle=notes]')
     await p.click('#components-open')
     await state(false)
     await p.keyboard.press('Escape')

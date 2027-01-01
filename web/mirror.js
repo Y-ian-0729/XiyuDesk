@@ -1,5 +1,5 @@
 import { publish } from './work-events.js'
-import { emptyLibrary } from './library.js'
+import { emptyLibrary } from './sessions.js'
 import { canSync, sessionKey } from './desktop.js'
 import { liveDashboard } from './live-dashboard.js'
 

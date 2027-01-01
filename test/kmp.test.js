@@ -1,11 +1,11 @@
 import test from 'node:test'
+import { makePrompt } from '../web/ask-prompt.js'
 import assert from 'node:assert/strict'
 import {
   dayKey,
   duplicate,
   limits,
   makeCard,
-  makePrompt,
   maxFileBytes,
   parseCard,
   queue,

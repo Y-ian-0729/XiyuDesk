@@ -1,4 +1,5 @@
 import { request } from './desktop.js'
+import { installed } from './packs.js'
 import { native } from './software.js'
 import { templates, appSlots, types, validBinding } from './studio-state.js'
 
@@ -64,7 +65,7 @@ export function appEditor({
       '</div><p class="st-help">' +
       (native
         ? '只在本机保存来源。媒体控制取决于播放器支持，下载目录仅在组件可见时采样。'
-        : '浏览器可排版和试用联动，绑定本机应用、媒体会话和下载目录需要 Windows 客户端。') +
+        : '浏览器可试用布局。连接本机应用、播放器和下载目录需要 Windows 客户端。') +
       '</p>'
     $('[data-new]').onclick = () => edit(next())
     for (const card of body.querySelectorAll('[data-software]')) {
@@ -249,14 +250,24 @@ export function appEditor({
     if (saved)
       $('[data-delete]').onclick = () =>
         run(async () => {
-          if (!window.confirm('从各方案移除这个软件组件及其速览规则？原软件和文件将保留。')) return
+          const linked =
+            installed('studio') &&
+            store.state.rules.some((r) => r.action === 'open' && r.value === id)
+          if (
+            !window.confirm(
+              linked
+                ? '从各方案移除这个软件组件及其速览规则？原软件和文件将保留。'
+                : '从各方案移除这个软件组件？原软件和文件将保留。',
+            )
+          )
+            return
           const profiles = structuredClone(prefs.state.profiles)
           for (const p of profiles) for (const page of Object.values(p.frames)) delete page[id]
           if (!prefs.update({ profiles })) throw new Error('无法更新布局')
           prefs.removeDisplayWidget?.(id)
           await store.change((s) => {
             delete s.bindings[id]
-            s.rules = s.rules.filter((r) => r.action !== 'open' || r.value !== id)
+            if (linked) s.rules = s.rules.filter((r) => r.action !== 'open' || r.value !== id)
           })
           getCanvas().refresh()
           show('apps')

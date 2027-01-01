@@ -35,7 +35,8 @@ async function run() {
         '#desktop{width:730px;height:370px;left:0;top:0;display:flex;align-items:flex-start;gap:17px;padding:16px;background:#080e17}.utility-card{width:320px;height:320px;border-radius:18px;background:#0d1b2a;border:1px solid #fff2;overflow:hidden}#todo{height:296px}',
     })
     await page.evaluate(
-      async (source) => {
+      async ([source, calendarSource]) => {
+        const { createCalendar } = await import(calendarSource)
         const { createPlanner } = await import(source)
         const icon = (id, size = 18) =>
           '<svg width="' +
@@ -72,7 +73,7 @@ async function run() {
             },
           }
           window.planner = createPlanner({
-            calendar,
+            calendar: createCalendar({ calendar, icon, hasTasks: true, writeDiary: () => {} }),
             tasks,
             icon,
             notify: (text) => window.report.push(text),
@@ -87,7 +88,9 @@ async function run() {
         })
         window.mount()
       },
-      'data:text/javascript;base64,' + Buffer.from(content('planner.js')).toString('base64'),
+      ['planner.js', 'calendar.js'].map(
+        (path) => 'data:text/javascript;base64,' + Buffer.from(content(path)).toString('base64'),
+      ),
     )
     const $ = (s) => page.locator(s).first(),
       day = (value) => '[data-plan-day="' + value + '"]',

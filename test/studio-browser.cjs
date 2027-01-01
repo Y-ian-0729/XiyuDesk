@@ -271,6 +271,30 @@ async function run() {
       await show(tab)
       assert.ok(await el('.st-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), tab)
     }
+    // The same mock Windows bridge must work with only the software editor installed.
+    await close()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const rulesBefore = objects('studio').rules
+    await page.evaluate(() =>
+      localStorage.setItem(
+        'xiyu.packs.v1',
+        JSON.stringify({ version: 2, installed: ['software'] }),
+      ),
+    )
+    await page.reload()
+    await $('#widget-qq .sw-bar').waitFor()
+    await $('#widget-baidu .sw-files b').waitFor()
+    await show('apps')
+    assert.equal(await el('[data-pause]').count(), 0)
+    await btn('[data-software=qq] [data-edit]')
+    await el('[name=name]').fill('桌面音乐遥控')
+    await btn('[value=save]')
+    await el('[data-software=qq]').filter({ hasText: '桌面音乐遥控' }).waitFor()
+    assert.deepEqual(objects('studio').rules, rulesBefore)
+    await btn('[data-new]')
+    await btn('[data-scan]')
+    await el('[name=app]').selectOption(id)
+    assert.equal(calls.filter((k) => k === 'apps.launch').length, 1)
     assert.deepEqual(errors, [])
     assert.equal(
       calls.some((m) => m.startsWith('sessions.') || m.startsWith('player.control')),

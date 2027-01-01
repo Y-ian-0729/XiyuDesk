@@ -26,7 +26,12 @@ async function run() {
     const cards = () => page.evaluate(() => JSON.parse(localStorage.getItem('xiyu.kmp.v1')).cards)
     const add = async () => {
       await click('#widgets-open')
-      await click('[data-set="kmp"]')
+      for (const selector of [
+        '[data-toggle=kmpCards]',
+        '[data-toggle=kmpReview]',
+        '[data-toggle=kmpAsk]',
+      ])
+        await click(selector)
       await click('[data-cmd=arrange]')
       assert.equal(await page.locator('.frame.hit').count(), 0)
       await click('[data-cmd=save]')

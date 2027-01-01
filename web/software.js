@@ -1,18 +1,9 @@
 import { request, canSync } from './desktop.js'
-import { types, openStudioStore } from './studio-state.js'
+import { types } from './studio-state.js'
 import { publish } from './work-events.js'
+import { installed } from './packs.js'
 
 export const native = canSync && !!document.querySelector('meta[name="xiyu-studio"]')
-export const loadStudio = () =>
-  openStudioStore({
-    read: () => (native ? request('studio.load') : localStorage.getItem('xiyu.studio.v1')),
-    write(value) {
-      if (native) return request('studio.save', { value })
-      if (canSync) return false
-      localStorage.setItem('xiyu.studio.v1', value)
-      return true
-    },
-  })
 const colors = { netease: '#ff909c', qq: '#67eac2', baidu: '#8eb3ff' }
 const glyph = { player: 'music', downloads: 'folder', port: 'pulse', launcher: 'home' }
 const size = (n) =>
@@ -165,7 +156,7 @@ export function createSoftware({ store, desktop, icon, esc, settings }) {
         const fresh = old ? old.fresh : !!prior && f.modified >= first - 1500 && !f.partial
         const ready =
           fresh && old && !f.partial && old.bytes === f.bytes && old.modified === f.modified
-        if (ready)
+        if (ready && installed('studio'))
           publish('download.new', {
             key: b.folder + ':' + f.modified + ':' + f.name,
             title: f.name,

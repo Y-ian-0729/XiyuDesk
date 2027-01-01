@@ -34,11 +34,11 @@ async function run() {
   const install = async (installed) => {
     await p.evaluate(
       (installed) =>
-        localStorage.setItem('xiyu.packs.v1', JSON.stringify({ version: 1, installed })),
+        localStorage.setItem('xiyu.packs.v1', JSON.stringify({ version: 2, installed })),
       installed,
     )
     await p.reload()
-    await p.waitForSelector('#plot')
+    await p.waitForSelector('#layout-open')
   }
   try {
     await p.addInitScript(
@@ -46,7 +46,7 @@ async function run() {
         if (localStorage.getItem('xiyu.packs.v1')) return
         localStorage.setItem(
           'xiyu.packs.v1',
-          JSON.stringify({ version: 1, installed: ['sessions', 'studio'] }),
+          JSON.stringify({ version: 2, installed: ['sessions', 'studio'] }),
         )
         const main = {
           frames: { home: { usage: [2100, 1200, 4600, 3600], notes } },
@@ -64,11 +64,16 @@ async function run() {
           { id: 'a', enabled: true, trigger: 'download.new', action: 'play' },
           { id: 'b', enabled: true, trigger: 'focus.end', action: 'notify', value: 'wrong' },
           { id: 'c', enabled: true, trigger: 'download.new', action: 'open', value: 'notes' },
-          { id: 'd', enabled: true, trigger: 'download.new', action: 'notify', value: 'test-ok' },
+          { id: 'd', enabled: true, trigger: 'project.done', action: 'notify', value: 'test-ok' },
         ]
         localStorage.setItem(
           'xiyu.studio.v1',
-          JSON.stringify({ version: 1, paused: false, bindings: {}, rules }),
+          JSON.stringify({
+            version: 1,
+            paused: false,
+            bindings: { baidu: { kind: 'downloads', name: '网盘下载' } },
+            rules,
+          }),
         )
       },
       { notes, style },
@@ -112,6 +117,11 @@ async function run() {
     assert.deepEqual(profile.frames.home, { notes })
     assert.deepEqual(profile.forms.home, { notes: style })
     await click('#studio-open')
+    assert.equal(await p.locator('#rule-studio [data-page=apps]').count(), 0)
+    await p.fill('#rule-studio textarea', '添加网易云音乐')
+    await click('[data-parse]')
+    await p.locator('#rule-studio output').filter({ hasText: '尚未安装' }).waitFor()
+    assert.equal(await p.locator('[data-apply]').count(), 0)
     await p.fill('#rule-studio textarea', '添加便签')
     await click('[data-parse]')
     await p.locator('#rule-studio output').filter({ hasText: '尚未安装' }).waitFor()
@@ -129,13 +139,14 @@ async function run() {
       await p
         .locator('#rule-studio [name=trigger] option')
         .evaluateAll((els) => els.map((e) => e.value)),
-      ['daily', 'download.new', 'project.done', 'project.approval'],
+      ['daily', 'project.done', 'project.approval'],
     )
     await click('#rule-studio [data-close]')
     await p.evaluate(async () => {
       const { publish } = await import('./work-events.js')
       publish('download.new', { key: 'fixture' })
       publish('focus.end', { key: 'fixture' })
+      publish('project.done', { key: 'fixture' })
     })
     await p.locator('#notice').filter({ hasText: 'test-ok' }).waitFor()
     await click('#studio-open')
@@ -149,10 +160,13 @@ async function run() {
       'layer-panel.js',
       'multi-geometry.js',
       'music.js',
+      'software.js',
+      'software.css',
+      'studio-apps.js',
       'planner.js',
     ])
       assert.ok(!assets.includes(file), file + ' eagerly loaded')
-    await install(['sessions', 'studio', 'agenda'])
+    await install(['sessions', 'studio', 'notes'])
     await p.waitForSelector('[data-widget=notes][data-material=glass][data-rotated]')
     await click('#studio-open')
     await p.fill('#rule-studio textarea', '便签改成圆角')
@@ -160,7 +174,15 @@ async function run() {
     await p.locator('#rule-studio output').filter({ hasText: '专业设计器' }).waitFor()
     assert.equal(await p.locator('[data-apply]').count(), 0)
     await click('#rule-studio [data-close]')
-    await install(['sessions', 'agenda', 'designer'])
+    // With no software editor installed the automation editor must preserve bindings.
+    const local = () => p.evaluate(() => JSON.parse(localStorage.getItem('xiyu.studio.v1')))
+    const before = await local()
+    await click('#studio-open')
+    await click('#rule-studio [data-pause]')
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('xiyu.studio.v1')).paused)
+    assert.deepEqual((await local()).bindings, before.bindings)
+    await click('#rule-studio [data-close]')
+    await install(['sessions', 'notes', 'designer'])
     await p.waitForSelector('[data-widget=notes][data-material=glass][data-rotated]')
     await click('#layout-open')
     assert.equal(await p.locator('#studio-open').count(), 0)
@@ -176,9 +198,53 @@ async function run() {
       'multi-geometry.js',
     ])
       assert.ok(assets.includes(file), file + ' missing after reinstall')
+    await click('[data-cmd=cancel]')
+    // Automation alone can still create a rule using its local interpreter.
+    assets.length = 0
+    await install(['studio'])
+    await click('#studio-open')
+    await p.fill('#rule-studio textarea', '每天早上八点切换到专注方案')
+    await click('[data-parse]')
+    await click('#rule-studio [data-apply]')
+    await p.waitForSelector('#rule-studio [data-page=rules][aria-pressed=true]')
+    const latest = await local()
+    assert.deepEqual(latest.bindings, before.bindings)
+    assert.equal(latest.rules.at(-1).action, 'preset')
+    assert.equal(latest.rules.at(-1).trigger, 'daily')
+    await click('#rule-studio [data-close]')
+    for (const file of ['software.js', 'studio-apps.js', 'software.css'])
+      assert.ok(!assets.includes(file), file + ' eagerly loaded')
+    // The other installation direction must not boot rule execution or rewrite disabled rules.
+    assets.length = 0
+    await install(['software'])
+    await key('Alt+j')
+    await p.waitForSelector('#rule-studio [data-software=baidu]')
+    assert.equal(
+      await p
+        .locator(
+          '#rule-studio :is([data-page=rules],[data-page=compose],[data-page=history],[data-pause])',
+        )
+        .count(),
+      0,
+    )
+    await click('#rule-studio [data-software=qq] [data-pin]')
+    await p.locator('#rule-studio').waitFor({ state: 'hidden' })
+    if (await p.locator('[data-cmd=save]').isVisible()) await save()
+    await p.waitForSelector('#widget-qq .sw-pad')
+    await p.reload()
+    await p.waitForSelector('#widget-qq .sw-pad')
+    const changed = await local()
+    assert.deepEqual(changed.rules, latest.rules)
+    assert.equal(changed.paused, true)
+    assert.equal(changed.bindings.qq.source, 'qq')
+    for (const file of ['studio.js', 'automation.js', 'automation-language.js'])
+      assert.ok(!assets.includes(file), file + ' eagerly loaded')
+    await click('#widget-qq [data-setup]')
+    await p.waitForSelector('#rule-studio [name=source]')
+    await click('#rule-studio [data-close]')
     assert.deepEqual(errors, [])
     console.log(
-      'Design packs pass. Preserved styles, dormant frames through save/reset, base resizing, linked rules filtered, module isolation and reinstall.',
+      'Design components pass. Preserved styles, dormant frames through save/reset, base resizing, linked rules filtered, module isolation and reinstall.',
     )
   } finally {
     await browser.close()

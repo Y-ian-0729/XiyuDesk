@@ -1,9 +1,7 @@
 import { createAutomation, parseAutomation, validateRule } from './automation.js'
 import { templates, triggers, actions, appSlots } from './studio-state.js'
-import { createSoftware, loadStudio, native } from './software.js'
-import { appEditor } from './studio-apps.js'
 import { subscribeWorkEvents } from './work-events.js'
-import { installed, allowedCard, requirePack } from './packs.js'
+import { installed, allowedCard } from './packs.js'
 import { localDay } from './dates.js'
 import { slots } from './workspace.js'
 
@@ -43,29 +41,29 @@ const examples = [
     'layout',
     '调整布局与外形',
     '左下角放圆角便签，天气放到右上角并放大到 120%',
-    ['designer', 'agenda', 'weather'],
+    ['designer', 'notes', 'weather'],
   ],
-  ['music', '软件小组件', '添加网易云音乐、QQ音乐和百度网盘'],
-  ['list', '安排明天', '加一条明天的高优先级待办“交周报”', ['agenda']],
+  ['music', '软件小组件', '添加网易云音乐、QQ音乐和百度网盘', ['software']],
+  ['list', '安排明天', '加一条明天的高优先级待办“交周报”', ['tasks']],
   ['clock', '专注时听歌', '专注开始时播放本地音乐。专注结束后暂停音乐', ['focus', 'music']],
-  ['model', '项目跟进', '当 DSH 任务完成时添加待办“复核 {标题}”', ['sessions', 'agenda']],
+  ['model', '项目跟进', '当 DSH 任务完成时添加待办“复核 {标题}”', ['sessions', 'tasks']],
   ['calendar', '定时切换', '每天早上八点切换到专注方案'],
-  ['pen', '写完日记', '保存日记后添加便签“{日期} 写完日记”', ['moyi', 'agenda']],
-  ['folder', '下载提醒', '下载完成后提醒我“已下载 {标题}”'],
+  ['pen', '写完日记', '保存日记后添加便签“{日期} 写完日记”', ['moyi', 'notes']],
+  ['folder', '下载提醒', '下载完成后提醒我“已下载 {标题}”', ['software']],
 ]
 // Keep saved rules structurally valid across uninstall/reinstall. Only expose
 // currently available dependencies to the editor and the running engine.
 const triggerPacks = {
-  task: 'agenda',
-  calendar: 'agenda',
+  task: 'tasks',
+  calendar: 'calendar',
   focus: 'focus',
   music: 'music',
   diary: 'moyi',
   card: 'kmp',
-  download: 'studio',
+  download: 'software',
   project: 'sessions',
 }
-const actionPacks = { task: 'agenda', note: 'agenda', play: 'music', pause: 'music' }
+const actionPacks = { task: 'tasks', note: 'notes', play: 'music', pause: 'music' }
 const present = (pack) => !pack || installed(pack)
 const allowedTrigger = (trigger) => present(triggerPacks[trigger.split('.')[0]])
 const allowedAction = (action) => present(actionPacks[action])
@@ -90,47 +88,31 @@ function same(a, b) {
 }
 const substitute = (text, event) =>
   text.replace(/\{(标题|日期)\}/g, (_, key) => (key === '标题' ? event.title : event.date))
-const panels = {
-  compose: ['spark', '一句话创建'],
-  rules: ['exchange', '我的联动'],
-  apps: ['home', '软件组件'],
-  history: ['history', '运行记录'],
-}
-
-export async function createStudio({ icon, esc, notify, desktop, prefs, switchPreset, getCanvas }) {
-  if (!requirePack('studio')) throw new Error('请先安装联动工作室。')
+export function createRules({
+  icon,
+  esc,
+  notify,
+  desktop,
+  prefs,
+  switchPreset,
+  getCanvas,
+  store,
+  dialog,
+  $,
+  body,
+  show,
+  run,
+  message,
+  native,
+  currentPage,
+  ensureBindings,
+  placed,
+}) {
   const samples = examples.filter(([, , , needs = []]) => needs.every(installed))
-  const store = await loadStudio(),
-    history = []
-  let tab,
-    draft = '',
-    busy = false,
+  const history = []
+  let draft = '',
     timer,
     queued = Promise.resolve()
-  const dialog = document.createElement('dialog')
-  dialog.id = 'rule-studio'
-  dialog.setAttribute('aria-labelledby', 'studio-title')
-  dialog.innerHTML =
-    '<aside><h2 id="studio-title">' +
-    icon('spark', 23) +
-    '联动工作室</h2><nav>' +
-    Object.entries(panels)
-      .map(
-        ([key, [glyph, name]]) =>
-          '<button type="button" data-page="' + key + '">' + icon(glyph, 18) + name + '</button>',
-      )
-      .join('') +
-    '</nav><button data-pause></button><small>' +
-    icon('shield', 15) +
-    ' 本机运行 · 不控制 DSH</small></aside><section class="st-page"><header><span></span><button data-close aria-label="关闭联动工作室">' +
-    icon('x', 20) +
-    '</button></header><div class="st-body"></div><output role="status"></output></section>'
-  document.body.append(dialog)
-  const $ = (s) => dialog.querySelector(s),
-    body = $('.st-body')
-  const message = (text) => {
-    $('output').textContent = text
-  }
   const items = () => (getCanvas()?.utilities() || []).filter((item) => allowedCard(item.id))
   const usable = (rule) =>
     allowedRule(rule) && (rule.action !== 'open' || items().some((item) => item.id === rule.value))
@@ -145,17 +127,6 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       : '')
   const detail = (r) =>
     '<span>' + esc(ruleLabel(r)) + '</span>' + icon('arrow', 15) + '<b>' + esc(effect(r)) + '</b>'
-  const software = createSoftware({
-    store,
-    desktop,
-    icon,
-    esc,
-    settings(id) {
-      if (getCanvas().peek.showing) getCanvas().peek.close()
-      open('apps')
-      apps.edit(id)
-    },
-  })
   function log(r, error = '') {
     history.unshift({
       at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
@@ -163,7 +134,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       error,
     })
     if (history.length > 80) history.pop()
-    if (tab === 'history' && dialog.open) records()
+    if (currentPage() === 'history' && dialog.open) records()
   }
   function guarded() {
     return (
@@ -241,69 +212,10 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     const launch = document.getElementById('studio-open')
     if (launch) launch.dataset.active = String(count > 0 && !store.state.paused)
   }
-  async function run(task) {
-    if (busy) return
-    busy = true
-    dialog.setAttribute('aria-busy', 'true')
-    message('')
-    try {
-      await task()
-    } catch (err) {
-      message(err.message || '操作失败，请重试')
-    } finally {
-      busy = false
-      dialog.removeAttribute('aria-busy')
-      schedule()
-    }
-  }
-  function show(page) {
-    tab = page
-    for (const btn of dialog.querySelectorAll('[data-page]'))
-      btn.setAttribute('aria-pressed', String(btn.dataset.page === page))
-    $('.st-page header span').textContent =
-      panels[page][1] +
-      '　/　' +
-      (store.state.paused ? '联动已暂停' : native ? 'Windows 工作台' : '浏览器预览')
-    message(store.locked ? '读取失败，原设置已保留。请重启后再试。' : '')
-    if (page === 'compose') composer()
-    if (page === 'rules') rules()
-    if (page === 'apps') apps.cards()
-    if (page === 'history') records()
-    body.scrollTop = 0
-    schedule()
-  }
-  function open(page = 'compose') {
-    if (
-      dialog.open ||
-      document.querySelector('dialog[open],#pop > *') ||
-      document.body.matches('.watching,.arranging') ||
-      document.querySelector('#desktop.reading')
-    )
-      return
-    show(page)
-    dialog.showModal()
-    if (page === 'compose') $('textarea').focus()
-  }
-  function close() {
-    if (!busy) dialog.close()
-  }
-  dialog.oncancel = (e) => {
-    e.preventDefault()
-    close()
-  }
-  dialog.onkeydown = (e) => e.stopPropagation()
-  $('[data-close]').onclick = close
-  dialog.onclick = (e) => {
-    if (e.target === dialog) close()
-  }
-  $('nav').onclick = (e) => {
-    const page = e.target.closest('[data-page]')?.dataset.page
-    if (page && !busy) show(page)
-  }
   $('[data-pause]').onclick = () =>
     run(async () => {
       await store.change((s) => (s.paused = !s.paused))
-      show(tab)
+      show(currentPage())
       message(
         store.state.paused
           ? '已暂停全部规则。现有任务保持运行。'
@@ -324,16 +236,10 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   async function pin(widgets, rules = []) {
     checkPlan(widgets, rules)
     const canvas = getCanvas()
-    const need = [
-      ...new Set([
-        ...widgets.map((w) => w.id),
-        ...rules.filter((r) => r.action === 'open').map((r) => r.value),
-      ]),
-    ].filter((id) => templates[id] && !store.state.bindings[id])
-    if (need.length)
-      await store.change((s) => {
-        for (const id of need) s.bindings[id] = { ...templates[id] }
-      })
+    await ensureBindings([
+      ...widgets.map((w) => w.id),
+      ...rules.filter((r) => r.action === 'open').map((r) => r.value),
+    ])
     if (widgets.length) {
       if (canvas.editing || document.querySelector('#desktop.reading,#pop > *'))
         throw new Error('请先返回工作台再放置组件。')
@@ -351,28 +257,8 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
           ? '规则已保存，当前全部暂停。'
           : '已保存联动，从下一次符合条件的事件开始运行。',
       )
-    } else {
-      dialog.close()
-      notify(
-        canvas.editing
-          ? '空间有限，请调整重叠位置后保存布局。已确认的内容和规则已保留。'
-          : '已应用到当前页面 · 可在布局编辑中微调',
-      )
-    }
+    } else placed(canvas)
   }
-  const apps = appEditor({
-    store,
-    desktop,
-    icon,
-    esc,
-    body,
-    show,
-    run,
-    message,
-    pin,
-    getCanvas,
-    prefs,
-  })
   // Only an explicit conversion phrase asks the installed-app catalog for a
   // match. The proposal never launches a program, even after confirmation.
   async function interpret(input) {
@@ -388,7 +274,8 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       const key = (s) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
       const lookup = key(phrase[1])
       if (!lookup) throw error
-      if (!native) throw new Error('请在 Windows 版匹配已安装的应用。')
+      if (!installed('software')) throw new Error('软件组件尚未安装，请先到组件中心安装。')
+      if (!native || !desktop?.apps) throw new Error('请在 Windows 版匹配已安装的应用。')
       const matches = (await desktop.apps()).filter((a) => key(a.name) === lookup)
       if (matches.length !== 1)
         throw new Error(
@@ -413,7 +300,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       '<h2>今天想怎样安排桌面？</h2><p>用中文描述' +
       (installed('designer') ? '位置、外形、缩放比例' : '位置、尺寸') +
       '或联动条件。预览后由你确认。</p><div class="st-ask"><textarea aria-label="描述桌面需求" maxlength="1000" placeholder="' +
-      (installed('designer') && installed('agenda')
+      (installed('designer') && installed('tasks') && installed('calendar')
         ? '例如，待办改成宽屏 16:9，日历切换为自适应布局'
         : '例如，每天早上八点切换到专注方案') +
       '"></textarea><div><small>' +
@@ -605,7 +492,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     if ($('[data-first]'))
       $('[data-first]').onclick = () =>
         builder(
-          installed('agenda')
+          installed('calendar')
             ? { trigger: 'daily', at: '08:00', action: 'open', value: 'calendar' }
             : { trigger: 'daily', at: '08:00', action: 'notify', value: '开始工作' },
         )
@@ -759,27 +646,14 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     subscribeWorkEvents((trigger, e) =>
       trigger === 'projects' ? engine.projects(e) : engine.emit(trigger, e),
     )
-    document.addEventListener(
-      'keydown',
-      (e) => {
-        if (
-          !e.isComposing &&
-          !e.repeat &&
-          !e.defaultPrevented &&
-          e.altKey &&
-          !e.shiftKey &&
-          !e.ctrlKey &&
-          !e.metaKey &&
-          e.key.toLowerCase() === 'j' &&
-          !document.querySelector('dialog[open]:not(#rule-studio)')
-        ) {
-          e.preventDefault()
-          if (dialog.open) close()
-          else open()
-        }
-      },
-      true,
-    )
   }
-  return { software, start, open }
+  return {
+    start,
+    schedule,
+    render(page) {
+      if (page === 'compose') composer()
+      else if (page === 'rules') rules()
+      else if (page === 'history') records()
+    },
+  }
 }

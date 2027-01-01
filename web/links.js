@@ -7,8 +7,8 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const fmt = (time) => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
 
 export function connectLibraries({ personal, loadWidgets, planner, icon, notify }) {
-  const paused = installed('moyi') && !installed('agenda')
-  const kinds = ['moyi', 'kmp'].filter((kind) => installed(kind) && !(kind === 'moyi' && paused))
+  const withTasks = installed('tasks')
+  const kinds = ['moyi', 'kmp'].filter(installed)
   const badge = document.getElementById('links-open')
   const panel = document.createElement('dialog')
   panel.className = 'library-links'
@@ -16,7 +16,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
   panel.innerHTML = `<header><div><small>汐屿　/　本机连接</small><h2 id="links-heading">数据同步</h2></div>
     <button class="iconBtn" data-close aria-label="关闭">${icon('x', 21)}</button></header>
     <p>${available ? '首次连接会合并两边已有的记录。此后新增、修改和删除都会同步。' : '请启动 Windows 桌面版，预览页无法访问本机资料。'}</p>
-    ${paused ? '<p>墨忆同步同时包含待办。安装「日程与记录」后即可使用。</p>' : ''}
+    ${installed('moyi') && !withTasks ? '<p>仅同步墨忆日记。两端的待办各自保留。</p>' : ''}
     <div data-streams></div>
     <footer>${icon('exchange', 16)}<span>只在这台电脑上交换数据。关闭面板后继续同步，编辑时暂缓更新。</span></footer>`
   document.body.append(panel)
@@ -29,7 +29,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
     slots[kind] = { meta: {}, last: '' }
     row.dataset.link = kind
     row.innerHTML = `<div class="lk-title"><i>${icon(kind === 'moyi' ? 'pen' : 'doc', 21)}</i>
-      <div><h3>${labels[kind]}</h3><small>${kind === 'moyi' ? '文字日记 · 心情标签 · 待办' : '知识卡片 · 复习进度 · 到期日'}</small></div>
+      <div><h3>${labels[kind]}</h3><small>${kind === 'moyi' ? '文字日记 · 心情标签' + (withTasks ? ' · 待办' : '') : '知识卡片 · 复习进度 · 到期日'}</small></div>
       <strong></strong></div><p></p><details hidden><summary></summary><div></div></details><div class="lk-actions"></div>`
     panel.querySelector('[data-streams]').append(row)
   }
@@ -73,7 +73,9 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
       const origin = (scope || bound)?.slice(0, 8)
       const count =
         counts &&
-        (kind === 'moyi' ? counts[0] + ' 篇日记 · ' + counts[1] + ' 条待办' : counts[0] + ' 张卡片')
+        (kind === 'moyi'
+          ? counts[0] + ' 篇日记' + (withTasks ? ' · ' + counts[1] + ' 条待办' : '')
+          : counts[0] + ' 张卡片')
       if (available) {
         if (!initialized) status = '正在检测'
         if (enabled) add('pause', '暂停')
@@ -120,7 +122,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
           if (s.confirm === 'enable') {
             note =
               '确认将汐屿当前全部' +
-              (kind === 'moyi' ? '日记和待办' : '知识卡') +
+              (kind === 'moyi' ? (withTasks ? '日记和待办' : '日记') : '知识卡') +
               '与 ' +
               s.scope.slice(0, 8) +
               ' 合并？同步副本以明文保存在本机。'
@@ -182,11 +184,11 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
       m = s.meta
     if (!m.enabled || m.mismatch || m.error || !m.scope || m.pending || s.error || s.confirm) return
     const { view, store } = await personal.access(kind)
-    const widgets = kind === 'moyi' ? await loadWidgets() : null
+    const widgets = kind === 'moyi' && withTasks ? await loadWidgets() : null
     const ready = () =>
       view.ready() &&
       store.ready() &&
-      (!widgets || (widgets.ready() && planner()?.ready() !== false))
+      (!widgets || (widgets.ready() && planner()?.ready?.() !== false))
     const stamp = () => [m.scope, m.rev, m.ack, store.revision(), widgets?.revision()].join('/')
     const before = stamp()
     if (!choice && before === s.last) return
@@ -197,7 +199,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
     if (!valid) throw new Error('本机资料已在其他窗口更改，请重新打开汐屿。')
     const local = {},
       missing = []
-    const list = widgets ? 'entries' : 'cards'
+    const list = kind === 'moyi' ? 'entries' : 'cards'
     const saved = store.get()
     if (!saved) missing.push(list)
     local[list] = saved ? saved[list] : []
@@ -207,7 +209,13 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
       if (tasks && tasks.version !== 1) throw new Error('本机待办版本无法读取。')
       local.tasks = tasks ? tasks.items : []
     }
-    const proposal = await send('plan', kind, { local, missing, choice, token: s.conflict?.token })
+    const proposal = await send('plan', kind, {
+      local,
+      missing,
+      choice,
+      token: s.conflict?.token,
+      entriesOnly: kind === 'moyi' && !withTasks,
+    })
     if (!ready() || before !== stamp() || proposal.retry) return
     const prior = s.conflict
     s.conflict = null
@@ -262,7 +270,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
           if (action !== 'retry') await send(action, kind, { scope: s.scope })
         }
       }
-      const data = await send('probe', undefined, { kinds })
+      const data = await send('probe', undefined, { kinds, entriesOnly: !withTasks })
       initialized = true
       failed = false
       for (const name of kinds) {

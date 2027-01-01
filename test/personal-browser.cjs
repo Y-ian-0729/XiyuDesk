@@ -77,7 +77,19 @@ async function run() {
       assert.equal(await $('.shelf-find input').inputValue(), '哪里不会1')
       await $('.shelf-find input').fill('墨忆')
       assert.equal(await page.locator('.shelf-entry').count(), 3)
-      for (const s of ['[data-set=moyi]', '[data-set=kmp]', '[data-kit]', '[data-cmd=arrange]'])
+      await $('.shelf-find input').fill('')
+      for (const s of [
+        '[data-toggle=moyiWrite]',
+        '[data-toggle=moyiMood]',
+        '[data-toggle=moyiReview]',
+        '[data-toggle=kmpCards]',
+        '[data-toggle=kmpReview]',
+        '[data-toggle=kmpAsk]',
+        '[data-toggle=calendar]',
+        '[data-toggle=tasks]',
+        '[data-toggle=notes]',
+        '[data-cmd=arrange]',
+      ])
         await click(s)
       assert.equal(await page.locator('.frame.hit').count(), 0)
       await click('[data-cmd=save]')
@@ -150,7 +162,16 @@ async function run() {
     for (let i = 0; i < 2; i++)
       await test({ personal: true, desktopToken: ticket }, async ({ page, $, click }) => {
         assert.equal(Object.keys(libraries).length, i * 2)
-        for (const s of ['#widgets-open', '[data-set=moyi]', '[data-set=kmp]', '[data-cmd=save]'])
+        for (const s of [
+          '#widgets-open',
+          '[data-toggle=moyiWrite]',
+          '[data-toggle=moyiMood]',
+          '[data-toggle=moyiReview]',
+          '[data-toggle=kmpCards]',
+          '[data-toggle=kmpReview]',
+          '[data-toggle=kmpAsk]',
+          '[data-cmd=save]',
+        ])
           await click(s)
         if (!i) {
           await click('#widget-moyiWrite [data-my=new]')

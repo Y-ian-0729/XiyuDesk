@@ -199,40 +199,54 @@ internal sealed class WindowSettings(string directory)
 
     // This list describes only optional, bundled functionality. Cross-screen
     // workbenches remain controlled by their existing native confirmation.
-    private static bool ValidPacks(byte[] bytes)
+    private static readonly HashSet<string> PackIdsV1 = new(StringComparer.Ordinal)
+    {
+        "sessions", "agenda", "focus", "moyi", "kmp", "desktop", "music", "weather",
+        "resources", "wallpaper", "designer", "studio", "market"
+    };
+    private static readonly HashSet<string> PackIdsV2 = new(StringComparer.Ordinal)
+    {
+        "sessions", "archive", "calendar", "tasks", "notes", "countdown", "focus", "moyi", "kmp",
+        "explain", "translation", "apps", "dock", "organizer", "music", "weather", "resources",
+        "wallpaper", "designer", "scenes", "studio", "software", "market", "extensions"
+    };
+
+    // Preserve v1 byte-for-byte for reads and the optimistic write check. The
+    // page expands old bundles in memory and writes v2 only on a user edit.
+    private static bool ValidPacks(byte[] bytes) => ValidPacks(bytes, writing: false);
+
+    private static bool ValidPacks(byte[] bytes, bool writing)
     {
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 2 });
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 2 ||
             !root.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number ||
-            !v.TryGetInt32(out var number) || number != 1 ||
-            !root.TryGetProperty("installed", out var ids) || ids.ValueKind != JsonValueKind.Array ||
-            ids.GetArrayLength() > 13) return false;
+            !v.TryGetInt32(out var number) || number is not (1 or 2) || (writing && number != 2) ||
+            !root.TryGetProperty("installed", out var ids) || ids.ValueKind != JsonValueKind.Array) return false;
+        var allowed = number == 1 ? PackIdsV1 : PackIdsV2;
+        if (ids.GetArrayLength() > allowed.Count) return false;
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (var item in ids.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String) return false;
-            var id = item.GetString();
-            if (id is not ("designer" or "studio" or "market" or "desktop" or "music" or "focus" or
-                "wallpaper" or "agenda" or "moyi" or "kmp" or "weather" or "resources" or "sessions") ||
-                !seen.Add(id)) return false;
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } id ||
+                !allowed.Contains(id) || !seen.Add(id)) return false;
         }
         return true;
     }
 
     internal static byte[]? PackBytes(JsonElement args)
     {
-        static byte[]? Read(JsonElement value)
+        static byte[]? Read(JsonElement value, bool writing)
         {
             if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= PackLimit } text ||
                 Utf8.GetByteCount(text) > PackLimit) return null;
             var bytes = Utf8.GetBytes(text);
-            return ValidPacks(bytes) ? bytes : null;
+            return ValidPacks(bytes, writing) ? bytes : null;
         }
         if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != 2 ||
             !args.TryGetProperty("value", out var next) || !args.TryGetProperty("previous", out var prior) ||
-            (prior.ValueKind != JsonValueKind.Null && Read(prior) == null)) return null;
-        return Read(next);
+            (prior.ValueKind != JsonValueKind.Null && Read(prior, writing: false) == null)) return null;
+        return Read(next, writing: true);
     }
 
     private bool HasPriorSettings()

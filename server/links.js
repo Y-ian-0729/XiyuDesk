@@ -96,6 +96,10 @@ function recover(kind, state, base, local) {
   if (!stage) return base
   const result = {}
   for (const key of lists(kind)) {
+    if (key === 'tasks' && stage.entriesOnly) {
+      result.tasks = base?.tasks ?? []
+      continue
+    }
     const print = fingerprint(local[key])
     if (print === stage.after[key]) result[key] = stage.incoming[key]
     else if (print === stage.before[key]) result[key] = base?.[key] ?? []
@@ -249,6 +253,7 @@ function channel(root, kind) {
       await drop('desk')
       await drop('state')
       await drop('previous')
+      await drop('diary-previous')
       plan = null
       return {}
     }
@@ -283,8 +288,9 @@ function channel(root, kind) {
     if (action === 'probe') {
       if (peer?.blocked) meta.error = '来源暂停了同步，请在原应用检查数据或容量。'
       else if (peer && !mismatch) {
-        meta.counts = lists(kind).map((k) => peer[k].length)
-        meta.protected = lists(kind).reduce((n, k) => n + (peer[guards[k]]?.length ?? 0), 0)
+        const visible = kind === 'moyi' && req.entriesOnly === true ? ['entries'] : lists(kind)
+        meta.counts = visible.map((k) => peer[k].length)
+        meta.protected = visible.reduce((n, k) => n + (peer[guards[k]]?.length ?? 0), 0)
       }
       return meta
     }
@@ -298,13 +304,27 @@ function channel(root, kind) {
     if (pending) return { retry: true }
     const acknowledged = desk && desk.op === peer.ack
     if (action === 'plan') {
-      const { local, choice } = req
+      // The Moyi wire format always contains both collections. In diary-only
+      // mode, carry the peer's current tasks through without projecting them
+      // into the desktop, and freeze the last *shared* task baseline.
+      const entriesOnly = kind === 'moyi' && req.entriesOnly === true
+      if (entriesOnly) {
+        ensure(req.local && !Object.hasOwn(req.local, 'tasks'))
+        ensure(
+          !state.stage || state.stage.entriesOnly,
+          '上次待办同步尚未完成。请先恢复待办组件完成同步。',
+        )
+      }
+      const { choice } = req
       const original = acknowledged ? documentFor(kind, desk) : state.base
+      if (acknowledged && state.entriesOnly) original.tasks = state.base?.tasks ?? []
+      const local = entriesOnly ? { ...req.local, tasks: original?.tasks ?? [] } : req.local
       const base = recover(kind, state, original, local)
       if (choice)
         ensure(
           ['both', 'local', 'remote'].includes(choice) &&
             plan?.conflict &&
+            plan.entriesOnly === entriesOnly &&
             plan.token === req.token &&
             plan.peer === peer &&
             plan.state === state &&
@@ -316,7 +336,7 @@ function channel(root, kind) {
         kind,
         base,
         local,
-        peer,
+        entriesOnly ? { ...peer, tasks: local.tasks, protectedTasks: [] } : peer,
         choice,
         state.stage?.masked ?? state.masked,
       )
@@ -327,7 +347,7 @@ function channel(root, kind) {
           '本机数据文件缺失，已停止同步。请恢复数据，或解除关联后重新合并。',
         )
       if (result.conflicts) {
-        plan = { token, state, peer, local, conflict: true }
+        plan = { token, state, peer, local, entriesOnly, conflict: true }
         return {
           token,
           count: result.conflicts.length,
@@ -336,8 +356,10 @@ function channel(root, kind) {
         }
       }
       const { next, target, incoming, masked } = result
+      if (entriesOnly) masked.tasks = state.masked?.tasks ?? []
       const changed = !same(local, next)
       const send = !equalDoc(kind, target, incoming)
+      if (entriesOnly) target.tasks = peer.tasks
       if (
         !changed &&
         !send &&
@@ -357,12 +379,21 @@ function channel(root, kind) {
           before[key] = fingerprint(local[key])
           after[key] = fingerprint(next[key])
         }
-        await write('previous', { version: 1, scope, local: documentFor(kind, local, incoming) })
-        await write('state', { ...state, base, stage: { incoming, masked, before, after } })
+        const backup = entriesOnly ? { entries: local.entries } : documentFor(kind, local, incoming)
+        await write(entriesOnly ? 'diary-previous' : 'previous', {
+          version: 1,
+          scope,
+          local: backup,
+        })
+        await write('state', {
+          ...state,
+          base,
+          stage: { incoming, masked, before, after, entriesOnly },
+        })
         state = await read('state')
       }
-      plan = { token, peer, state, desk, target, incoming, masked, send }
-      return { token, next: changed ? next : null }
+      plan = { token, peer, state, desk, target, incoming, masked, send, entriesOnly }
+      return { token, next: changed ? (entriesOnly ? { entries: next.entries } : next) : null }
     }
     ensure(action === 'commit' && plan && !plan.conflict && req.token === plan.token)
     const current = plan
@@ -375,6 +406,7 @@ function channel(root, kind) {
       version: 1,
       scope,
       enabled: true,
+      entriesOnly: current.entriesOnly,
       base: current.incoming,
       masked: current.masked,
       last: Date.now(),

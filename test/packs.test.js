@@ -13,7 +13,8 @@ import {
 } from '../web/packs.js'
 
 const key = 'xiyu.packs.v1'
-const encode = (...installed) => JSON.stringify({ version: 1, installed })
+const encode = (...installed) => JSON.stringify({ version: 2, installed })
+const legacy = (...installed) => JSON.stringify({ version: 1, installed })
 
 function memory(value = null, legacy = false) {
   return {
@@ -46,18 +47,29 @@ function local(entries = []) {
 test('pack manifest has an explicit allowlist, canonical order and no cross-screen switch', () => {
   const bundled = [
     'sessions',
-    'agenda',
+    'archive',
+    'calendar',
+    'tasks',
+    'notes',
+    'countdown',
     'focus',
     'moyi',
     'kmp',
-    'desktop',
+    'explain',
+    'translation',
+    'apps',
+    'dock',
+    'organizer',
     'music',
     'weather',
     'resources',
     'wallpaper',
     'designer',
+    'scenes',
     'studio',
+    'software',
     'market',
+    'extensions',
   ]
   assert.deepEqual(ids, bundled)
   assert.deepEqual(initial, ['sessions'])
@@ -75,7 +87,7 @@ test('pack manifest has an explicit allowlist, canonical order and no cross-scre
     '{}',
     '{"version":1}',
     '{"installed":[]}',
-    '{"version":2,"installed":[]}',
+    '{"version":3,"installed":[]}',
     '{"version":"1","installed":[]}',
     '{"version":1,"installed":{}}',
     '{"version":1,"installed":[],"__proto__":{}}',
@@ -98,10 +110,90 @@ test('pack manifest has an explicit allowlist, canonical order and no cross-scre
     assert.throws(() => parsePacks(invalid), invalid)
 })
 
+test('v1 expansion preserves exactly the old bundles, while v2 keeps individual choices independent', () => {
+  const mappings = {
+    sessions: ['sessions', 'archive'],
+    agenda: ['calendar', 'tasks', 'notes', 'countdown'],
+    focus: ['focus'],
+    moyi: ['moyi'],
+    kmp: ['kmp', 'explain', 'translation'],
+    desktop: ['apps', 'dock', 'organizer'],
+    music: ['music'],
+    weather: ['weather'],
+    resources: ['resources'],
+    wallpaper: ['wallpaper'],
+    designer: ['designer', 'scenes'],
+    studio: ['studio', 'software'],
+    market: ['market', 'extensions'],
+  }
+  for (const [id, children] of Object.entries(mappings)) {
+    assert.deepEqual(parsePacks(legacy(id)), children, id)
+    assert.throws(() => parsePacks(legacy(id, id)))
+  }
+  assert.deepEqual(parsePacks(legacy()), [])
+  assert.deepEqual(parsePacks(legacy(...Object.keys(mappings).reverse())), ids)
+  for (const id of ids) {
+    assert.deepEqual(parsePacks(encode(id)), [id])
+    if (!Object.hasOwn(mappings, id)) assert.throws(() => parsePacks(legacy(id)), id)
+  }
+  for (const retired of ['agenda', 'desktop']) assert.throws(() => parsePacks(encode(retired)))
+  assert.throws(() => parsePacks(legacy('crossScreen')))
+  assert.throws(() => parsePacks(legacy('agenda', 'calendar')))
+})
+
+test('v1 is expanded in memory and upgraded with its exact original text only on explicit changes', async () => {
+  const previous = ' \n' + legacy('desktop', 'sessions', 'agenda') + '\r\n'
+  const store = memory(previous)
+  const ui = await registry(store, assert.fail)
+  assert.deepEqual(ui.selected, [
+    'sessions',
+    'archive',
+    'calendar',
+    'tasks',
+    'notes',
+    'countdown',
+    'apps',
+    'dock',
+    'organizer',
+  ])
+  assert.equal(ui.pending, false)
+  await ui.save([...ui.selected].reverse())
+  assert.equal(store.writes.length, 0)
+  assert.equal(store.value, previous)
+  await ui.save(['dock', 'notes', 'sessions'])
+  const next = encode('sessions', 'notes', 'dock')
+  assert.deepEqual(store.writes, [{ next, previous }])
+  assert.equal(ui.pending, true)
+  const restarted = await registry(store, assert.fail)
+  assert.deepEqual(restarted.selected, ['sessions', 'notes', 'dock'])
+  assert.equal(installed('archive'), false)
+  assert.equal(allowedCard('tasks'), false)
+  assert.equal(allowedCard('notes'), true)
+  assert.equal(allowedCard('dock'), true)
+  assert.equal(installed('apps'), false)
+  assert.equal(installed('organizer'), false)
+})
+
+test('a v1 client cannot overwrite another window’s v2 choices', async () => {
+  const store = memory(legacy('market'))
+  const ui = await registry(store, assert.fail)
+  const original = ui.selected
+  assert.deepEqual(original, ['market', 'extensions'])
+  store.value = encode('extensions')
+  await assert.rejects(ui.save(['market'], original))
+  assert.equal(store.value, encode('extensions'))
+  await ui.refresh()
+  assert.deepEqual(ui.selected, ['extensions'])
+  await assert.rejects(ui.save([], original))
+  assert.equal(store.value, encode('extensions'))
+})
+
 test('JS refuses ambiguous duplicate fields and oversized manifests like the Windows host', () => {
   assert.deepEqual(parsePacks(encode().padEnd(4096)), [])
   for (const text of [
     '{"version":2,"version":1,"installed":[]}',
+    '{"version":1,"version":2,"installed":[]}',
+    '{"version":2,"installed":["agenda"],"installed":[]}',
     '{"version":1,"installed":["crossScreen"],"installed":[]}',
     '{"version":1,"installed":[],"inst\\u0061lled":["music"]}',
     encode('focus').padEnd(4097),
@@ -146,7 +238,7 @@ test('uninstall survives restart, leaves user documents intact and does not unlo
   await before.save([])
   assert.equal(before.pending, true)
   assert.deepEqual(before.selected, [])
-  assert.equal(installed('agenda'), true)
+  assert.equal(installed('notes'), true)
   assert.equal(data.getItem('xiyu.widgets.v1'), 'prior notes')
   assert.equal(data.getItem('xiyu.workspace.v2'), 'saved geometry')
   const after = await registry(localPacks(data), assert.fail)
@@ -155,9 +247,9 @@ test('uninstall survives restart, leaves user documents intact and does not unlo
   assert.ok(ids.every((name) => !installed(name)))
   assert.equal(allowedCard('notes'), false)
   assert.equal(allowedCard('usage'), true)
-  await after.save(['music', 'agenda'])
+  await after.save(['music', 'notes'])
   const next = await registry(localPacks(data), assert.fail)
-  assert.deepEqual(next.selected, ['agenda', 'music'])
+  assert.deepEqual(next.selected, ['notes', 'music'])
   assert.equal(allowedCard('notes'), true)
   assert.equal(allowedCard('music'), true)
   assert.equal(allowedCard('dock'), false)
@@ -165,16 +257,20 @@ test('uninstall survives restart, leaves user documents intact and does not unlo
 
 test('each optional card follows its owning pack, including application and extension slots', async () => {
   const groups = {
-    agenda: ['calendar', 'tasks', 'notes', 'countdown'],
+    calendar: ['calendar'],
+    tasks: ['tasks'],
+    notes: ['notes'],
+    countdown: ['countdown'],
     focus: ['focus'],
-    desktop: ['dock'],
+    dock: ['dock'],
     music: ['music'],
     weather: ['weather'],
     resources: ['resources'],
     moyi: ['moyiWrite', 'moyiMood', 'moyiReview'],
-    kmp: ['kmpAsk', 'kmpCards', 'kmpReview'],
-    studio: ['netease', 'qq', 'baidu', 'app0', 'app1', 'app2', 'app3', 'app4'],
-    market: ['ext0', 'ext1', 'ext2', 'ext3', 'ext4', 'ext5'],
+    explain: ['kmpAsk'],
+    kmp: ['kmpCards', 'kmpReview'],
+    software: ['netease', 'qq', 'baidu', 'app0', 'app1', 'app2', 'app3', 'app4'],
+    extensions: ['ext0', 'ext1', 'ext2', 'ext3', 'ext4', 'ext5'],
   }
   for (const chosen of Object.keys(groups)) {
     await registry(memory(encode(chosen)), assert.fail)
@@ -195,8 +291,10 @@ test('malformed storage replies and corrupt documents lock editing and never tri
     { value: null, legacy: 1 },
     { value: [], legacy: false },
     { value: '{', legacy: true },
-    { value: '{"version":2,"installed":[]}', legacy: true },
+    { value: '{"version":3,"installed":[]}', legacy: true },
     { value: encode('crossScreen'), legacy: false },
+    { value: encode('agenda'), legacy: false },
+    { value: legacy('calendar'), legacy: true },
     { value: encode('music', 'music'), legacy: false },
     new Error('read blocked'),
   ]) {
@@ -273,8 +371,8 @@ test('storage rejection leaves the previous selection intact and releases the sa
     assert.equal(ui.pending, false)
     assert.deepEqual(ui.selected, ['focus'])
     store.write = write
-    await ui.save(['agenda'])
-    assert.equal(store.value, encode('agenda'))
+    await ui.save(['notes'])
+    assert.equal(store.value, encode('notes'))
     assert.equal(ui.pending, true)
   }
 })
@@ -291,7 +389,7 @@ test('a second save cannot overwrite an unacknowledged first write', async () =>
     await waiting
     return write(...args)
   }
-  const first = ui.save(['agenda'])
+  const first = ui.save(['notes'])
   try {
     await assert.rejects(ui.save(['designer']))
     assert.deepEqual(ui.selected, ['focus'])
@@ -299,7 +397,7 @@ test('a second save cannot overwrite an unacknowledged first write', async () =>
     resume()
   }
   await first
-  assert.equal(store.value, encode('agenda'))
+  assert.equal(store.value, encode('notes'))
   assert.equal(store.writes.length, 1)
 })
 
@@ -379,7 +477,7 @@ test('browser storage checks exact legacy keys and compares before replacing a s
   }
   const winners = await Promise.all([
     packs.write(encode('music'), null),
-    packs.write(encode('agenda'), null),
+    packs.write(encode('notes'), null),
   ])
   assert.equal(winners.filter(Boolean).length, 1)
   const value = packs.read().value
@@ -401,12 +499,12 @@ test('a rejected stale refresh cannot lock out an already loaded newer snapshot'
   const slow = ui.refresh()
   await nextTurn()
   store.read = read
-  store.value = encode('agenda')
+  store.value = encode('notes')
   await ui.refresh()
   fail(Error('older attempt failed'))
   await slow
   assert.equal(ui.locked, false)
-  assert.deepEqual(ui.selected, ['agenda'])
+  assert.deepEqual(ui.selected, ['notes'])
   await ui.save(['music'])
   assert.equal(store.value, encode('music'))
 })

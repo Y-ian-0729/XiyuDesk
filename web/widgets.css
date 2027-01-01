@@ -730,28 +730,6 @@ body.catalog-open #board-help .key-tip {
 .shelf-items .shelf-entry small {
   white-space: normal;
 }
-.shelf-kits {
-  display: flex;
-  gap: 8px;
-}
-#widget-library .shelf-foot .shelf-kits button {
-  justify-content: center;
-  padding: 8px 4px;
-  gap: 6px;
-}
-#widget-library .shelf-foot .shelf-kits button:first-child {
-  color: #ffce9f;
-  background: #ffbe760e;
-  border-color: #ffca8d33;
-}
-#widget-library .shelf-foot .shelf-kits button:last-child {
-  color: #aec7ff;
-  background: #91bcff0e;
-  border-color: #aec7ff33;
-}
-#widget-library .shelf-foot .shelf-kits button:hover:enabled {
-  background: #a3bdeb26;
-}
 #widget-library .shelf-items {
   flex: 1;
 }

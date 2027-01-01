@@ -73,6 +73,7 @@ async function run() {
     assert.equal(await $('.memo-task input').inputValue(), '整理拍摄清单和路线图')
     await $('.memo-task select').selectOption('high')
     await click('.memo-task button[type=submit]')
+    await $('.memo-task').waitFor({ state: 'hidden' })
     assert.equal((await saved()).tasks.items[0].priority, 'high')
     assert.equal(await $(memo).inputValue(), first)
     await click('[data-memo=task]')

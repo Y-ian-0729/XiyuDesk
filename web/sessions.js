@@ -9,6 +9,9 @@ const record = (item) => item !== null && typeof item === 'object' && !Array.isA
 const sensitive =
   /password|passwd|passphrase|token|apikey|authorization|authkey|credential|privatekey|cookie|secret|accesskey|^auth$|^pwd$/i
 
+export function emptyLibrary() {
+  return { projects: [], content: [], sessions: [] }
+}
 function importedArguments(value) {
   const redacted = '[已隐藏]'
   const shorten = (text, limit) => (text.length > limit ? text.slice(0, limit) + '…[已截断]' : text)

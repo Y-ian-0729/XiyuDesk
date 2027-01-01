@@ -30,7 +30,12 @@ async function main() {
       save = dialog + ' [type=submit]'
     await p.goto(base)
     await click('#widgets-open')
-    await click('[data-set=moyi]')
+    for (const selector of [
+      '[data-toggle=moyiWrite]',
+      '[data-toggle=moyiMood]',
+      '[data-toggle=moyiReview]',
+    ])
+      await click(selector)
     await click('[data-cmd=save]')
     await click(write + '[data-mood=happy]')
     assert.equal(await $(dialog + ' [data-mood=happy]').getAttribute('aria-pressed'), 'true')

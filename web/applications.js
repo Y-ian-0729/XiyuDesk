@@ -1,6 +1,5 @@
 import { request, canSync as host } from './desktop.js'
 import { installed } from './packs.js'
-import { openOrganizer } from './organize.js'
 // Custom glyphs keep a common inset across native and built-in apps.
 function appGlyph(key) {
   const shapes = {
@@ -160,7 +159,13 @@ const tools = {
   8: ['音乐', 'music', '#ff87a4', '#d73369'],
 }
 const available = (id) =>
-  id === '8' ? installed('music') : id === '2' ? installed('sessions') : true
+  id === '8'
+    ? installed('music')
+    : id === '2'
+      ? installed('archive')
+      : id === '7'
+        ? installed('organizer')
+        : true
 const defaults = Object.keys(tools)
 const categories = [
   '办公学习',
@@ -177,7 +182,20 @@ const storage = 'xiyu.dock.v1'
 const isWindowsId = (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)
 const limit = 13
 
-export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw, onTool }) {
+export function createDesktop({
+  modal,
+  notify,
+  dismiss,
+  icon,
+  mark,
+  esc,
+  redraw,
+  onTool,
+  organize,
+}) {
+  const dock = installed('dock'),
+    library = installed('apps')
+  const heading = library ? '应用库' : '管理 Dock'
   let order = defaults.slice(),
     magnify = 2,
     groups = {},
@@ -189,14 +207,16 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
     view = null,
     loading = false
   const foot = document.getElementById('foot')
-  const stopLens = dockLens(foot, () => magnify)
+  const stopLens = dock ? dockLens(foot, () => magnify) : null
   const builtin = defaults
     .slice(1)
     .filter(available)
     .map((id) => ({ id, name: tools[id][0], category: standard }))
   const title = (id) =>
-    tools[id]?.[0] ?? catalog.get(id)?.name ?? (scanned ? '应用不可用' : '正在载入')
-  const group = (item) => groups[item.id] ?? item.category
+    id === '0'
+      ? heading
+      : (tools[id]?.[0] ?? catalog.get(id)?.name ?? (scanned ? '应用不可用' : '正在载入'))
+  const group = (item) => (library && groups[item.id]) || item.category
   const icons = new Map(),
     waiting = new Set()
   let jobs = 0
@@ -290,7 +310,7 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
       .finally(() => {
         scan = null
         loading = false
-        if (order.some(isWindowsId)) redraw()
+        if (dock && order.some(isWindowsId)) redraw()
         if (view?.panel.isConnected) view.render()
       })
     if (view?.panel.isConnected) view.render()
@@ -319,7 +339,7 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
     }
     ready = true
     update()
-    if (host && (order.some(isWindowsId) || view?.panel.isConnected)) await refresh()
+    if (host && ((dock && order.some(isWindowsId)) || view?.panel.isConnected)) await refresh()
   }
   function save() {
     const state = { order, groups, magnify }
@@ -352,13 +372,7 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
   async function launch(id) {
     if (!available(id)) return
     if (id === '0') return openLibrary()
-    if (id === '7') {
-      if (host) return openOrganizer({ modal, openLibrary, request, icon, esc, notify, dismiss })
-      return modal(
-        '整理桌面',
-        '请用 Windows 桌面版的 start.cmd 或 start-live.cmd 打开。可先预览分类，再勾选移动文件，并撤销上次整理。浏览器预览不会读取你的桌面。',
-      )
-    }
+    if (id === '7') return organize()
     if (defaults.includes(id)) return onTool(Number(id))
     if (await openApp(id)) dismiss()
   }
@@ -458,11 +472,13 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
       container.querySelector('[data-dock-key="' + target + '"]')?.focus({ preventScroll: true })
     })
   }
-  bindDrag(foot)
-  bindDrag(document.getElementById('pop'))
+  if (dock) {
+    bindDrag(foot)
+    bindDrag(document.getElementById('pop'))
+  }
 
   function openLibrary() {
-    modal('应用库', '<div id="shelf"></div>')
+    modal(heading, '<div id="shelf"></div>')
     const panel = document.querySelector('#shelf')
     panel.innerHTML = `<div class="row shelf-toolbar"><label class="row">${icon('search', 19)}
       <input id="shelf-find" type="search" placeholder="搜索应用或分类" aria-label="搜索应用或分类" maxlength="128">
@@ -480,9 +496,11 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
       <div class="shelf-content"><nav aria-label="应用分类"></nav>
       <div class="shelf-list"></div></div>
       <div class="row muted small shelf-info">${icon('shield', 17)}
-      ${host ? '应用由 Windows 在本机打开，分类和固定设置仅保存在本机。' : '浏览器仅提供汐屿工具。使用 start.cmd 启动桌面版，可管理 Windows 应用和整理文件。'}
+      ${host ? '应用由 Windows 在本机打开，设置仅保存在本机。' : '浏览器仅提供汐屿工具。使用 start.cmd 启动桌面版，可使用 Windows 应用。'}
       <span class="grow"></span><span data-result role="status"></span></div>`
     const $ = (selector) => panel.querySelector(selector)
+    if (!installed('organizer')) $('[data-tidy]').remove()
+    if (!dock) $('.shelf-dock').remove()
     const list = $('.shelf-list')
     const search = $('#shelf-find')
     let active = '全部应用'
@@ -496,7 +514,8 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
         ['全部应用', all],
         ['已固定', order.map((id) => all.find((a) => a.id === id)).filter(Boolean)],
       ])
-      names = [...new Set([...categories, ...Object.values(groups)])]
+      if (!dock) filters.delete('已固定')
+      names = [...new Set([...categories, ...(library ? Object.values(groups) : [])])]
       for (const label of [standard, ...names]) {
         const matches = all.filter((a) => group(a) === label)
         if (matches.length) filters.set(label, matches)
@@ -505,18 +524,27 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
       const filtered = filters
         .get(active)
         .filter((a) => (a.name + ' ' + group(a)).toLocaleLowerCase().includes(query))
-      $('[data-pin-count]').textContent = order.length + ' / ' + limit
-      $('[data-dock-lens]').value = String(magnify)
-      $('[data-dock-lens]').disabled = !ready
       if (host) $('[data-refresh]').disabled = loading || !ready
-      $('.shelf-pins').innerHTML = order
-        .filter(available)
-        .map((id) => {
-          const label = esc(title(id))
-          return `<div><button class="shelf-item" aria-label="${label}" title="${label}" data-dock-key="${id}" draggable="true">${art(id)}</button>
+      if (dock) {
+        const visiblePins = order.filter(available).length
+        $('[data-pin-count]').textContent =
+          visiblePins +
+          ' / ' +
+          limit +
+          (order.length > visiblePins
+            ? ' · 已保留 ' + (order.length - visiblePins) + ' 个位置'
+            : '')
+        $('[data-dock-lens]').value = String(magnify)
+        $('[data-dock-lens]').disabled = !ready
+        $('.shelf-pins').innerHTML = order
+          .filter(available)
+          .map((id) => {
+            const label = esc(title(id))
+            return `<div><button class="shelf-item" aria-label="${label}" title="${label}" data-dock-key="${id}" draggable="true">${art(id)}</button>
           ${id === '0' ? '' : `<button class="shelf-remove" data-pin="${id}" aria-label="移除 ${label}" title="取消固定">${icon('x', 13)}</button>`}</div>`
-        })
-        .join('')
+          })
+          .join('')
+      }
       $('nav').innerHTML = [...filters]
         .map(
           ([label, items]) =>
@@ -531,14 +559,15 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
             const name = esc(item.name)
             const pinned = order.includes(id)
             const label = esc(group(item))
-            const chooser = defaults.includes(id)
-              ? `<span class="shelf-category">${label}</span>`
-              : `<label class="shelf-category"><span>${label}</span>${icon('down', 12)}
+            const chooser =
+              !library || defaults.includes(id)
+                ? `<span class="shelf-category">${label}</span>`
+                : `<label class="shelf-category"><span>${label}</span>${icon('down', 12)}
             <select aria-label="${name} 的分类" data-classify="${id}">${names.map((n, k) => '<option value="' + k + '" ' + (n === group(item) ? 'selected' : '') + '>' + esc(n) + '</option>').join('')}
             <option value="new">新建分类…</option><option value="auto">恢复自动分类</option></select></label>`
-            return `<div class="shelf-tile"><button class="shelf-launch" data-launch="${id}" draggable="true" title="打开 ${name}">
+            return `<div class="shelf-tile"><button class="shelf-launch" data-launch="${id}" draggable="${dock}" title="打开 ${name}">
           ${art(id)}<span class="shelf-name">${name}</span></button>
-          <button class="shelf-pin" data-pin="${id}" aria-pressed="${pinned}" aria-label="${pinned ? '取消固定' : '固定'} ${name}" title="${pinned ? '取消固定' : '固定到 Dock'}">${icon(pinned ? 'check' : 'plus', 15, 2.3)}</button>
+          ${dock ? `<button class="shelf-pin" data-pin="${id}" aria-pressed="${pinned}" aria-label="${pinned ? '取消固定' : '固定'} ${name}" title="${pinned ? '取消固定' : '固定到 Dock'}">${icon(pinned ? 'check' : 'plus', 15, 2.3)}</button>` : ''}
           ${chooser}</div>`
           })
           .join('') || '<div class="shelf-empty">没有匹配的应用</div>'
@@ -587,7 +616,7 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
         return
       }
       const id = e.target.dataset.classify
-      if (!id || !catalog.has(id) || !ready) return
+      if (!library || !id || !catalog.has(id) || !ready) return
       if (e.target.value === 'new') {
         if (!$('.shelf-custom')) custom(id)
         render()
@@ -608,13 +637,13 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
       }
       if (d.refresh !== undefined) return void refresh()
       if (d.tidy !== undefined) return void launch('7')
-      if (d.reset !== undefined && ready) {
+      if (dock && d.reset !== undefined && ready) {
         order = defaults.slice()
         magnify = 2
         save()
         return
       }
-      if (d.pin !== undefined) return pin(d.pin)
+      if (dock && d.pin !== undefined) return pin(d.pin)
       if (d.launch !== undefined) return void launch(d.launch)
       if (d.dockKey !== undefined && d.dockKey !== '0') return void launch(d.dockKey)
     })
@@ -627,5 +656,5 @@ export function createDesktop({ modal, notify, dismiss, icon, mark, esc, redraw,
     if (host && ready && !scanned) void refresh()
     search.focus()
   }
-  return { start, dockHTML, launch, apps, appIcon, openApp }
+  return { start, dockHTML: dock ? dockHTML : undefined, launch, apps, appIcon, openApp }
 }

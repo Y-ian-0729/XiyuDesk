@@ -23,11 +23,15 @@ internal static class PackChecks
         var token = new string('c', 64);
         var source = site.Root.AbsoluteUri;
         var empty = new { };
-        const string none = """{"version":1,"installed":[]}""";
-        const string some = """{"version":1,"installed":["designer","studio","sessions"]}""";
-        string[] names = ["designer", "studio", "market", "desktop", "music", "focus", "wallpaper",
+        const string none = """{"version":2,"installed":[]}""";
+        const string some = """{"version":2,"installed":["designer","studio","sessions","calendar"]}""";
+        string[] oldNames = ["designer", "studio", "market", "desktop", "music", "focus", "wallpaper",
             "agenda", "moyi", "kmp", "weather", "resources", "sessions"];
-        var all = JsonSerializer.Serialize(new { version = 1, installed = names });
+        string[] names = ["sessions", "archive", "calendar", "tasks", "notes", "countdown", "focus", "moyi",
+            "kmp", "explain", "translation", "apps", "dock", "organizer", "music", "weather", "resources",
+            "wallpaper", "designer", "scenes", "studio", "software", "market", "extensions"];
+        var old = JsonSerializer.Serialize(new { version = 1, installed = oldNames });
+        var all = JsonSerializer.Serialize(new { version = 2, installed = names });
         string Frame(string method, object args) =>
             JsonSerializer.Serialize(new { id = Guid.NewGuid().ToString(), ticket = token, method, @params = args });
         DesktopRequest? Read(string method, object args) => DesktopRequest.Read(Frame(method, args), source, site, token);
@@ -41,9 +45,16 @@ internal static class PackChecks
         Check(Read("packs.save", Patch(some, null)) != null, "initial write");
         Check(Read("packs.save", Patch(all, some)) != null, "all bundled packs");
         Check(Read("packs.save", Patch(none, all)) != null, "empty pack list");
-        foreach (var name in names)
-            Check(Read("packs.save", Patch(JsonSerializer.Serialize(new { installed = new[] { name }, version = 1 }), null)) != null,
-                "optional " + name);
+        Check(Read("packs.save", Patch(all, old)) != null, "v1 may be the old value");
+        Check(Read("packs.save", Patch(old, all)) == null, "no downgrades");
+        Check(Read("packs.save", Patch(none.Replace("2,", "1,"), null)) == null, "no new v1 writes");
+        foreach (var name in names.Union(oldNames).Append("crossScreen"))
+        {
+            var legacy = JsonSerializer.Serialize(new { installed = new[] { name }, version = 1 });
+            var current = JsonSerializer.Serialize(new { installed = new[] { name }, version = 2 });
+            Check((Read("packs.save", Patch(none, legacy)) != null) == oldNames.Contains(name), "v1 allowlist " + name);
+            Check((Read("packs.save", Patch(current, null)) != null) == names.Contains(name), "v2 allowlist " + name);
+        }
         var wire = Frame("packs.save", Patch(all, none));
         Check(DesktopRequest.Read(wire, source + "other", site, token) == null, "root page only");
         Check(DesktopRequest.Read(wire, source, site, new string('d', 64)) == null, "reject other ticket");
@@ -54,8 +65,9 @@ internal static class PackChecks
         foreach (var bad in new object[]
         {
             1, true, new { version = 1, installed = names }, new string[0], "null", "[", "", "[]", "{}", boundary + " ",
-            some.Replace("1,", "2,"), some.Replace("1,", "\"1\","), some.Replace("1,", "1,\"version\":1,"),
-            some.Replace("1,", "1,\"enabled\":true,"), some.Replace("designer", "Designer"), some.Replace("designer", "studio"),
+            some.Replace("2,", "3,"), some.Replace("2,", "\"2\","), some.Replace("2,", "2,\"version\":2,"),
+            old.Replace("desktop", "designer"), old.Replace("agenda", "translation"), old.Replace("agenda", "crossScreen"),
+            some.Replace("2,", "2,\"enabled\":true,"), some.Replace("designer", "Designer"), some.Replace("designer", "studio"),
             some.Replace("designer", "crossScreen"), some.Replace("designer", "cross-screen"),
             some.Replace("designer", "other.js"), some.Replace("designer", "../music"),
             some.Replace("designer", "music\\u0000"), none.Replace("[]", "{}"), none.Replace("[]", "[null]"),
@@ -135,11 +147,16 @@ internal static class PackChecks
             Check(Call(Save(first, some, none), true).GetString()!.Contains("其他窗口"), "stale page despite guessed previous");
             Inspect(false, none);
             Check(Call(Save(first, all, some), true).GetString()!.Contains("其他窗口"), "stale client on same page");
-            var formatted = "  " + none + "\r\n";
+            var formatted = "  " + old + "\r\n";
             File.WriteAllText(manifest, formatted);
             Check(Call(Save(first, all, none), true).GetString()!.Contains("其他窗口"), "external edit detected");
             Inspect(false, formatted);
-            Check(Call(Save(first, boundary, formatted)).GetBoolean(), "write after refresh");
+            Check(new WindowSettings(directory).LoadPacks().Value == formatted &&
+                File.ReadAllText(manifest) == formatted, "v1 read does not eagerly rewrite the user's manifest");
+            Check(Call(Load(second)).GetProperty("value").GetString() == formatted, "second screen reads same v1 snapshot");
+            Check(Call(Save(first, all, old), true).GetString()!.Contains("其他窗口"), "v1 compare uses original text");
+            Check(Call(Save(first, boundary, formatted)).GetBoolean(), "explicit edit upgrades to v2");
+            Check(Call(Save(second, some, formatted), true).GetString()!.Contains("其他窗口"), "stale v1 client cannot undo upgrade");
             var restart = new WindowSettings(directory).LoadPacks();
             Check(restart.Value == boundary && !restart.Legacy, "restart preserves exact bytes");
             using (DesktopOrganizer.LockLocalData(mutex))
@@ -157,7 +174,8 @@ internal static class PackChecks
                 Check(!File.Exists(manifest), "stale save cannot recreate deleted file");
             }
             foreach (var data in new[] { Array.Empty<byte>(), new byte[] { 0xff }, Encoding.UTF8.GetBytes("{"),
-                Encoding.UTF8.GetBytes(none.Replace("1,", "2,")), Encoding.UTF8.GetBytes(boundary + " "),
+                Encoding.UTF8.GetBytes(none.Replace("2,", "3,")), Encoding.UTF8.GetBytes(boundary + " "),
+                Encoding.UTF8.GetBytes(old.Replace("agenda", "notes")), Encoding.UTF8.GetBytes(some.Replace("calendar", "desktop")),
                 Encoding.UTF8.GetBytes(some.Replace("designer", "crossScreen")) })
             {
                 File.WriteAllBytes(manifest, data);

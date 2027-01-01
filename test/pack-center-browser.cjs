@@ -44,7 +44,7 @@ async function run() {
     const shot = async (name) => {
       if (!process.env.XIYU_CAPTURE) return
       await p.mouse.move(1, 1)
-      await p.screenshot({ path: 'artifacts/ui22/' + name + '.png' })
+      await p.screenshot({ path: 'artifacts/ui23/' + name + '.png' })
     }
     const apply = async () => {
       files.clear()
@@ -70,25 +70,52 @@ async function run() {
       'components',
       'session-pack',
       'mirror',
+      'scene-panel',
+      'organize',
+      'software',
+      'studio-host',
+      'studio-rules',
+      'planner',
+      'calendar',
+      'countdown',
+      'desk-tools',
+      'library',
+      'archive',
     ]
     for (const module of unloaded) assert(!files.has(module + '.js'), module)
     await show()
-    assert.equal(await p.locator('[data-pack]').count(), 14)
+    assert.equal(await p.locator('[data-pack]').count(), 25)
     assert.equal(await p.locator('[data-pack=crossScreen]').count(), 1)
     assert(!files.has('components.js'))
+    assert(!files.has('scenes.css'))
     await shot('center')
     await p.fill('#pack-center input', 'QQ')
     assert.equal(await p.locator('[data-pack]').count(), 1)
     await p.fill('#pack-center input', '')
+    for (const id of [
+      'calendar',
+      'tasks',
+      'notes',
+      'countdown',
+      'apps',
+      'dock',
+      'organizer',
+      'software',
+      'studio',
+      'market',
+      'extensions',
+    ]) {
+      assert.equal(await p.locator('[data-pack=' + id + ']').count(), 1)
+    }
     await change('music')
-    await change('agenda')
+    await change('notes')
     await change('focus')
     await change('weather')
-    await change('desktop')
+    await change('dock')
     await shot('selection')
     await click('#pack-center [data-reset]')
     assert.equal(await p.locator('[data-change=true]').count(), 0)
-    for (const id of ['music', 'agenda', 'desktop', 'focus']) await change(id)
+    for (const id of ['music', 'notes', 'dock', 'focus']) await change(id)
     await apply()
     await p.waitForSelector('#miniMusic .nowToggle')
     assert(files.has('applications.js') && files.has('music.js') && files.has('focus.js'))
@@ -115,16 +142,16 @@ async function run() {
     await click('[data-proj="0"]')
     await p.fill('#draft', '这是一段未发送的输入')
     await show()
-    await change('agenda')
+    await change('notes')
     assert(await p.locator('#pack-center [data-apply]').isDisabled())
     await click('#pack-center [data-later]')
     await p.locator('#pack-center').waitFor({ state: 'detached' })
-    assert.deepEqual(await selected(), ['agenda'])
+    assert.deepEqual(await selected(), ['notes'])
     assert.equal(await p.inputValue('#draft'), '这是一段未发送的输入')
     await p.reload()
     await p.waitForSelector('#plot')
-    await p.keyboard.press('Alt+q')
-    await click('[data-peek=notes]')
+    await show()
+    await click('[data-open=notes]')
     await p.waitForFunction(
       () => document.querySelector('#widget-notes textarea')?.value === '保存在原来的便签里',
     )
@@ -143,7 +170,7 @@ async function run() {
     await p.evaluate((k) => localStorage.removeItem(k), key)
     await p.reload()
     await p.waitForSelector('#plot')
-    assert.equal((await selected()).length, 13)
+    assert.equal((await selected()).length, 24)
     await shot('full')
     await show()
     for (const width of [1024, 720, 470]) {
@@ -158,6 +185,52 @@ async function run() {
                 d.querySelector('.pack-area').clientWidth,
           ),
       )
+    }
+    // Each item has a working first action on an otherwise empty desktop.
+    // Cross-screen has its own confirmation flow, exercised above.
+    await p.setViewportSize({ width: 1280, height: 760 })
+    const entry = {
+      sessions: '#pop .modal',
+      archive: '#pop .modal',
+      focus: '.focus-editor[open]',
+      translation: '[data-tutor-translate]',
+      apps: '#shelf',
+      dock: '#shelf',
+      organizer: '#pop .modal',
+      music: '#music-player',
+      wallpaper: 'body.watching',
+      designer: '#board-tools',
+      scenes: '[data-scene-command=add]',
+      studio: '#rule-studio[open]',
+      software: '#rule-studio[open] [data-new]',
+      market: '#theme-market .market-card',
+      extensions: '#theme-market [data-market=install]',
+      calendar: '#widget-calendar .plan-cal',
+      tasks: '#widget-tasks .plan-tasks',
+      notes: '#widget-notes .memo-pad',
+      countdown: '#widget-countdown .goal-pad',
+      moyi: '#widget-moyiWrite .my-panel',
+      kmp: '#widget-kmpCards .km-list',
+      explain: '#widget-kmpAsk .km-quote',
+      weather: '#widget-weather .wx',
+      resources: '#widget-resources .rs-browser',
+    }
+    const { ids } = await import('../web/packs.js')
+    assert.deepEqual(Object.keys(entry).sort(), [...ids].sort())
+    for (const id of ids) {
+      await p.evaluate(
+        ({ key, id }) => {
+          localStorage.clear()
+          localStorage.setItem(key, JSON.stringify({ version: 2, installed: [id] }))
+        },
+        { key, id },
+      )
+      await p.reload()
+      await show()
+      assert.equal(await p.locator('#pack-center [data-open]').count(), 1, id)
+      await click('#pack-center [data-open=' + id + ']')
+      await p.waitForSelector(entry[id], { state: id === 'wallpaper' ? 'attached' : 'visible' })
+      assert.deepEqual(await selected(), [id])
     }
     await p.close()
     let value = null,
@@ -204,7 +277,7 @@ async function run() {
     assert.deepEqual(JSON.parse(value).installed, ['sessions'])
     assert.equal(calls[0], 'packs.load')
     await a.keyboard.press('Control+Alt+p')
-    await a.click('#pack-center [data-toggle=desktop]')
+    await a.click('#pack-center [data-toggle=dock]')
     fail = true
     await a.click('#pack-center [data-apply]')
     await a.waitForFunction(() =>
@@ -214,11 +287,11 @@ async function run() {
     fail = false
     await Promise.all([a.waitForEvent('domcontentloaded'), a.click('#pack-center [data-apply]')])
     await a.waitForSelector('#dock')
-    assert.deepEqual(JSON.parse(value).installed, ['sessions', 'desktop'])
+    assert.deepEqual(JSON.parse(value).installed, ['sessions', 'dock'])
     assert(!calls.includes('sessions.connect'))
     assert.deepEqual(errors, [])
     console.log(
-      'Package center passed: cold start, batch selection, immediate and deferred changes, draft protection, independent cross-screen state, retained notes, legacy migration and native save failure.',
+      'Component center passed: cold start, batch selection, immediate and deferred changes, draft protection, independent cross-screen state, retained notes, legacy migration and native save failure.',
     )
   } finally {
     await b.close()

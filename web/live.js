@@ -1,5 +1,4 @@
-import { projectEvents } from './sessions.js'
-import { emptyLibrary } from './library.js'
+import { projectEvents, emptyLibrary } from './sessions.js'
 
 const nonce = document.querySelector('meta[name="xiyu-live"]')?.content
 export const live = nonce ? emptyLibrary() : null

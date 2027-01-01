@@ -313,5 +313,5 @@ export function createFocus({ icon, notify, save, initial, emit = () => {} }) {
       attributes: true,
       attributeFilter: ['class'],
     })
-  return { mount, toggle, reset, configure, label }
+  return { mount, toggle, reset, configure, label, editRound }
 }

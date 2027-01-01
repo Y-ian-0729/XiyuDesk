@@ -59,7 +59,6 @@ export function createPlanner({
   let items = restore(store.get('tasks'))
   let now = today()
   let selected = now
-  let month = selected.slice(0, 7)
   let filter = 'open'
   let calendarOn = false,
     tasksOn = false
@@ -67,31 +66,7 @@ export function createPlanner({
   let edit = null
   let draft, expanded
   const undo = []
-  const cal = (sel) => calendar.querySelector(sel)
   const todo = (sel) => tasks.querySelector(sel)
-  calendar.innerHTML =
-    '<div class="plan-cal">' +
-    '<div class="plan-head">' +
-    icon('calendar', 20) +
-    '<strong aria-live="polite"></strong>' +
-    '<button type="button" data-plan-month="-1" aria-label="上个月">' +
-    icon('next', 16) +
-    '</button>' +
-    '<button type="button" data-plan-month="0">今天</button>' +
-    '<button type="button" data-plan-month="1" aria-label="下个月">' +
-    icon('next', 16) +
-    '</button></div>' +
-    '<div class="plan-week" aria-hidden="true">' +
-    [...'一二三四五六日'].map((d) => '<span>' + d + '</span>').join('') +
-    '</div>' +
-    '<div class="plan-dates" role="group" aria-label="选择日期"></div>' +
-    '<div class="plan-bottom"><span></span>' +
-    (writeDiary
-      ? '<button type="button" class="plan-diary" title="为选中日期写日记">写日记</button>'
-      : '') +
-    '<button type="button" class="plan-new">' +
-    icon('plus', 15) +
-    ' 添加待办</button></div></div>'
   tasks.innerHTML =
     '<div class="plan-tasks">' +
     '<div class="plan-head">' +
@@ -136,7 +111,6 @@ export function createPlanner({
     '</button>' +
     '<button type="submit" class="plan-save"></button></form></div>'
 
-  const calendarGrid = cal('.plan-dates')
   const list = todo('.plan-items')
   const tabs = todo('.plan-tabs')
   const find = todo('.plan-find')
@@ -197,79 +171,6 @@ export function createPlanner({
     }
   }
   editor(null)
-
-  function showCalendar() {
-    if (!calendarOn) return
-    const start = atNoon(month + '-01')
-    const year = start.getFullYear(),
-      m = start.getMonth()
-    cal('.plan-head strong').textContent = year + ' 年 ' + (m + 1) + ' 月'
-    cal('[data-plan-month="-1"]').disabled = month === first.slice(0, 7)
-    cal('[data-plan-month="1"]').disabled = month === last.slice(0, 7)
-    const offset = (start.getDay() + 6) % 7
-    const totals = new Map()
-    for (const t of items) {
-      const status = totals.get(t.date) ?? { done: 0, pending: 0, high: 0 }
-      if (t.done) status.done++
-      else {
-        status.pending++
-        if (t.priority === 'high') status.high++
-      }
-      totals.set(t.date, status)
-    }
-    const focusOn = selected.startsWith(month) ? selected : month + '-01'
-    const activeDate = calendarGrid.contains(document.activeElement)
-    const fields = []
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(year, m, i - offset + 1, 12)
-      const key = iso(d)
-      if (key < first || key > last) {
-        fields.push('<span></span>')
-        continue
-      }
-      const status = totals.get(key)
-      const label =
-        heading(key) +
-        (key === now ? '，今天' : '') +
-        (status?.pending ? '，' + status.pending + ' 项未完成' : '') +
-        (status?.high ? '，其中 ' + status.high + ' 项高优先级' : '') +
-        (status?.done ? '，已完成 ' + status.done + ' 项' : '')
-      fields.push(
-        '<button type="button" data-plan-day="' +
-          key +
-          '" aria-label="' +
-          label +
-          '" title="' +
-          label +
-          '" tabindex="' +
-          (key === focusOn ? 0 : -1) +
-          '" aria-pressed="' +
-          (key === selected) +
-          '"' +
-          (key === now ? ' aria-current="date"' : '') +
-          (d.getMonth() !== m ? ' data-outside' : '') +
-          (status?.pending ? ' data-pending' : status?.done ? ' data-complete' : '') +
-          (status?.high ? ' data-urgent' : '') +
-          '>' +
-          d.getDate() +
-          '</button>',
-      )
-    }
-    calendarGrid.innerHTML = fields.join('')
-    if (activeDate) cal('[tabindex="0"]').focus({ preventScroll: true })
-    const status = totals.get(selected)
-    const summary = cal('.plan-bottom span')
-    summary.textContent =
-      (selected === now ? '今天' : short(selected)) +
-      ' · ' +
-      (!status
-        ? '暂无待办'
-        : status.done
-          ? '已完成 ' + status.done + ' / ' + (status.done + status.pending)
-          : status.pending + ' 项待办')
-    summary.title = heading(selected) + (status?.high ? ' · ' + status.high + ' 项高优先级' : '')
-    cal('.plan-new').hidden = !tasksOn
-  }
 
   const normalize = (text) => text.normalize('NFKC').trim().toLowerCase()
   const relative = (day) =>
@@ -484,7 +385,7 @@ export function createPlanner({
     }
   }
   function render() {
-    showCalendar()
+    calendar?.update(items, selected, tasksOn)
     showTasks()
   }
   function commit(next, action = 'change') {
@@ -501,56 +402,12 @@ export function createPlanner({
   function chooseDay(day, keepDraftDate = false) {
     if (!validDay(day)) return
     selected = day
-    month = day.slice(0, 7)
     filter = 'day'
     changeSearch(false)
     if (!edit && !keepDraftDate) setDate(day)
     render()
     list.scrollTop = 0
   }
-  function flip(delta, select = false) {
-    const start = atNoon(month + '-01')
-    start.setMonth(start.getMonth() + delta)
-    if (!validDay(iso(start))) return
-    month = iso(start).slice(0, 7)
-    if (select) {
-      const lastDay = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()
-      chooseDay(month + '-' + pad(Math.min(lastDay, Number(selected.slice(-2)))))
-    } else showCalendar()
-  }
-
-  calendar.addEventListener('click', (e) => {
-    const target = e.target.closest('button')
-    if (!target || target.disabled) return
-    if (target.dataset.planDay) {
-      chooseDay(target.dataset.planDay)
-      publish('calendar.select', { date: selected, title: selected })
-    }
-    if (target.hasAttribute('data-plan-month')) {
-      const delta = Number(target.dataset.planMonth)
-      if (delta) flip(delta)
-      else {
-        chooseDay(today())
-        publish('calendar.select', { date: selected, title: selected })
-      }
-    }
-    if (target.classList.contains('plan-new')) {
-      chooseDay(selected)
-      input.focus()
-    }
-  })
-  calendarGrid.addEventListener('keydown', (e) => {
-    const key = e.target.dataset.planDay
-    if (!key || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
-    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key]
-    if (step) {
-      const d = atNoon(key)
-      d.setDate(d.getDate() + step)
-      chooseDay(iso(d))
-    } else if (e.key === 'PageUp' || e.key === 'PageDown') flip(e.key === 'PageUp' ? -1 : 1, true)
-    else return
-    e.preventDefault()
-  })
   for (const button of tasks.querySelectorAll('[data-plan-tab]'))
     button.onclick = () => {
       filter = button.dataset.planTab
@@ -566,7 +423,6 @@ export function createPlanner({
     else chooseDay(date.value)
   }
   if (writeDiary) {
-    cal('.plan-diary').onclick = () => writeDiary('', selected)
     todo('.plan-recap').onclick = () => {
       const day = items.filter((t) => t.date === selected)
       const done = day.filter((t) => t.done).length
@@ -662,7 +518,6 @@ export function createPlanner({
       changeSearch(false)
       filter = 'day'
     }
-    month = selected.slice(0, 7)
     editor(null)
     render()
     input.focus()
@@ -681,7 +536,6 @@ export function createPlanner({
       const previous = now
       now = today()
       if (selected === previous && !edit && !input.value) {
-        if (month === previous.slice(0, 7)) month = now.slice(0, 7)
         selected = now
         setDate(now)
       } else setDate(date.value)
@@ -703,8 +557,19 @@ export function createPlanner({
       render()
     },
   })
+  const controls = { chooseDay, focus: () => input.focus() }
+  if (calendar) {
+    const date = calendar.connect(controls)
+    if (date !== selected) chooseDay(date)
+  }
   return {
     ready,
+    attach(view) {
+      calendar = view
+      const date = view.connect(controls)
+      if (calendarOn && !tasksOn) chooseDay(date)
+      else render()
+    },
     addTask({ title, date, priority = 'medium', source } = {}) {
       function reject(message) {
         notify(message)
@@ -734,6 +599,7 @@ export function createPlanner({
       render()
     },
     setActive(showCalendarCard, showTaskCard) {
+      calendar?.setActive(showCalendarCard)
       if (calendarOn === showCalendarCard && tasksOn === showTaskCard) return
       calendarOn = showCalendarCard
       tasksOn = showTaskCard
