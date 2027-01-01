@@ -26,14 +26,18 @@ const privateFolder = (name) =>
         ),
       }
     : null
+const links = privateFolder('links-v1')
 const app = createWorkbench({
   desktopToken,
   market: native,
-  links: privateFolder('links-v1'),
+  links,
   tutor: tutorConfig(process.env) ?? (native ? { setupToken: syncToken } : null),
   personal: native,
   studio: native,
   displays: native,
+  crossScreen: native,
+  resumeLinks:
+    !!links && ['moyi', 'kmp'].some((kind) => existsSync(join(links.root, kind + '.state.json'))),
   marketUrl: process.env.XIYU_MARKET_URL,
   media: privateFolder('media-v1'),
   weather: privateFolder('weather-v1'),

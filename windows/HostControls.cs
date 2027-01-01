@@ -126,7 +126,7 @@ internal sealed partial class Workbench
             e.Cancel = true;
             if (layer == null) Hide();
             else if (!layer.Paused) ToggleIcons();
-            Warn("已隐藏当前工作台", "可从托盘的「多屏工作台」找回窗口。使用「退出汐屿」关闭所有窗口。");
+            Warn("已隐藏当前工作台", "可从托盘的「跨屏工作台」找回窗口。使用「退出汐屿」关闭所有窗口。");
         }
         closing = !e.Cancel;
     }

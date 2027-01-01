@@ -695,6 +695,14 @@ export function createPlanner({
     attributeFilter: ['class'],
   })
   const ready = () => !edit && !document.querySelector('.task-import[open]')
+  store.registerView?.('tasks', {
+    busy: () => !ready(),
+    update(data) {
+      items = restore(data)
+      undo.length = 0
+      render()
+    },
+  })
   return {
     ready,
     addTask({ title, date, priority = 'medium', source } = {}) {

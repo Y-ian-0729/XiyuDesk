@@ -461,6 +461,16 @@ function expandFrames(packed) {
   }
   return frames
 }
+export function validPresets(data) {
+  return (
+    !!data &&
+    [0, 1, 2].includes(data.active) &&
+    validSwitches(data.switches) &&
+    Array.isArray(data.profiles) &&
+    data.profiles.length === 3 &&
+    data.profiles.every((p, i) => profile(p, i, true))
+  )
+}
 export function isStyledWorkspace(value) {
   return (
     value?.version === 2 &&
@@ -578,6 +588,9 @@ export async function workspace(storage, notify) {
   const failed = () => notify('无法保存个性化设置，本次调整仅在当前页面有效。')
   // Coalesce consecutive UI changes without ever writing an older native snapshot last.
   let busy = false,
+    restoring = false,
+    lastOK = !unavailable,
+    saving = Promise.resolve(!unavailable),
     pending
   async function flush() {
     if (busy) return
@@ -587,16 +600,39 @@ export async function workspace(storage, notify) {
         const value = pending
         pending = null
         try {
-          if ((await storage.write(value)) !== true) failed()
+          lastOK = (await storage.write(value)) === true
+          if (!lastOK) failed()
         } catch {
+          lastOK = false
           failed()
         }
       }
     } finally {
       busy = false
     }
+    return lastOK
+  }
+  async function restorePresets(data) {
+    if (!validPresets(data) || restoring || unavailable) return false
+    restoring = true
+    try {
+      await saving
+      const { profiles, switches, active } = data
+      const next = cleanSettings({ ...state, profiles, switches, active, version: 2 })
+      const text = encodeSettings(next)
+      if (!fits(text, 2) || (await storage.write(text)) !== true) return false
+      Object.assign(state, next)
+      if (!next.switches) delete state.switches
+      lastOK = true
+      return true
+    } catch {
+      return false
+    } finally {
+      restoring = false
+    }
   }
   function update(patch) {
+    if (restoring) return false
     const candidate = { ...state, ...patch, version: state.version }
     if (state.version === 2 && !isStyledWorkspace(candidate)) {
       notify('方案数据不完整，已保留现有布局。')
@@ -609,10 +645,11 @@ export async function workspace(storage, notify) {
       return false
     }
     Object.assign(state, next)
+    if (!next.switches) delete state.switches
     if (unavailable) failed()
     else {
       pending = encoded
-      void flush()
+      if (!busy) saving = flush()
     }
     return true
   }
@@ -622,5 +659,15 @@ export async function workspace(storage, notify) {
     profiles[index] = { ...current(index), ...patch }
     return update({ profiles })
   }
-  return { state, current, edit, update }
+  return {
+    state,
+    current,
+    edit,
+    update,
+    restorePresets,
+    whenSaved: async () => {
+      await saving
+      return lastOK
+    },
+  }
 }

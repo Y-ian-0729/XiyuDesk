@@ -58,7 +58,10 @@ async function run() {
       await p.waitForTimeout(160)
       await p.screenshot({ path: 'docs/' + name + '.png' })
     }
-    const open = () => click('#widgets-open')
+    const open = async () => {
+      await click('#widgets-open')
+      await $('#widget-library').waitFor()
+    }
     await p.goto(base)
     await $('#plot').waitFor()
     assert.equal(await visible('.utility-card'), false)

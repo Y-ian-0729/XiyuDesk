@@ -1,22 +1,38 @@
 import { personalStorage } from './desktop.js'
-import { openPersonalStore, exportPersonal } from './personal-store.js'
-import { createMoyi } from './moyi.js'
-import { createKmp } from './kmp.js'
+import { optional } from './modules.js'
+
+const loadStore = optional(() => import('./personal-store.js'))
+const loadMoyi = optional(() => import('./moyi.js'), 'moyi')
+const loadKmp = optional(() => import('./kmp.js'), 'kmp')
+
+export function retryCard(node, retry) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.style.cssText = 'width:100%;height:100%;padding:8px'
+  button.textContent = '组件加载失败，点击重试'
+  const hint = document.createElement('small')
+  hint.textContent = '如仍无法加载，请先保存工作，再重新加载工作台。'
+  button.append(document.createElement('br'), hint)
+  button.onclick = retry
+  node.replaceChildren(button)
+}
 
 // Loading a theme or displaying a catalog entry does not copy any content into that theme.
 export function personalTools({ nodes, icon, notify, insertDraft }) {
   const groups = {
-    moyi: { init: createMoyi, ids: ['moyiWrite', 'moyiMood', 'moyiReview'] },
-    kmp: { init: createKmp, ids: ['kmpCards', 'kmpAsk', 'kmpReview'] },
+    moyi: { load: loadMoyi, init: 'createMoyi', ids: ['moyiWrite', 'moyiMood', 'moyiReview'] },
+    kmp: { load: loadKmp, init: 'createKmp', ids: ['kmpCards', 'kmpAsk', 'kmpReview'] },
   }
   let enabled = () => false,
     editing = false
   function load(kind) {
     const group = groups[kind]
-    group.loading ??= openPersonalStore(personalStorage, kind, notify)
-      .then((store) => {
+    group.loading ??= Promise.all([group.load(), loadStore()])
+      .then(async ([api, { openPersonalStore, exportPersonal }]) => {
+        const store = await openPersonalStore(personalStorage, kind, notify)
         group.store = store
-        group.view = group.init({
+        for (const id of group.ids) nodes[id].replaceChildren()
+        group.view = api[group.init]({
           nodes,
           icon,
           notify,
@@ -31,7 +47,8 @@ export function personalTools({ nodes, icon, notify, insertDraft }) {
       })
       .catch(() => {
         group.loading = null
-        notify('组件加载失败，请检查本地文件并重试。')
+        for (const id of group.ids) retryCard(nodes[id], () => load(kind))
+        notify('组件加载失败。若重试无效，请先保存工作，再重新加载工作台。')
         return null
       })
     return group.loading
@@ -49,7 +66,6 @@ export function personalTools({ nodes, icon, notify, insertDraft }) {
     if (view && !editing) view.openAsk(text)
   }
   const actions = { writeDiary, makeCard, explain }
-  selectionTools(actions, icon)
   return {
     ...actions,
     async access(kind) {
@@ -65,99 +81,4 @@ export function personalTools({ nodes, icon, notify, insertDraft }) {
       }
     },
   }
-}
-
-// Only an explicit click transfers a selection. Never inspect the clipboard or an input.
-function selectionTools({ writeDiary, makeCard, explain }, icon) {
-  const bar = document.createElement('div')
-  bar.className = 'clip-tools'
-  bar.setAttribute('role', 'group')
-  bar.setAttribute('aria-label', '处理选中文字')
-  bar.hidden = true
-  bar.innerHTML =
-    '<button data-pick="ask">' +
-    icon('spark', 16) +
-    '讲一下</button>' +
-    '<button data-pick="card">' +
-    icon('doc', 16) +
-    '存卡</button>' +
-    '<button data-pick="diary">' +
-    icon('pen', 16) +
-    '写日记</button>'
-  document.body.append(bar)
-  const hide = () => (bar.hidden = true)
-  const selection = () => {
-    const s = window.getSelection()
-    if (
-      !s ||
-      s.isCollapsed ||
-      !s.rangeCount ||
-      document.body.matches('.arranging,.watching') ||
-      document.querySelector('dialog[open],#pop > *')
-    )
-      return
-    const range = s.getRangeAt(0)
-    const area = range.startContainer.parentElement?.closest('#log8, #right .result')
-    if (
-      !area ||
-      !area.contains(range.endContainer) ||
-      document.activeElement?.matches('textarea,input')
-    )
-      return
-    return range
-  }
-  function show() {
-    const range = selection()
-    if (!range) return hide()
-    const rect = range.getBoundingClientRect()
-    if (!rect.height || rect.top >= innerHeight || rect.bottom <= 0) return hide()
-    bar.hidden = false
-    bar.style.top =
-      Math.max(
-        5,
-        rect.top > bar.offsetHeight + 12
-          ? rect.top - bar.offsetHeight - 8
-          : Math.min(rect.bottom + 8, innerHeight - bar.offsetHeight - 5),
-      ) + 'px'
-    bar.style.left =
-      Math.max(
-        5,
-        Math.min(innerWidth - bar.offsetWidth - 5, rect.left + (rect.width - bar.offsetWidth) / 2),
-      ) + 'px'
-  }
-  bar.onpointerdown = (e) => e.preventDefault()
-  bar.onclick = (e) => {
-    const action = e.target.closest('button')?.dataset.pick
-    const text = selection()?.toString().trim()
-    hide()
-    if (!text || !action) return
-    window.getSelection().removeAllRanges()
-    if (action === 'ask') explain(text)
-    if (action === 'card') makeCard({ question: '', answer: text, source: '项目选文' })
-    if (action === 'diary') writeDiary(text)
-  }
-  document.addEventListener('pointerup', (e) => {
-    if (e.button === 0 && e.target.closest('#log8, #right .result')) requestAnimationFrame(show)
-  })
-  document.addEventListener('keyup', (e) => {
-    if (e.shiftKey && e.key.startsWith('Arrow')) show()
-  })
-  document.addEventListener('selectionchange', () => {
-    if (!bar.hidden && !selection()) hide()
-  })
-  document.addEventListener('pointerdown', (e) => {
-    if (!bar.contains(e.target)) hide()
-  })
-  document.addEventListener('scroll', hide, true)
-  window.addEventListener('resize', hide)
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.key === 'Escape' && !bar.hidden) {
-        e.stopPropagation()
-        hide()
-      }
-    },
-    true,
-  )
 }

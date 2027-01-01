@@ -41,6 +41,8 @@ export function createWorkbench(options = {}) {
     tutorKey,
     options.studio,
     options.displays,
+    options.crossScreen,
+    options.resumeLinks,
   )
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {

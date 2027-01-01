@@ -458,7 +458,18 @@ export function createCanvas({
         describe: prefs.describe,
       }),
       inspector: frameInspector({ icon, edit: editFrame, hide: () => inspect(false) }),
-      library: createCatalog(icon, pages[current], toggle, () => library(false)),
+      library: createCatalog(icon, pages[current], toggle, (crossScreen) => {
+        // A fresh catalog can hand off to the cross-screen panel. Keep all active edits intact.
+        if (
+          crossScreen &&
+          showLibrary &&
+          !editor.before.length &&
+          !editor.after.length &&
+          !editor.drag
+        )
+          finish(false)
+        else library(false)
+      }),
       removed: {},
       base,
       bar,
@@ -548,6 +559,7 @@ export function createCanvas({
     paint(boxes)
     choose(editor.id)
     if (!showLibrary) $('#board-select').focus({ preventScroll: true })
+    window.dispatchEvent(new CustomEvent('xiyu:editor', { detail: 'open' }))
   }
   function handles() {
     const { layer, id } = editor
@@ -1309,6 +1321,7 @@ export function createCanvas({
         )
       if (!prefs.edit({ frames, forms: nextForms })) return
     }
+    window.dispatchEvent(new CustomEvent('xiyu:editor', { detail: save ? 'save' : 'cancel' }))
     editor.layers.panel.remove()
     editor.inspector.panel.remove()
     editor.library.panel.remove()
@@ -1525,7 +1538,13 @@ export function createCanvas({
     if (d.handle.hasPointerCapture(d.pointer)) d.handle.releasePointerCapture(d.pointer)
   }
   function keys(e) {
-    if (!editor) return
+    if (!editor || document.querySelector('dialog[open]')) return
+    if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'm' && !e.isComposing) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) window.dispatchEvent(new Event('xiyu:open-components'))
+      return
+    }
     e.stopPropagation()
     const k = e.key.toLowerCase()
     const ctrl = e.ctrlKey || e.metaKey
@@ -1600,7 +1619,7 @@ export function createCanvas({
     if (k === 'tab') {
       const nodes = [
         ...document.querySelectorAll(
-          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled),#frame-inspector:not([hidden]) :is(input:enabled,select:enabled,button:enabled),#board-layers:not([hidden]) button:enabled',
+          '#board-tools button:enabled,#board-tools select:enabled, body:not(.board-preview) #board-help .board-presets:not([hidden]) button,#board-edit:not([inert]) .frame,#widget-library:not([hidden]) :is(input,button:enabled),#frame-inspector:not([hidden]) :is(input:enabled,select:enabled,button:enabled),#board-layers:not([hidden]) button:enabled,[data-editor-tool] button:enabled',
         ),
       ].filter((node) => node.getClientRects().length)
       if (!nodes.length) return
@@ -1628,7 +1647,56 @@ export function createCanvas({
       record(old)
     }
   }
+  // Optional editing tools receive a detached snapshot with no live DOM or content.
+  // Use the same geometry, selection and history as direct edits.
+  function editPort(readOnly = false) {
+    const session = editor
+    const ready = () =>
+      !readOnly && editor === session && !session.layer.inert && !session.drag && !session.tracking
+    if (!editor || (editor.layer.inert && !readOnly)) return null
+    if (editor.drag)
+      return editor.drag.edge || editor.drag.marquee
+        ? null
+        : { drag: editor.drag.pointer, cancelDrag }
+    if (!readOnly && !ready()) return null
+    return {
+      ids: [...editor.ids],
+      page: editor.page,
+      reset: editor.reset,
+      names: from(catalog, (p) => p.name),
+      frames: from(catalog, (p) => (editor.boxes[p.id] ? pack(editor.boxes[p.id], W) : 0)),
+      forms: structuredClone(editor.forms),
+      remove(ids) {
+        if (!ready() || locked(ids) || ids.some((id) => !editor.boxes[id])) return false
+        toggle(ids)
+        return true
+      },
+      insert({ frames, forms }) {
+        const ids = Object.keys(frames)
+        if (
+          !ready() ||
+          !ids.length ||
+          locked(ids) ||
+          ids.some((id) => !catalog.some((p) => p.id === id) || editor.forms[id]?.group)
+        )
+          return false
+        const old = snapshot()
+        for (const id of ids) {
+          const item = catalog.find((p) => p.id === id)
+          putStyle(id, forms[id] || {})
+          editor.boxes[id] = restoreBox(item, unpack(frames[id], W), W, forms[id])
+        }
+        editor.scope = null
+        editor.reset = false
+        editor.id = ids[0]
+        editor.ids = ids
+        apply(old)
+        return true
+      },
+    }
+  }
   return {
+    editPort,
     open,
     compose,
     configure: utilities.configure,

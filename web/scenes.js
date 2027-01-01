@@ -7,12 +7,25 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
   let automatic,
     hold,
     scope = base.describe?.().epoch,
+    followed,
+    started = false,
     lastMatch,
     timer
   let rulesOnPage = {},
     boxes = {},
     hadHidden = false
-  const currentIndex = () => automatic ?? base.state.active
+  const currentIndex = () => followed?.slot ?? automatic ?? base.state.active
+  const emit = (automatic) => {
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(
+        new CustomEvent('xiyu:scene-changed', { detail: { slot: currentIndex(), automatic } }),
+      )
+  }
+  function followScene(slot) {
+    if (![0, 1, 2].includes(slot)) return false
+    followed = { slot, match: token(selectedRule(context())) }
+    return true
+  }
   const current = (index = currentIndex()) => base.current(index)
   const state = new Proxy(base.state, {
     get(target, key) {
@@ -34,15 +47,23 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     if (!base.update(patch)) return false
     if ('active' in patch) {
       automatic = undefined
+      followed = undefined
       hold = token(selectedRule(context()))
+      emit(false)
     }
-    if ('switches' in patch) hold = undefined
+    if ('switches' in patch) {
+      hold = undefined
+      followed = undefined
+      schedule()
+    }
     return true
   }
   function resetScreen() {
     scope = base.describe?.().epoch
     automatic = undefined
     hold = undefined
+    followed = undefined
+    schedule()
   }
   function evaluate() {
     if (busy()) return
@@ -50,9 +71,11 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     const match = selectedRule(context())
     if (hold !== token(match)) hold = undefined
     const before = currentIndex()
+    if (followed && followed.match !== token(match)) followed = undefined
     automatic = hold ? undefined : match?.slot
     if (currentIndex() === before) return
     apply()
+    emit(true)
     notify(
       (match ? labels[match.when] + ' · 已切换到' : '已回到') + '「' + slots[currentIndex()] + '」',
     )
@@ -63,6 +86,7 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     rulesOnPage = forms || {}
     boxes = layout
     const any = Object.values(rulesOnPage).some((form) => form.visibleWhen)
+    schedule(any)
     if (!any && !hadHidden) {
       lastMatch = null
       return
@@ -104,10 +128,21 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     if (document.hidden) return
     if (base.state.switches?.length || automatic !== undefined || hold) evaluate()
     if (lastMatch || hadHidden) paintVisibility()
+    schedule()
+  }
+  function schedule(hasConditions = lastMatch) {
+    if (!started) return
+    const need = !!(hasConditions || automatic !== undefined || hold || base.state.switches?.length)
+    if (need && !timer) timer = setInterval(tick, 1200)
+    else if (!need && timer) {
+      clearInterval(timer)
+      timer = null
+    }
   }
   function startScenes() {
+    started = true
     evaluate()
-    timer = setInterval(tick, 1200)
+    schedule()
     window.addEventListener('focus', tick)
     document.addEventListener('visibilitychange', tick)
     window.addEventListener(
@@ -127,6 +162,7 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     update,
     edit,
     evaluate,
+    followScene,
     resetScreen,
     visibility,
     startScenes,
@@ -212,7 +248,7 @@ export function scenePanel(el, prefs, notify) {
           button('example', '添加夜间专注规则', '添加夜间专注') +
           '</div>') +
       '<small class="sc-tip">修改即时保存，退出设置后生效。编辑布局或输入内容时会暂缓自动切换。' +
-      (info ? '多屏模式可在 Windows 托盘的「多屏工作台」中开启。' : '') +
+      (info ? '可在组件库或 Windows 托盘开启「跨屏工作台」。' : '') +
       '</small>'
     el.querySelector('[data-monitor]').textContent = info?.name || '当前工作台'
     el.querySelector('[data-screen-detail]').textContent = info?.details || '通用布局 · 本地保存'

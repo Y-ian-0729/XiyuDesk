@@ -43,6 +43,7 @@ Console.WriteLine($"Passed {count} endpoint checks.");
 DesktopChecks.Run(site);
 DisplayChecks.Run(site);
 MultiScreenChecks.Run(site);
+ScreenSwitchChecks.Run(site);
 MarketChecks.Run(site);
 PersonalChecks.Run(site);
 PortChecks.Run();

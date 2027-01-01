@@ -3,6 +3,29 @@ const keys = ['notes', 'tasks', 'countdown', 'weather']
 const fits = (text) => typeof text === 'string' && new TextEncoder().encode(text).length <= 65536
 const valid = (obj) => obj && typeof obj === 'object' && !Array.isArray(obj)
 
+// Only one store is opened per workbench. An optional extension may attach
+// before or after the first card appears without loading any card itself.
+let port, extension
+export function observeWidgetStore(connect) {
+  extension = connect
+  if (port) connect(port)
+  return () => {
+    if (extension === connect) extension = null
+  }
+}
+
+export function widgetDocument(text) {
+  if (text === null) return { version: 1 }
+  const next = fits(text) && JSON.parse(text)
+  if (
+    !valid(next) ||
+    next.version !== 1 ||
+    Object.keys(next).some((k) => k !== 'version' && (!keys.includes(k) || !valid(next[k])))
+  )
+    throw new Error()
+  return next
+}
+
 export async function openWidgetStore(storage, notify) {
   let data = { version: 1 },
     previous,
@@ -11,40 +34,73 @@ export async function openWidgetStore(storage, notify) {
     writing = false,
     drain,
     locked = false,
-    failed = false
-  const listeners = new Set()
+    failed = false,
+    exchange,
+    refresh = false,
+    paused = false
+  const listeners = new Set(),
+    views = new Map()
   function status(message) {
     for (const fn of listeners) fn(message)
   }
   try {
     const text = await storage.read()
     previous = text
-    if (text !== null) {
-      const next = fits(text) && JSON.parse(text)
-      if (
-        !valid(next) ||
-        next.version !== 1 ||
-        Object.keys(next).some((k) => k !== 'version' && (!keys.includes(k) || !valid(next[k])))
-      )
-        throw new Error()
-      data = next
-    }
+    data = widgetDocument(text)
   } catch {
     locked = true
     notify('无法读取组件数据。原文件已保留，本次更改无法保存。')
   }
+  function safe(next) {
+    return [...views].every(
+      ([key, view]) =>
+        !view.busy(next[key]) || JSON.stringify(data[key]) === JSON.stringify(next[key]),
+    )
+  }
   async function flush() {
     if (writing) return
     writing = true
-    while (pending) {
-      const value = pending
+    while (pending || (refresh && exchange)) {
+      const saving = !!pending || failed,
+        value = pending ?? JSON.stringify(data)
       pending = null
+      refresh = false
       try {
-        if ((await storage.write(value)) !== true) throw new Error()
-        previous = value
+        if (exchange) {
+          const result = await exchange({ value, previous, storage, saving, safe })
+          if (result.stored === undefined) {
+            paused = true
+            failed = saving
+            if (!pending) status(result.message)
+            continue
+          }
+          const next = widgetDocument(result.stored)
+          // A second edit may have arrived while the first write was in flight.
+          // Rebase that edit on the snapshot submitted, not the merged result.
+          if (pending || !safe(next)) {
+            previous = value
+            paused = true
+            failed = false
+            refresh = true
+            continue
+          }
+          paused = false
+          previous = result.stored
+          const old = data
+          data = next
+          for (const key of keys) {
+            if (JSON.stringify(old[key]) === JSON.stringify(data[key])) continue
+            if (key === 'tasks') taskRevision++
+            views.get(key)?.update(data[key])
+          }
+        } else {
+          if (paused || (await storage.write(value)) !== true) throw new Error()
+          previous = value
+        }
         failed = false
-        if (!pending) status('已保存')
+        if (!pending) status(saving ? '已保存' : '已同步')
       } catch {
+        if (exchange) paused = true
         if (!failed) notify('组件数据未保存，请检查存储空间或权限，再次修改可重试。')
         failed = true
         status('未保存')
@@ -52,14 +108,30 @@ export async function openWidgetStore(storage, notify) {
     }
     writing = false
   }
+  port = {
+    locked,
+    connect(fn) {
+      exchange = fn
+    },
+    pull() {
+      if (!exchange || locked) return
+      refresh = true
+      if (!writing) drain = flush()
+      return drain
+    },
+  }
+  extension?.(port)
   return {
-    ready: () => !writing && !locked && !failed,
+    registerView(key, view) {
+      views.set(key, view)
+    },
+    ready: () => !writing && !locked && !failed && !paused,
     async settled() {
       await drain
-      return !writing && !locked && !failed
+      return !writing && !locked && !failed && !paused
     },
     revision: () => taskRevision,
-    valid: async () => !locked && !writing && (await storage.read()) === previous,
+    valid: async () => !locked && !writing && !paused && (await storage.read()) === previous,
     async saveTasks(items) {
       if (!this.ready() || !this.set('tasks', { version: 1, items })) return false
       await drain
@@ -74,6 +146,10 @@ export async function openWidgetStore(storage, notify) {
     },
     set(key, value) {
       if (!keys.includes(key) || !(value === null || valid(value))) return false
+      if (paused && !exchange) {
+        notify('有待处理的跨屏更改，请在「跨屏工作台」中解决冲突。')
+        return false
+      }
       if (locked) {
         notify('本机组件数据不可用，原文件已保留。')
         return false

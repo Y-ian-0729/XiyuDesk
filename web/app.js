@@ -1,12 +1,10 @@
+import { optional } from './modules.js'
 import { paintTranslation, stopTranslation } from './tutor.js'
 import { flowGraph, activityPreview, stepDirectory } from './project-view.js'
-import { openMarket, clearThemeUndo } from './market.js'
+import { selectionTools } from './selection.js'
 import { sceneWorkspace } from './scenes.js'
 import { displayWorkspace } from './display-layout.js'
-import { market } from './market-store.js'
-import { createStudio } from './studio.js'
 import { publish } from './work-events.js'
-import { createCanvas } from './canvas.js'
 import { sampleOverview } from './overview.js'
 import {
   live,
@@ -1352,27 +1350,21 @@ function act(key) {
   const p = projects[current],
     item = content[current]
   switch (key) {
+    case 'components':
+      dismiss()
+      return openComponents()
     case 'links':
-      return canvas.links.open()
+      return useCanvas((c) => c.links.open())
     case 'market':
-      return openMarket({
-        prefs,
-        modal,
-        dismiss,
-        notify,
-        apply: applyPreferences,
-        icon,
-        esc,
-        openLibrary: () => canvas.open(true),
-      })
+      return showMarket()
     case 'studio':
-      return studio.open()
+      return useStudio()
     case 'peek':
-      return canvas.peek.open()
+      return useCanvas((c) => c.peek.open())
     case 'widgets':
-      return canvas.open(true)
+      return useCanvas((c) => c.open(true))
     case 'layout':
-      return canvas.open()
+      return useCanvas((c) => c.open())
     case 'backdrop':
       return backdrop.open()
     case 'home':
@@ -1496,7 +1488,7 @@ function act(key) {
         },
       })
     case 'commands':
-      return commandMenu()
+      return useCanvas(commandMenu)
     case 'starFilter':
       starredOnly = !starredOnly
       renderList()
@@ -1641,15 +1633,35 @@ root.addEventListener('input', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (e.isComposing || !prefs || canvas?.editing || document.querySelector('dialog[open]')) return
+  if (
+    !e.defaultPrevented &&
+    !e.repeat &&
+    !pop.children.length &&
+    e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.shiftKey
+  ) {
+    const key = e.key.toLowerCase()
+    if ((key === 'q' && !canvas) || (key === 'j' && !studio)) {
+      e.preventDefault()
+      return act(key === 'q' ? 'peek' : 'studio')
+    }
+  }
   if (!pop.children.length && (e.ctrlKey || e.metaKey) && !root.classList.contains('reading')) {
     const key = e.key.toLowerCase()
     if (e.shiftKey && key === 'l') {
       e.preventDefault()
-      return canvas.open()
+      return act('layout')
     }
     if (key === 'j' || key === ',') {
       e.preventDefault()
       return act(key === 'j' ? 'commands' : 'settings')
+    }
+    if (e.altKey && key === 'm') {
+      e.preventDefault()
+      if (!e.repeat) openComponents()
+      return
     }
     if (e.altKey && ['1', '2', '3'].includes(key)) {
       e.preventDefault()
@@ -1715,6 +1727,7 @@ addEventListener('resize', () => {
 
 function applyPreferences() {
   const settings = prefs.current()
+  if (!canvas && Object.keys(settings.frames).length) void useCanvas((c) => c.refresh())
   applyAppearance(prefs)
   week = settings.period === 'week'
   // Class changes leave the mounted conversation and unsent text intact.
@@ -1787,12 +1800,19 @@ function commandMenu() {
     () => act('links'),
     '双向同步 待办 哪里不会点哪里',
   )
-  add('智能联动', 'spark', '用自然语言配置桌面和自动化规则', () => studio.open(), 'Alt J 自动化')
+  add(
+    '跨屏工作台',
+    'layout',
+    '管理多显示器布局与共享卡片',
+    openComponents,
+    '跨屏 移动 复制 联动 共享 备份 Ctrl Alt M',
+  )
+  add('智能联动', 'spark', '用自然语言配置桌面和自动化规则', () => useStudio(), 'Alt J 自动化')
   add(
     '软件组件',
     'home',
     '把播放器、下载工具和其他应用放到桌面',
-    () => studio.open('apps'),
+    () => useStudio('apps'),
     '网易云音乐 QQ音乐 百度网盘',
   )
   add('组件速览', 'expand', '不改布局，临时打开或放大组件', () => act('peek'), 'Alt Q')
@@ -1911,7 +1931,173 @@ function insertDraft(text) {
   return true
 }
 
-let canvas, studio
+let canvas, studio, center, creatingCenter
+let creatingCanvas,
+  creatingStudio,
+  clearThemeUndo = () => {}
+const loadDesigner = optional(
+  () => import('./canvas.js'),
+  'canvas',
+  'widgets',
+  'peek',
+  'planner',
+  'links',
+  'extensions',
+  'widget-flow',
+  'frame-inspector',
+  'layers',
+)
+const loadStudio = optional(() => import('./studio.js'), 'studio')
+const loadMarket = optional(() => import('./market.js'), 'market', 'extensions')
+const readyStore = async () => (await import('./market-store.js')).market.ready()
+function ensureCanvas() {
+  return (creatingCanvas ??= Promise.all([loadDesigner(), readyStore()])
+    .then(([module]) => {
+      canvas = module.createCanvas({
+        root,
+        prefs,
+        resize,
+        icon,
+        notify,
+        footer: backdrop.footer,
+        insertDraft,
+        software: {
+          catalog: () => studio?.software.catalog() || [],
+          sync: (...args) => studio?.software.sync(...args),
+        },
+        visibility: prefs.visibility,
+      })
+      if (!root.inert) canvas.refresh()
+      return canvas
+    })
+    .catch((e) => {
+      creatingCanvas = null
+      throw e
+    }))
+}
+function unavailable() {
+  notify('组件加载失败，请重试或检查安装文件。')
+}
+function useCanvas(run) {
+  if (canvas) return run(canvas)
+  return ensureCanvas().then(run).catch(unavailable)
+}
+function ensureStudio() {
+  return (creatingStudio ??= Promise.all([loadStudio(), ensureCanvas()])
+    .then(async ([module]) => {
+      studio = await module.createStudio({
+        icon,
+        esc,
+        notify,
+        desktop: desktopTools,
+        prefs,
+        switchPreset,
+        getCanvas: () => canvas,
+      })
+      studio.start()
+      if (!root.inert) canvas.refresh()
+      return studio
+    })
+    .catch((e) => {
+      creatingStudio = null
+      throw e
+    }))
+}
+function useStudio(page) {
+  if (studio) return studio.open(page)
+  return ensureStudio()
+    .then((s) => s.open(page))
+    .catch(unavailable)
+}
+async function resumeStudio() {
+  try {
+    const text = canSync
+      ? document.querySelector('meta[name=xiyu-studio]')
+        ? await desktopRequest('studio.load')
+        : null
+      : localStorage.getItem('xiyu.studio.v1')
+    const state = text && JSON.parse(text)
+    return !!(state?.rules?.length || Object.keys(state?.bindings || {}).length)
+  } catch {
+    return true
+  }
+}
+async function showMarket() {
+  try {
+    const [module] = await Promise.all([loadMarket(), readyStore()])
+    clearThemeUndo = module.clearThemeUndo
+    module.openMarket({
+      prefs,
+      modal,
+      dismiss,
+      notify,
+      apply: applyPreferences,
+      icon,
+      esc,
+      openLibrary: () => useCanvas((c) => c.open(true)),
+    })
+  } catch {
+    unavailable()
+  }
+}
+const loadCenter = optional(() => import('./components.js'), 'components')
+const nativeScreens = canSync && !!document.querySelector('meta[name=xiyu-cross-screen]')
+const crossKey = 'xiyu.cross-screen.v1'
+function enabled() {
+  if (nativeScreens) return !!prefs.describe?.().multi
+  try {
+    return localStorage.getItem(crossKey) === '1'
+  } catch {
+    return false
+  }
+}
+async function setEnabled(on) {
+  if (nativeScreens) {
+    const active = await desktopRequest('display.multi', { enabled: on })
+    void prefs.checkDisplay()
+    return active === true
+  }
+  if (on) localStorage.setItem(crossKey, '1')
+  else localStorage.removeItem(crossKey)
+  return on
+}
+function getCenter() {
+  return (creatingCenter ??= loadCenter()
+    .then(async (m) => {
+      center = m.createCenter({
+        prefs,
+        notify,
+        apply: applyPreferences,
+        getCanvas: () => canvas,
+        editLayout: () => act('layout'),
+        native: nativeScreens,
+        enabled,
+        setEnabled,
+      })
+      await center.sync()
+      return center
+    })
+    .catch((error) => {
+      creatingCenter = null
+      throw error
+    }))
+}
+function openComponents() {
+  getCenter()
+    .then((hub) => {
+      if (!document.querySelector('dialog[open]')) hub.open()
+    })
+    .catch(() => notify('跨屏工作台暂时不可用，请检查安装文件。'))
+}
+function restoreComponents() {
+  if (!focusTimer) return
+  if (center) return center.sync()
+  if (enabled()) return getCenter().catch(() => notify('跨屏工作台未加载，请在组件库中重试。'))
+}
+window.addEventListener('storage', (e) => {
+  if (prefs && !nativeScreens && (e.key === crossKey || e.key === null)) void restoreComponents()
+})
+window.addEventListener('xiyu:open-components', openComponents)
 async function startWorkspace() {
   root.inert = true
   prefs = await workspace(workspaceStorage, notify)
@@ -1925,8 +2111,10 @@ async function startWorkspace() {
           document.querySelector('dialog[open],#pop > *') ||
           document.body.classList.contains('watching')
         ),
+      modeChanged: restoreComponents,
       changed: ({ name }) => {
-        if (!canvas) return
+        restoreComponents()
+        if (!focusTimer) return
         clearThemeUndo()
         prefs.resetScreen?.()
         applyPreferences()
@@ -1965,7 +2153,6 @@ async function startWorkspace() {
     },
     notify,
   })
-  await market.ready()
   focusTimer = createFocus({
     icon,
     notify,
@@ -1975,33 +2162,28 @@ async function startWorkspace() {
   })
   focusTimer.configure(prefs.state.minutes, prefs.state.rest)
   configureMusic(prefs.state, prefs.update, notify)
-  studio = await createStudio({
+  const invoke =
+    (key) =>
+    (...args) =>
+      useCanvas((c) => c.personal[key](...args))
+  selectionTools(
+    { writeDiary: invoke('writeDiary'), makeCard: invoke('makeCard'), explain: invoke('explain') },
     icon,
-    esc,
-    notify,
-    desktop: desktopTools,
-    prefs,
-    switchPreset,
-    getCanvas: () => canvas,
-  })
-  canvas = createCanvas({
-    root,
-    prefs,
-    resize,
-    icon,
-    notify,
-    footer: backdrop.footer,
-    insertDraft,
-    software: studio.software,
-    visibility: prefs.visibility,
-  })
-  studio.start()
+  )
+  if (await resumeStudio()) await ensureStudio().catch(unavailable)
+  if (
+    !canvas &&
+    (Object.keys(prefs.current().frames).length ||
+      document.querySelector('meta[name=xiyu-resume-links]'))
+  )
+    await ensureCanvas().catch(unavailable)
   void restorePhotos(prefs, notify)
   applyAppearance(prefs)
   week = prefs.current().period === 'week'
   navigate(-1)
   if (prefs.current().compact) rail(true)
   dock()
+  await restoreComponents()
   root.inert = false
   prefs.startScenes()
   void desktopTools.start()

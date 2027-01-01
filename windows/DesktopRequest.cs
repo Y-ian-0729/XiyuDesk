@@ -61,6 +61,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
                 "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
                 "studio.load" or "player.list" or "downloads.pick" or "downloads.list" => Fields(args),
                 "display.current" => Fields(args),
+                "display.multi" => Fields(args, "enabled") &&
+                    args.GetProperty("enabled").ValueKind is JsonValueKind.True or JsonValueKind.False,
                 "display.load" => Fields(args, "id") && DisplayLayouts.ValidId(args.GetProperty("id").GetString()),
                 "display.save" => DisplayLayouts.Bytes(args) != null,
                 "studio.save" => WindowSettings.StudioBytes(args) != null,

@@ -258,7 +258,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
     ${prefs.state.bookmarks.length ? `<button id="cleanStars" class="cleanStars">清除保存在本机的 ${prefs.state.bookmarks.length} 个星标</button>` : ''}`
   }
   function transfer() {
-    return `<button class="btn cta" data-act="market">主题市场 · 分享整套桌面</button><h3>分享当前方案</h3><p>简版代码只含内置组件与外观偏好。要包含扩展或自选壁纸，请使用主题市场。星标、常用指令、音乐、会话和账号信息均不会随方案分享。</p>
+    return `<button class="btn cta" data-act="market">主题市场 · 分享整套桌面</button> <button type="button" class="btn" data-act="components">跨屏工作台</button><h3>分享当前方案</h3><p>简版代码只含内置组件与外观偏好。要包含扩展或自选壁纸，请使用主题市场。星标、常用指令、音乐、会话和账号信息均不会随方案分享。</p>
       <textarea aria-label="当前方案代码" readonly id="shareOut" spellcheck="false"></textarea>
       <button class="btn" id="copyStyle">${icon('copy', 17)}复制方案代码</button>
       <h3>导入方案</h3><p>点「应用」替换当前方案。关闭面板前，可撤销此方案最近一次导入，恢复导入前的设置。</p>

@@ -200,6 +200,11 @@ async function run() {
       }
     }
     await stationary()
+    // Activate the layout renderer before simulating a custom dock position.
+    await key('Alt+q')
+    await $('#utility-peek[open]').waitFor()
+    await key('Escape')
+    await stationary()
     await page.evaluate(() => {
       const root = document.querySelector('#desktop')
       const node = document.querySelector('#dock')

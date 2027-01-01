@@ -110,7 +110,7 @@ export function request(method, params = {}) {
         method === 'display.current' ||
         method === 'display.load'
         ? 2200
-        : ['market.export', 'personal.export', 'downloads.pick'].includes(method)
+        : ['market.export', 'personal.export', 'downloads.pick', 'display.multi'].includes(method)
           ? 600000
           : method.startsWith('organize.')
             ? 180000

@@ -6,6 +6,7 @@ const names = [
   'app.js',
   'canvas.js',
   'canvas.css',
+  'toolbar.css',
   'frame-geometry.js',
   'multi-geometry.js',
   'layers.js',
@@ -14,6 +15,16 @@ const names = [
   'conditions.js',
   'scenes.js',
   'scenes.css',
+  'modules.js',
+  'selection.js',
+  'components.js',
+  'components.css',
+  'transfer-component.js',
+  'transfer-component.css',
+  'shared-cards.js',
+  'scene-link.js',
+  'screen-bundle.js',
+  'screen-bundle.css',
   'frame-inspector.js',
   'frame-inspector.css',
   'widget-flow.css',
@@ -114,6 +125,8 @@ export function routes(
   tutorKey = null,
   studio = false,
   displays = false,
+  crossScreen = false,
+  resumeLinks = links,
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
@@ -124,9 +137,15 @@ export function routes(
       : policy
   const entries = new Map()
   for (const name of names) {
-    let buffer = readFileSync(new URL('../web/' + name, import.meta.url))
+    const source = new URL('../web/' + name, import.meta.url)
+    let buffer
     if (name === 'index.html') {
+      buffer = readFileSync(source)
       const tags =
+        (crossScreen && desktopToken ? '<meta name="xiyu-cross-screen" content="1">' : '') +
+        (resumeLinks && links && desktopToken
+          ? '<meta name="xiyu-resume-links" content="1">'
+          : '') +
         (displays && desktopToken ? '<meta name="xiyu-displays" content="1">' : '') +
         (studio && desktopToken ? '<meta name="xiyu-studio" content="1">' : '') +
         (links && desktopToken ? '<meta name="xiyu-links" content="1">' : '') +
@@ -147,6 +166,15 @@ export function routes(
         res.end()
         return
       }
+      // Optional tools should not occupy server RAM before their first request.
+      if (!buffer)
+        try {
+          buffer = readFileSync(source)
+        } catch {
+          res.writeHead(404)
+          res.end()
+          return
+        }
       res.writeHead(200, {
         'Content-Type': type + '; charset=utf-8',
         'Content-Length': buffer.length,

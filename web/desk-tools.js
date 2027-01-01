@@ -77,9 +77,9 @@ function revealMatch(text) {
 
 export function createNotes(node, icon, store, personal, planner, notify) {
   const saved = store.get('notes')
-  const pages = [0, 1, 2].map((i) =>
-    typeof saved?.pages?.[i] === 'string' ? saved.pages[i].slice(0, 1500) : '',
-  )
+  const readPage = (value, i) =>
+    typeof value?.pages?.[i] === 'string' ? value.pages[i].slice(0, 1500) : ''
+  const pages = [0, 1, 2].map((i) => readPage(saved, i))
   let index = [0, 1, 2].includes(saved?.index) ? saved.index : 0
   const views = pages.map(() => ({ start: 0, end: 0, scroll: 0 }))
   const tool = (name, tip, glyph) =>
@@ -249,6 +249,16 @@ export function createNotes(node, icon, store, personal, planner, notify) {
   store.observe((message) => {
     label.textContent = message
   })
+  store.registerView?.('notes', {
+    busy: (data) => document.activeElement === text && text.value !== readPage(data, index),
+    update(data) {
+      // The selected page and caret belong to this window.
+      for (const i of [0, 1, 2]) pages[i] = readPage(data, i)
+      if (text.value !== pages[index]) text.value = pages[index]
+      count()
+      if (!search.hidden) find()
+    },
+  })
   count()
   return {
     append(value) {
@@ -280,9 +290,11 @@ export function createCountdown(node, icon, store, notify) {
     typeof g.title === 'string' &&
     g.title.trim().length > 0 &&
     g.title.length <= 32
-  let goals = [saved, ...(Array.isArray(saved?.others) ? saved.others : [])]
-    .filter(valid)
-    .map(({ title, date, since }) => ({ title, date, ...(validDate(since) ? { since } : {}) }))
+  const readGoals = (data) =>
+    [data, ...(Array.isArray(data?.others) ? data.others : [])]
+      .filter(valid)
+      .map(({ title, date, since }) => ({ title, date, ...(validDate(since) ? { since } : {}) }))
+  let goals = readGoals(saved)
   let mode = goals.length ? 'show' : 'add',
     timer,
     active = false
@@ -435,6 +447,15 @@ export function createCountdown(node, icon, store, notify) {
   new MutationObserver(tick).observe(document.body, {
     attributes: true,
     attributeFilter: ['class'],
+  })
+  store.registerView?.('countdown', {
+    busy: () =>
+      mode === 'edit' ||
+      (mode === 'add' && (title.value || date.value || form.contains(document.activeElement))),
+    update(data) {
+      goals = readGoals(data)
+      render(goals.length ? 'show' : 'add')
+    },
   })
   render(mode)
   return {

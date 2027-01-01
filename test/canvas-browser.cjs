@@ -26,7 +26,10 @@ async function run() {
     const cmd = (id) => click('[data-cmd="' + id + '"]')
     const get = () =>
       p.evaluate(() => JSON.parse(localStorage.getItem('xiyu.workspace.v1')).profiles[0].frames)
-    const open = () => click('#layout-open')
+    const open = async () => {
+      await click('#layout-open')
+      await $('#board-tools').waitFor()
+    }
     const near = (a, b) => assert.ok(Math.abs(a - b) < 1.6, a + ' not near ' + b)
     async function capture(name) {
       if (!process.env.XIYU_CAPTURE) return

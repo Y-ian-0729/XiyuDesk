@@ -98,6 +98,42 @@ internal sealed record ScreenPreference(int Version, bool Enabled, string? Ancho
     };
 }
 
+// Both the tray and the top-level WebView ask the leader to change the same
+// machine-local setting. A repeated command is idempotent, even while a
+// confirmation dialog pumps messages from other workbenches.
+internal sealed class ScreenSwitch
+{
+    private bool busy;
+
+    internal async Task Set(bool enabled, Func<bool> actual, Func<bool> confirm, Action apply,
+        Action<bool>? respond, Action publish, Func<Task> closeOthers)
+    {
+        if (busy || actual() == enabled)
+        {
+            respond?.Invoke(actual());
+            return;
+        }
+        busy = true;
+        try
+        {
+            if (confirm()) apply();
+            // Publish the persisted value even if the request was refused or
+            // saving failed. Only a successful change invalidates other views.
+            var result = actual();
+            try { respond?.Invoke(result); }
+            finally
+            {
+                if (result == enabled)
+                {
+                    try { publish(); }
+                    finally { if (!result) await closeOthers(); }
+                }
+            }
+        }
+        finally { busy = false; }
+    }
+}
+
 internal sealed class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");

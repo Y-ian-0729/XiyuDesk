@@ -1,0 +1,96 @@
+#layout-transfer {
+  position: fixed;
+  bottom: 6px;
+  left: 12px;
+  z-index: 121;
+  font:
+    13px/1.55 'Microsoft YaHei UI',
+    sans-serif;
+  color: #d2e4f5;
+  --tx: var(--accent, #65efd3);
+}
+#layout-transfer [hidden],
+body.board-preview #layout-transfer {
+  display: none !important;
+}
+#layout-transfer button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid #97dce52e;
+  padding: 5px 12px;
+  border-radius: 9px;
+  background: #a2c8df0e;
+  cursor: pointer;
+}
+#layout-transfer button:not(:disabled):hover,
+#layout-transfer [data-over],
+#layout-transfer button:focus-visible {
+  color: var(--tx);
+  border-color: var(--tx);
+  background: #28616a66;
+}
+#layout-transfer button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#layout-transfer [data-tx='toggle'],
+#layout-transfer [data-tx='accept'] {
+  color: var(--tx);
+  background: #102535;
+}
+#layout-transfer .tx-card {
+  position: absolute;
+  bottom: 40px;
+  left: 0;
+  width: min(285px, calc(100vw - 24px));
+  max-height: calc(100vh - 124px);
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: linear-gradient(140deg, #122a3bee, #09121ffc);
+  border: 1px solid #95c9ec3d;
+  box-shadow: 0 12px 36px #0006;
+  border-radius: 16px;
+  backdrop-filter: blur(14px);
+}
+#layout-transfer b {
+  color: var(--tx);
+}
+#layout-transfer small {
+  font: inherit;
+  color: #a7bed5;
+  overflow-wrap: anywhere;
+}
+#layout-transfer small:empty,
+#layout-transfer [data-destinations]:empty {
+  display: none;
+}
+#layout-transfer [data-move-row],
+#layout-transfer [data-destinations] {
+  display: grid;
+  gap: 8px;
+}
+#layout-transfer :is([data-copy-row], [data-decision]) {
+  display: flex;
+  gap: 8px;
+}
+#layout-transfer :is([data-copy-row], [data-decision]) button {
+  flex: 1;
+  padding-inline: 4px;
+}
+#layout-transfer [data-tx='accept'] {
+  flex: 2;
+}
+body:has(#layout-transfer) #board-help {
+  padding-left: 88px;
+}
+body:has(#layout-transfer) #board-help .board-tip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1050px) {
+  body:has(#layout-transfer) #board-help .board-size small {
+    display: none;
+  }
+}

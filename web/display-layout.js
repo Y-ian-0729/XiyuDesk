@@ -1,4 +1,4 @@
-import { layoutFields, encodeLook, decodeLook } from './workspace.js'
+import { layoutFields, encodeLook, decodeLook, validPresets } from './workspace.js'
 import { validSwitches } from './conditions.js'
 
 const idPattern = /^[a-f0-9]{64}$/
@@ -34,7 +34,7 @@ export function readLayout(text) {
 
 // Display files contain page layouts, visual options, rule conditions and active preset only.
 // Shared documents such as notes and project data stay outside this store.
-export function displayWorkspace(base, { request, busy, notify, changed }) {
+export function displayWorkspace(base, { request, busy, notify, changed, modeChanged }) {
   let selected = null,
     pending = false,
     running,
@@ -47,7 +47,7 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
   const state = new Proxy(base.state, {
     get(target, key) {
       if (key === 'active') return selected?.document.active ?? target.active
-      if (key === 'switches' && selected) return selected.document.switches
+      if (key === 'switches' && selected) return selected.document[key]
       return target[key]
     },
   })
@@ -88,7 +88,9 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
         screen.next = null
         try {
           if ((await request('display.save', { id: screen.id, value })) !== true) throw Error()
+          screen.lastOK = true
         } catch (error) {
+          screen.lastOK = false
           notify(
             screen.name +
               (error?.message?.includes('其他窗口')
@@ -109,10 +111,50 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
     }
     screen.document = document
     screen.next = serialized
-    void flush(screen)
+    if (!screen.saving) screen.flushing = flush(screen)
     return true
   }
+  async function whenSaved() {
+    const screen = selected
+    if (!screen) return !unreachable && base.whenSaved()
+    await screen.flushing
+    return screen.lastOK !== false
+  }
+  async function restorePresets(data) {
+    if (!writable() || !validPresets(data)) return false
+    const screen = selected
+    if (!screen) return base.restorePresets(data)
+    screen.restoring = true
+    try {
+      await screen.flushing
+      if (selected !== screen || pending || disposed) return false
+      const { profiles, switches, active } = data
+      const next = readLayout(
+        JSON.stringify({
+          ...screen.document,
+          active,
+          switches,
+          looks: profiles.map(encodeLook),
+          profiles: profiles.map(({ frames, forms }) => ({ frames, forms })),
+        }),
+      )
+      const value = JSON.stringify(next)
+      if (
+        new TextEncoder().encode(value).length > 262144 ||
+        (await request('display.save', { id: screen.id, value })) !== true
+      )
+        return false
+      screen.document = next
+      screen.lastOK = true
+      return true
+    } catch {
+      return false
+    } finally {
+      screen.restoring = false
+    }
+  }
   function writable() {
+    if (selected?.restoring) return false
     if (!unreachable) return true
     notify('当前屏幕的布局读取失败，已暂停保存。请返回原屏幕或等待读取恢复后再试。')
     return false
@@ -188,6 +230,7 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
     if (multi || selected?.multi)
       for (const id of screens.keys()) if (id !== selected?.id) screens.delete(id)
     if (display?.id === selected?.id) {
+      const oldMode = selected?.multi
       unreachable = false
       if (selected)
         Object.assign(selected, {
@@ -198,6 +241,7 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
           height: display.height,
         })
       pending = false
+      if (oldMode !== selected?.multi) modeChanged?.()
       indicator()
       return
     }
@@ -277,6 +321,9 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
     }
     if (
       selected?.multi &&
+      !(
+        data.method === 'widgets.save' && document.documentElement.hasAttribute('data-shared-cards')
+      ) &&
       ['studio.save', 'widgets.save', 'personal.save', 'market.save'].includes(data.method)
     ) {
       notify('其他屏幕已修改共用内容。请先保存本屏布局，再从托盘重新加载以查看最新内容。')
@@ -302,6 +349,8 @@ export function displayWorkspace(base, { request, busy, notify, changed }) {
   return {
     ...base,
     state,
+    whenSaved,
+    restorePresets,
     update,
     edit,
     current,

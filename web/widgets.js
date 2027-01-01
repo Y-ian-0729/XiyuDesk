@@ -1,7 +1,7 @@
 import { createCountdown, createNotes } from './desk-tools.js'
 import { createPeek } from './peek.js'
 import { connectLibraries } from './links.js'
-import { personalTools } from './personal.js'
+import { personalTools, retryCard } from './personal.js'
 import { importTasks } from './task-import.js'
 import { market } from './market-store.js'
 import { palettes } from './workspace.js'
@@ -10,8 +10,10 @@ import { openWidgetStore } from './widget-store.js'
 import { widgetStorage, sampleResources } from './desktop.js'
 import { publish } from './work-events.js'
 import { createPlanner } from './planner.js'
-import { createResources } from './resources.js'
-import { createWeather } from './weather.js'
+import { optional } from './modules.js'
+
+const loadResources = optional(() => import('./resources.js'), 'resources')
+const loadWeather = optional(() => import('./weather.js'), 'weather')
 
 const extras = [
   ['calendar', '日历', '月视图 · 标记待办日期', 'calendar', '#78b8ff', 320, 320],
@@ -137,13 +139,37 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
   let loading,
     store,
     planner,
-    resources,
-    weather,
     countdown,
     notes,
     active = new Set(),
     temporary,
     editing = false
+  const enabled = (id) => active.has(id) || id === temporary
+  const syncResources = deferred('resources', loadResources, ({ createResources }) =>
+    createResources({ node: nodes.resources, icon, sample: sampleResources }),
+  )
+  const syncWeather = deferred('weather', loadWeather, ({ createWeather }) =>
+    createWeather({ node: nodes.weather, store, icon, notify }),
+  )
+  function deferred(id, load, create) {
+    let view, pending
+    return async function sync() {
+      if (view) return view.setActive(enabled(id) && !editing)
+      if (pending || !enabled(id)) return
+      pending = true
+      try {
+        const api = await load()
+        // A peek can close or a layout can change while assets are in flight.
+        if (!enabled(id)) return
+        view = create(api)
+        view.setActive(!editing)
+      } catch {
+        if (enabled(id)) retryCard(nodes[id], sync)
+      } finally {
+        pending = false
+      }
+    }
+  }
   function prepare(id) {
     const ctx = { store, icon, notify }
     if (['tasks', 'calendar', 'notes'].includes(id))
@@ -170,8 +196,6 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
     if (!(await store.settled())) throw new Error('更改暂未写入本机，请检查空间')
   }
   function update() {
-    const enabled = (id) => active.has(id) || id === temporary
-    const ctx = { store, icon, notify }
     personal.sync(enabled, editing)
     software?.sync(softwareViews, enabled, editing)
     for (const [id, entry] of views) {
@@ -184,13 +208,10 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
         })
       entry.controller?.setActive(enabled(id) && !editing)
     }
-    if (enabled('resources'))
-      resources ??= createResources({ ...ctx, node: nodes.resources, sample: sampleResources })
-    resources?.setActive(enabled('resources') && !editing)
+    void syncResources()
     if (!store) return
     for (const id of ['tasks', 'calendar', 'notes', 'countdown']) if (enabled(id)) prepare(id)
-    if (enabled('weather')) weather ??= createWeather({ ...ctx, node: nodes.weather })
-    weather?.setActive(enabled('weather') && !editing)
+    void syncWeather()
     planner?.setActive(enabled('calendar'), enabled('tasks'))
     countdown?.setActive(enabled('countdown'))
   }
@@ -277,7 +298,7 @@ export function createCatalog(icon, page, toggle, close) {
   panel.id = 'widget-library'
   panel.setAttribute('aria-label', '组件库')
   panel.hidden = true
-  panel.innerHTML = `<div class="shelf-head"><div><b>${icon('layout', 21)}组件库</b><span>${page}</span></div><button type="button" data-close aria-label="收起组件库">${icon('x', 18)}</button></div>
+  panel.innerHTML = `<div class="shelf-head"><div><b>${icon('layout', 21)}组件库</b><span>${page}</span></div><button id="components-open" type="button" title="管理多屏布局与共享卡片 (Ctrl + Alt + M)" aria-keyshortcuts="Control+Alt+M">跨屏工作台</button><button type="button" data-close aria-label="收起组件库">${icon('x', 18)}</button></div>
    <div class="shelf-tabs"><button data-tab="extra">实用组件</button><button data-tab="base">工作台</button><button data-tab="active">已添加 <span></span></button></div>
    <label class="shelf-find">${icon('search', 16)}<input type="search" aria-label="搜索组件" placeholder="搜索组件、用途或来源" maxlength="64"></label>
    <div class="shelf-items"></div>
@@ -374,7 +395,10 @@ export function createCatalog(icon, page, toggle, close) {
     } else if (id) toggle([id])
     else if (button.dataset.set) toggle(sets[button.dataset.set].filter((id) => !boxes[id]))
     else if (button === kit) toggle(group.filter((id) => !boxes[id]))
-    else close()
+    else if (button.id === 'components-open') {
+      close(true)
+      window.dispatchEvent(new Event('xiyu:open-components'))
+    } else close()
   }
   return {
     panel,

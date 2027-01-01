@@ -16,7 +16,10 @@ async function run() {
       click = (s) => $(s).click(),
       cmd = (id) => click('[data-market="' + id + '"]')
     const key = (k) => page.keyboard.press(k)
-    const open = () => click('#market-open')
+    const open = async () => {
+      await click('#market-open')
+      await $('#theme-market').waitFor()
+    }
     const profile = () =>
       page.evaluate(() => JSON.parse(localStorage.getItem('xiyu.workspace.v1')).profiles[0])
     async function fresh() {

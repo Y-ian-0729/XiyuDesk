@@ -12,7 +12,9 @@ internal sealed partial class Workbench
     private Workbench OwnerWindow => leader ?? this;
     private DesktopService SharedService => OwnerWindow.desktop ??= new DesktopService();
     private readonly Dictionary<string, Workbench> otherWindows = [];
-    private readonly ToolStripMenuItem multiMenu = new("多屏工作台") { Visible = false };
+    private readonly ToolStripMenuItem multiMenu = new("跨屏工作台") { Visible = false };
+    private readonly ScreenSwitch screenSwitch = new();
+    private TaskCompletionSource? observedShutdown;
     private readonly System.Windows.Forms.Timer screenWatch = new() { Interval = 1800 };
     private PageRevision revision = new();
     private ScreenPreference mode = ScreenPreference.Off;
@@ -59,7 +61,7 @@ internal sealed partial class Workbench
         }
         catch (Exception ex) when (SettingError(ex) || ex is InvalidOperationException or Win32Exception)
         {
-            Warn("未能恢复多屏工作台", "已保留原有配置。请检查显示器和本地目录。");
+            Warn("未能恢复跨屏工作台", "已保留原有配置。请检查显示器和本地目录。");
         }
     }
 
@@ -81,7 +83,7 @@ internal sealed partial class Workbench
             multiMenu.DropDownItems.RemoveAt(0);
             old.Dispose();
         }
-        AddAction(multiMenu, "每屏独立工作台", ToggleScreens, selected: mode.Enabled);
+        AddAction(multiMenu, "启用跨屏工作台", () => _ = SetScreens(!mode.Enabled), selected: mode.Enabled);
         attach.Visible = detach.Visible = remember.Visible = reload.Visible = !mode.Enabled;
         pause.Visible = !mode.Enabled && layer != null;
         if (!mode.Enabled) return;
@@ -136,15 +138,46 @@ internal sealed partial class Workbench
             SaveMode(mode.Pin(id, pin));
     }
 
-    private void ToggleScreens()
+    private Task SetScreens(bool enable, Workbench? requester = null,
+        Func<bool>? stillCurrent = null, Action<bool>? respond = null)
     {
-        if (reconciling || closing || Windows().Any(w => w.choosing || !w.Enabled)) return;
-        var enable = !mode.Enabled;
-        var question = enable
-            ? "在每块可识别的扩展显示器上打开独立工作台？\n\n每个窗口绑定到一块屏幕，布局和固定状态分别保存。下次启动或重连时自动恢复。已固定的屏幕会覆盖该屏幕的桌面图标。\n\n请先保存正在编辑的布局。"
-            : "退出多屏模式并只保留主窗口？\n\n其他窗口将关闭，未保存的布局和未发送的草稿会丢失。各屏幕已保存的布局与固定偏好将保留。";
-        if (MessageBox.Show(question, "每屏独立工作台", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes || IsDisposed || closing) return;
+        bool Ready() => preferences != null && !reconciling && !IsDisposed && !Disposing && !closing &&
+            !quitting && (stillCurrent?.Invoke() ?? true) && !Windows().Any(w => w.choosing || !w.Enabled);
+
+        bool Confirm()
+        {
+            if (!Ready()) return false;
+            var here = requester ?? AccessibleWindow();
+            var question = enable
+                ? "启用跨屏工作台？\n\n每块可识别的扩展屏幕将打开独立工作台。你可以跨屏传送组件、同步卡片、手动联动布局方案和备份多屏布局。\n\n每屏分别保存布局与固定状态，启动或重连时自动恢复。固定后会覆盖该屏桌面图标。请先保存正在编辑的布局。"
+                : "停用所有窗口的跨屏工作台？\n\n" +
+                    (requester?.leader != null ? "本窗口和其他副窗口将关闭，只保留主窗口。" : "所有副窗口将关闭，只保留主窗口。") +
+                    "未保存的布局和未发送的草稿会丢失，请先保存需要保留的内容。\n\n已保存的各屏布局和固定偏好会保留。";
+            using var detached = here.DialogOwner();
+            return MessageBox.Show(detached ?? here, question, "跨屏工作台", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes && Ready();
+        }
+
+        async Task Finish()
+        {
+            // The initiating satellite must receive its reply before its
+            // WebView is removed. Wait for its next display.current round trip.
+            // A frozen or reloading view must not prevent shutdown.
+            if (requester is { leader: not null, IsDisposed: false })
+            {
+                var seen = requester.observedShutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await Task.WhenAny(seen.Task, Task.Delay(1200));
+                requester.observedShutdown = null;
+            }
+            if (!mode.Enabled && !IsDisposed && !Disposing) CloseOthers();
+        }
+
+        return screenSwitch.Set(enable, () => mode.Enabled, Confirm, () => ApplyScreens(enable),
+            respond, () => NotifyScreens("""{"type":"xiyu.displays"}"""), Finish);
+    }
+
+    private void ApplyScreens(bool enable)
+    {
         if (enable)
         {
             var info = DesktopLayer.CurrentDisplay(Handle, layer);
@@ -157,13 +190,12 @@ internal sealed partial class Workbench
             if (layer != null) next = next.Pin(info.Id, true);
             if (!SaveMode(next)) return;
             screenWatch.Start();
-            ReconcileScreens();
+            ReconcileScreens(announce: false);
         }
         else
         {
             if (!SaveMode(mode with { Enabled = false })) return;
             screenWatch.Stop();
-            CloseOthers();
             bound = null;
             Text = ScreenTitle;
             if (parked || !Visible)
@@ -173,7 +205,6 @@ internal sealed partial class Workbench
                 Bounds = DesktopLayer.Fit(Bounds, Screen.FromHandle(Handle).WorkingArea);
             }
         }
-        NotifyScreens("""{"type":"xiyu.displays"}""");
     }
 
     private void Bind(DisplayLayouts.Target target, bool opening)
@@ -226,7 +257,7 @@ internal sealed partial class Workbench
         SendMotionHint();
     }
 
-    private void ReconcileScreens()
+    private void ReconcileScreens(bool announce = true)
     {
         if (!mode.Enabled || IsDisposed || Disposing || closing || reconciling) return;
         reconciling = true;
@@ -262,7 +293,7 @@ internal sealed partial class Workbench
                 child.Show();
                 changed = true;
             }
-            if (changed) NotifyScreens("""{"type":"xiyu.displays"}""");
+            if (changed && announce) NotifyScreens("""{"type":"xiyu.displays"}""");
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException)
         {

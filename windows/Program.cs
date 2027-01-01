@@ -245,6 +245,16 @@ internal sealed partial class Workbench : Form
         }
     }
 
+    // Explorer is the native parent of pinned workbenches. It must never
+    // become a modal dialog owner or lose input to a WebView request.
+    private Form? DialogOwner() => layer == null && Visible && WindowState != FormWindowState.Minimized ? null :
+        new Form
+        {
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual,
+            Bounds = Screen.FromHandle(Handle).WorkingArea
+        };
+
     private async void OnRequest(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (IsDisposed || Disposing || activeWeb == null || !ReferenceEquals(sender, activeWeb)) return;
@@ -261,6 +271,18 @@ internal sealed partial class Workbench : Form
                 // Only the trusted WebView receives the session credential.
                 reply = JsonSerializer.Serialize(new { id = request.Id, result = sessionKey });
             }
+            else if (request.Method == "display.multi")
+            {
+                // Leave the WebView2 callback stack before showing native UI.
+                await Task.Yield();
+                if (!Current()) return;
+                await OwnerWindow.SetScreens(request.Params.GetProperty("enabled").GetBoolean(), this, Current,
+                    result =>
+                    {
+                        if (Current()) activeWeb!.PostWebMessageAsJson(JsonSerializer.Serialize(new { id = request.Id, result }));
+                    });
+                return;
+            }
             else if (request.Export != null || request.Method == "downloads.pick")
             {
                 if (choosing) reply = JsonSerializer.Serialize(new { id = request.Id, error = "请先完成上一次选择。" });
@@ -274,12 +296,7 @@ internal sealed partial class Workbench : Form
                         // never become the owner of our file or folder picker.
                         await Task.Yield();
                         if (!Current()) return;
-                        using var detachedOwner = layer == null ? null : new Form
-                        {
-                            ShowInTaskbar = false,
-                            StartPosition = FormStartPosition.Manual,
-                            Bounds = Screen.FromHandle(Handle).WorkingArea
-                        };
+                        using var detachedOwner = DialogOwner();
                         if (request.Export is { } package)
                         {
                             var destination = package.Choose(detachedOwner ?? this);
@@ -306,13 +323,19 @@ internal sealed partial class Workbench : Form
             {
                 request = request with { Page = revision, BoundDisplay = bound?.Info.Id };
                 if (request.Method == "display.current")
-                    request = request with { Display = bound?.Info ?? DesktopLayer.CurrentDisplay(Handle, layer) };
+                    request = request with { Display = bound == null ? DesktopLayer.CurrentDisplay(Handle, layer) :
+                        bound.Info with { Multi = OwnerWindow.mode.Enabled } };
                 reply = await SharedService.Handle(request);
                 if (request.Notification() is { } note && OwnerWindow.mode.Enabled &&
                     !JsonSerializer.Deserialize<JsonElement>(reply).TryGetProperty("error", out _))
                     OwnerWindow.NotifyScreens(note, this);
             }
-            if (Current()) activeWeb!.PostWebMessageAsJson(reply);
+            if (Current())
+            {
+                activeWeb!.PostWebMessageAsJson(reply);
+                if (request is { Method: "display.current", Display.Multi: false })
+                    observedShutdown?.TrySetResult();
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or
             System.Runtime.InteropServices.COMException) { }
@@ -391,7 +414,7 @@ internal sealed partial class Workbench : Form
         if (bound != null) RestoreWindow();
         var text = bound == null
             ? "固定后可直接点击、拖动和输入，当前显示器的桌面图标会被工作台遮住。\n\n右键托盘图标可暂时显示桌面图标，双击可还原普通窗口。要固定吗？"
-            : $"将工作台固定到{bound.Info.Name}并记住此屏幕的固定状态？\n\n桌面图标会被遮住，可在托盘「多屏工作台」中分别显示图标或还原窗口。";
+            : $"将工作台固定到{bound.Info.Name}并记住此屏幕的固定状态？\n\n桌面图标会被遮住，可在托盘「跨屏工作台」中分别显示图标或还原窗口。";
         if (MessageBox.Show(this, text,
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
             != DialogResult.Yes) return;
