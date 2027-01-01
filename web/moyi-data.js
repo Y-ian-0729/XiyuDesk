@@ -1,3 +1,5 @@
+import { localDay, validDay } from './dates.js'
+export { localDay, validDay }
 // Local projections only. Profiles, file paths, embeds and account secrets never enter the notebook.
 export const moods = {
   happy: ['开心', '#7ce2c9'],
@@ -22,20 +24,6 @@ const field = (s, max) => typeof s === 'string' && s.length <= max
 const validId = (s) => field(s, 160) && /^[^\s\x00-\x1f\x7f]+$/u.test(s)
 const validKey = (table, s) => typeof s === 'string' && Object.hasOwn(table, s)
 const pad = (n) => String(n).padStart(2, '0')
-export function localDay(now = new Date()) {
-  return (
-    String(now.getFullYear()).padStart(4, '0') +
-    '-' +
-    pad(now.getMonth() + 1) +
-    '-' +
-    pad(now.getDate())
-  )
-}
-export function validDay(day) {
-  if (!field(day, 10) || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(day)) return false
-  const date = new Date(day + 'T00:00:00Z')
-  return !isNaN(date) && date.toISOString().startsWith(day)
-}
 // Preserve the date as written, even if the importing machine is in a different time zone.
 const stamp = (s) =>
   field(s, 40) &&

@@ -1,12 +1,14 @@
 import { canSync, sessionKey } from './desktop.js'
+import { installed } from './packs.js'
 
-const kinds = ['moyi', 'kmp']
 const labels = { moyi: '墨忆日记', kmp: '哪里不会点哪里' }
 const available = canSync && !!document.querySelector('meta[name="xiyu-links"]')
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const fmt = (time) => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
 
 export function connectLibraries({ personal, loadWidgets, planner, icon, notify }) {
+  const paused = installed('moyi') && !installed('agenda')
+  const kinds = ['moyi', 'kmp'].filter((kind) => installed(kind) && !(kind === 'moyi' && paused))
   const badge = document.getElementById('links-open')
   const panel = document.createElement('dialog')
   panel.className = 'library-links'
@@ -14,6 +16,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
   panel.innerHTML = `<header><div><small>汐屿　/　本机连接</small><h2 id="links-heading">数据同步</h2></div>
     <button class="iconBtn" data-close aria-label="关闭">${icon('x', 21)}</button></header>
     <p>${available ? '首次连接会合并两边已有的记录。此后新增、修改和删除都会同步。' : '请启动 Windows 桌面版，预览页无法访问本机资料。'}</p>
+    ${paused ? '<p>墨忆同步同时包含待办。安装「日程与记录」后即可使用。</p>' : ''}
     <div data-streams></div>
     <footer>${icon('exchange', 16)}<span>只在这台电脑上交换数据。关闭面板后继续同步，编辑时暂缓更新。</span></footer>`
   document.body.append(panel)
@@ -242,7 +245,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
   }
 
   async function tick(kind, action) {
-    if (!available || busy) return
+    if (!available || !kinds.length || busy || (kind && !kinds.includes(kind))) return
     busy = true
     clearTimeout(timer)
     try {
@@ -259,7 +262,7 @@ export function connectLibraries({ personal, loadWidgets, planner, icon, notify 
           if (action !== 'retry') await send(action, kind, { scope: s.scope })
         }
       }
-      const data = await send('probe')
+      const data = await send('probe', undefined, { kinds })
       initialized = true
       failed = false
       for (const name of kinds) {

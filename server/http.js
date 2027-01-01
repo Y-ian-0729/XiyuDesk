@@ -1,28 +1,60 @@
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { sessionMirror } from './mirror.js'
-import { liveApi } from './live.js'
 import { routes } from './assets.js'
-import { communityProxy } from './community.js'
-import { weatherService } from './weather.js'
-import { tutorApi } from './tutor.js'
-import { linkService } from './links.js'
-import { mediaService } from './media.js'
+import { createRequire } from 'node:module'
 
+// Factories are synchronous and local. A Windows host advertises available
+// services at boot, but a dormant package need not create a service instance.
+const require = createRequire(import.meta.url)
+function onDemand(create) {
+  let instance
+  return {
+    async handle(req, res) {
+      try {
+        instance ??= create()
+      } catch {
+        req.resume()
+        res.writeHead(503, { 'Cache-Control': 'no-store' })
+        res.end()
+        return
+      }
+      if (typeof instance === 'function') return instance(req, res)
+      return instance.handle(req, res)
+    },
+    close() {
+      instance?.clear?.()
+      instance?.close?.()
+    },
+  }
+}
 export function createWorkbench(options = {}) {
   const nonce = options.live ? randomBytes(32).toString('hex') : null
-  const api = nonce ? liveApi(nonce, options.live) : null
-  const mirror = options.desktopToken && options.sync ? sessionMirror(options.sync) : null
-  const media = options.desktopToken && options.media ? mediaService(options.media) : null
-  const weather = options.desktopToken && options.weather ? weatherService(options.weather) : null
-  const links = options.desktopToken && options.links ? linkService(options.links) : null
+  const api = nonce ? require('./live.js').liveApi(nonce, options.live) : null
+  const mirror =
+    options.desktopToken && options.sync
+      ? onDemand(() => require('./mirror.js').sessionMirror(options.sync))
+      : null
+  const media =
+    options.desktopToken && options.media
+      ? onDemand(() => require('./media.js').mediaService(options.media))
+      : null
+  const weather =
+    options.desktopToken && options.weather
+      ? onDemand(() => require('./weather.js').weatherService(options.weather))
+      : null
+  const links =
+    options.desktopToken && options.links
+      ? onDemand(() => require('./links.js').linkService(options.links))
+      : null
   const tutorKey = options.tutor ? randomBytes(32).toString('hex') : null
-  const tutor = tutorKey ? tutorApi(tutorKey, options.tutor) : null
+  const tutor = tutorKey
+    ? onDemand(() => require('./tutor.js').tutorApi(tutorKey, options.tutor))
+    : null
   const marketKey = options.marketUrl ? randomBytes(32).toString('hex') : null
   let community = null
   if (marketKey) {
     try {
-      community = communityProxy(options.marketUrl, marketKey)
+      community = require('./community.js').communityProxy(options.marketUrl, marketKey)
     } catch {
       console.warn('主题社区地址无效，已停用社区连接。')
     }
@@ -43,6 +75,7 @@ export function createWorkbench(options = {}) {
     options.displays,
     options.crossScreen,
     options.resumeLinks,
+    options.packs ?? 'compat',
   )
   const server = createServer((req, res) => {
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
@@ -51,7 +84,7 @@ export function createWorkbench(options = {}) {
       return
     }
     if (links && req.url === '/api/links') {
-      links(req, res).catch(() => res.destroy())
+      links.handle(req, res).catch(() => res.destroy())
       return
     }
     if (tutor && req.url === '/api/tutor') {
@@ -63,11 +96,11 @@ export function createWorkbench(options = {}) {
       return
     }
     if (weather && req.url === '/api/weather') {
-      weather(req, res).catch(() => res.destroy())
+      weather.handle(req, res).catch(() => res.destroy())
       return
     }
     if (media && req.url === '/api/media') {
-      media(req, res).catch(() => res.destroy())
+      media.handle(req, res).catch(() => res.destroy())
       return
     }
     if (
@@ -92,7 +125,7 @@ export function createWorkbench(options = {}) {
   if (api) server.once('close', () => void api.close())
   server.shutdown = async () => {
     server.close()
-    mirror?.clear()
+    mirror?.close()
     tutor?.close()
     await api?.close()
     server.closeAllConnections()

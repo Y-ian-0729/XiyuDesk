@@ -402,7 +402,14 @@ export function linkService({ root, token }) {
   async function handle(request) {
     if (request.action === 'probe') {
       const status = {}
+      if (request.kinds !== undefined)
+        ensure(
+          Array.isArray(request.kinds) &&
+            request.kinds.length <= kinds.length &&
+            request.kinds.every((k) => channels.has(k)),
+        )
       for (const [kind, fn] of channels) {
+        if (request.kinds && !request.kinds.includes(kind)) continue
         try {
           status[kind] = await fn(request)
         } catch (e) {

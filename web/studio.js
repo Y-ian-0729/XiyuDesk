@@ -3,8 +3,8 @@ import { templates, triggers, actions, appSlots } from './studio-state.js'
 import { createSoftware, loadStudio, native } from './software.js'
 import { appEditor } from './studio-apps.js'
 import { subscribeWorkEvents } from './work-events.js'
-import { localPlayback } from './music.js'
-import { localDay } from './moyi-data.js'
+import { installed, allowedCard, requirePack } from './packs.js'
+import { localDay } from './dates.js'
 import { slots } from './workspace.js'
 
 const sizes = { compact: '紧凑', standard: '标准', wide: '宽幅', large: '大号' }
@@ -39,15 +39,48 @@ const position = {
   br: '右下',
 }
 const examples = [
-  ['layout', '调整布局与外形', '左下角放圆角便签，天气放到右上角并放大到 120%'],
+  [
+    'layout',
+    '调整布局与外形',
+    '左下角放圆角便签，天气放到右上角并放大到 120%',
+    ['designer', 'agenda', 'weather'],
+  ],
   ['music', '软件小组件', '添加网易云音乐、QQ音乐和百度网盘'],
-  ['list', '安排明天', '加一条明天的高优先级待办“交周报”'],
-  ['clock', '专注时听歌', '专注开始时播放本地音乐。专注结束后暂停音乐'],
-  ['model', '项目跟进', '当 DSH 任务完成时添加待办“复核 {标题}”'],
+  ['list', '安排明天', '加一条明天的高优先级待办“交周报”', ['agenda']],
+  ['clock', '专注时听歌', '专注开始时播放本地音乐。专注结束后暂停音乐', ['focus', 'music']],
+  ['model', '项目跟进', '当 DSH 任务完成时添加待办“复核 {标题}”', ['sessions', 'agenda']],
   ['calendar', '定时切换', '每天早上八点切换到专注方案'],
-  ['pen', '写完日记', '保存日记后添加便签“{日期} 写完日记”'],
+  ['pen', '写完日记', '保存日记后添加便签“{日期} 写完日记”', ['moyi', 'agenda']],
   ['folder', '下载提醒', '下载完成后提醒我“已下载 {标题}”'],
 ]
+// Keep saved rules structurally valid across uninstall/reinstall. Only expose
+// currently available dependencies to the editor and the running engine.
+const triggerPacks = {
+  task: 'agenda',
+  calendar: 'agenda',
+  focus: 'focus',
+  music: 'music',
+  diary: 'moyi',
+  card: 'kmp',
+  download: 'studio',
+  project: 'sessions',
+}
+const actionPacks = { task: 'agenda', note: 'agenda', play: 'music', pause: 'music' }
+const present = (pack) => !pack || installed(pack)
+const allowedTrigger = (trigger) => present(triggerPacks[trigger.split('.')[0]])
+const allowedAction = (action) => present(actionPacks[action])
+const allowedRule = (r) =>
+  installed('studio') &&
+  allowedTrigger(r.trigger) &&
+  allowedAction(r.action) &&
+  (r.action !== 'open' || allowedCard(r.value))
+function checkPlan(widgets, rules) {
+  if (!installed('studio') || widgets.some((w) => !allowedCard(w.id)) || !rules.every(allowedRule))
+    throw new Error('需要的组件尚未安装，请先到组件中心安装。')
+  if (!installed('designer') && widgets.some((w) => w.shape || w.fit || w.scale || w.aspect))
+    throw new Error('调整外观或缩放比例需要安装专业设计器。')
+}
+
 const prompts = { task: '复核 {标题}', notify: '{标题}', note: '{日期} · {标题}' }
 function makeRule(rule, enabled = true) {
   return { id: crypto.randomUUID(), enabled, ...rule }
@@ -65,6 +98,8 @@ const panels = {
 }
 
 export async function createStudio({ icon, esc, notify, desktop, prefs, switchPreset, getCanvas }) {
+  if (!requirePack('studio')) throw new Error('请先安装联动工作室。')
+  const samples = examples.filter(([, , , needs = []]) => needs.every(installed))
   const store = await loadStudio(),
     history = []
   let tab,
@@ -96,7 +131,10 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   const message = (text) => {
     $('output').textContent = text
   }
-  const items = () => getCanvas().utilities()
+  const items = () => (getCanvas()?.utilities() || []).filter((item) => allowedCard(item.id))
+  const usable = (rule) =>
+    allowedRule(rule) && (rule.action !== 'open' || items().some((item) => item.id === rule.value))
+  const active = () => store.state.rules.filter((rule) => rule.enabled && usable(rule))
   const name = (id) => items().find((w) => w.id === id)?.name || templates[id]?.name || '组件已移除'
   const ruleLabel = (r) => triggers[r.trigger] + (r.at ? ' ' + r.at : '')
   const effect = (r) =>
@@ -138,6 +176,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   async function perform(r, e) {
     if (
       store.state.paused ||
+      !usable(r) ||
       !store.state.rules.some((row) => row.id === r.id && row.enabled && same(row, r))
     )
       return
@@ -162,13 +201,15 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
         switchPreset(+r.value)
       } else if (!items().some((item) => item.id === r.value) || !canvas.peek.jump(r.value))
         throw new Error('组件不可用，请检查组件库')
-    } else await localPlayback(r.action)
+    } else if (installed('music') && (r.action === 'play' || r.action === 'pause')) {
+      const { localPlayback } = await import('./music.js')
+      await localPlayback(r.action)
+    } else return
     log(r)
   }
   const engine = createAutomation({
     items,
-    rules: () =>
-      store.state.paused || prefs.describe?.().leader === false ? [] : store.state.rules,
+    rules: () => (store.state.paused || prefs.describe?.().leader === false ? [] : active()),
     run(rule, event) {
       const job = queued.then(() => perform(rule, event))
       queued = job.catch(() => {})
@@ -180,8 +221,8 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     },
   })
   function schedule() {
-    const enabled =
-      store.state.rules.some((r) => r.enabled && r.trigger === 'daily') && !store.state.paused
+    const running = active()
+    const enabled = running.some((r) => r.trigger === 'daily') && !store.state.paused
     if (enabled && !timer) {
       void engine.tick()
       timer = setInterval(() => void engine.tick(), 15000)
@@ -190,7 +231,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       void engine.tick(null)
       timer = null
     }
-    const count = store.state.rules.filter((r) => r.enabled).length
+    const count = running.length
     const stop = $('[data-pause]')
     stop.innerHTML =
       icon(store.state.paused ? 'play' : 'pulse', 16) +
@@ -270,6 +311,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       )
     })
   async function saveRules(list) {
+    checkPlan([], list)
     await store.change((s) => {
       for (const r of list) {
         if (s.rules.some((k) => same(k, r)))
@@ -280,6 +322,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     })
   }
   async function pin(widgets, rules = []) {
+    checkPlan(widgets, rules)
     const canvas = getCanvas()
     const need = [
       ...new Set([
@@ -367,14 +410,19 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
   }
   function composer() {
     body.innerHTML =
-      '<h2>今天想怎样安排桌面？</h2><p>用中文描述位置、外形、缩放比例或联动条件。预览后由你确认。</p>' +
-      '<div class="st-ask"><textarea aria-label="描述桌面需求" maxlength="1000" placeholder="例如，待办改成宽屏 16:9，日历切换为自适应布局"></textarea><div><small>' +
+      '<h2>今天想怎样安排桌面？</h2><p>用中文描述' +
+      (installed('designer') ? '位置、外形、缩放比例' : '位置、尺寸') +
+      '或联动条件。预览后由你确认。</p><div class="st-ask"><textarea aria-label="描述桌面需求" maxlength="1000" placeholder="' +
+      (installed('designer') && installed('agenda')
+        ? '例如，待办改成宽屏 16:9，日历切换为自适应布局'
+        : '例如，每天早上八点切换到专注方案') +
+      '"></textarea><div><small>' +
       icon('lock', 14) +
       ' 本地解析　·　Ctrl + Enter</small><button class="hot" data-parse>' +
       icon('spark', 17) +
       ' 预览方案</button></div></div>' +
       '<div data-plan hidden></div><div class="st-examples"><h3>从这些用法开始</h3><div>' +
-      examples
+      samples
         .map(
           ([glyph, title, text], i) =>
             '<button data-example="' +
@@ -409,7 +457,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     suggest.onclick = (e) => {
       const key = e.target.closest('[data-example]')?.dataset.example
       if (key !== undefined) {
-        field.value = examples[key][2]
+        field.value = samples[key][2]
         invalidate()
         field.focus()
         $('[data-parse]').click()
@@ -421,6 +469,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
         const snapshot = field.value
         const { widgets, rules, binding } = await interpret(snapshot)
         if (!field.isConnected || field.value !== snapshot) return
+        checkPlan(widgets, rules)
         if (widgets.filter((w) => w.text).length > 1)
           throw new Error('带内容的待办、便签或倒数日请分次添加。')
         if (
@@ -476,6 +525,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
         $('[data-apply]').onclick = () =>
           run(async () => {
             if (field.value !== snapshot) throw new Error('内容已变化，请重新预览。')
+            checkPlan(widgets, rules)
             if (binding) await store.change((s) => (s.bindings[widgets[0].id] = binding))
             await pin(widgets, rules)
           })
@@ -494,7 +544,10 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       list.push('只跟随你已开启的 DSH 同步，不自动连接或提交操作。')
     if (rules.some((r) => r.trigger === 'download.new'))
       list.push('仅观察可见组件的授权目录，以文件名及大小判断。')
-    if (widgets.some((w) => w.id === 'tasks' && w.text) || rules.some((r) => r.action === 'task'))
+    if (
+      installed('moyi') &&
+      (widgets.some((w) => w.id === 'tasks' && w.text) || rules.some((r) => r.action === 'task'))
+    )
       list.push('已关联墨忆时，待办也会同步。')
     if (rules.some((r) => r.action === 'play')) list.push('仅播放汐屿本地列表，可能发出声音。')
     return list.join('') || '仅在工作台运行期间响应新事件。'
@@ -546,22 +599,34 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
             .join('')
         : '<div class="st-blank">' +
           icon('exchange', 32) +
-          '<h3>还没有联动规则</h3><p>例如，每天早上 8 点打开日历，或在专注结束后暂停音乐。</p><button data-first>从示例创建</button></div>') +
+          '<h3>还没有联动规则</h3><p>例如，每天早上 8 点提醒你开始工作。</p><button data-first>从示例创建</button></div>') +
       '<p class="st-help">定时规则只在工作台运行时触发。DSH 状态来自已开启的同步，启动和重连时跳过历史事件。打开组件和切换方案会避开输入中的窗口。</p>'
     $('[data-new]').onclick = () => builder()
     if ($('[data-first]'))
       $('[data-first]').onclick = () =>
-        builder({ trigger: 'daily', at: '08:00', action: 'open', value: 'calendar' })
+        builder(
+          installed('agenda')
+            ? { trigger: 'daily', at: '08:00', action: 'open', value: 'calendar' }
+            : { trigger: 'daily', at: '08:00', action: 'notify', value: '开始工作' },
+        )
     for (const row of body.querySelectorAll('[data-id]')) {
       const id = row.dataset.id,
         rule = store.state.rules.find((r) => r.id === id)
-      row.querySelector('[data-edit]').onclick = () => builder(rule)
-      row.querySelector('[data-toggle]').onclick = () =>
-        run(async () => {
-          await store.change((s) => (s.rules.find((r) => r.id === id).enabled = !rule.enabled))
-          rules()
-          message(rule.enabled ? '已停用这条规则。' : '已启用这条规则。')
-        })
+      if (!usable(rule)) {
+        const toggle = row.querySelector('[data-toggle]')
+        toggle.disabled = true
+        toggle.setAttribute('aria-checked', 'false')
+        toggle.textContent = '所需组件未安装'
+        row.querySelector('[data-edit]').disabled = true
+      } else {
+        row.querySelector('[data-edit]').onclick = () => builder(rule)
+        row.querySelector('[data-toggle]').onclick = () =>
+          run(async () => {
+            await store.change((s) => (s.rules.find((r) => r.id === id).enabled = !rule.enabled))
+            rules()
+            message(rule.enabled ? '已停用这条规则。' : '已启用这条规则。')
+          })
+      }
       const remove = row.querySelector('[data-remove]')
       remove.onclick = () => {
         if (!remove.dataset.armed) {
@@ -578,7 +643,9 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
     }
   }
   function builder(
-    rule = { trigger: 'focus.end', action: 'notify', value: '专注完成，起来活动一下' },
+    rule = installed('focus')
+      ? { trigger: 'focus.end', action: 'notify', value: '专注完成，起来活动一下' }
+      : { trigger: 'daily', at: '08:00', action: 'notify', value: '开始工作' },
   ) {
     const option = ([k, v]) => '<option value="' + esc(k) + '">' + esc(v) + '</option>'
     body.innerHTML =
@@ -588,11 +655,17 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       (rule.id ? '编辑规则' : '新建规则') +
       '</h2></div>' +
       '<form class="st-form"><div class="st-flow-form"><label>当<select name="trigger">' +
-      Object.entries(triggers).map(option).join('') +
+      Object.entries(triggers)
+        .filter(([key]) => allowedTrigger(key))
+        .map(option)
+        .join('') +
       '</select></label>' +
       icon('arrow', 22) +
       '<label>就<select name="action">' +
-      Object.entries(actions).map(option).join('') +
+      Object.entries(actions)
+        .filter(([key]) => allowedAction(key) && (key !== 'open' || items().length))
+        .map(option)
+        .join('') +
       '</select></label></div><label data-time>触发时间<input type="time" name="at" value="08:00" required></label><div data-params></div><p data-policy></p><div data-simulation hidden></div><div class="st-line"><button type="button" data-dry>模拟预览</button><button class="hot" type="submit">保存规则</button></div></form>'
     $('[data-back]').onclick = rules
     const form = $('form'),
@@ -645,6 +718,7 @@ export async function createStudio({ icon, esc, notify, desktop, prefs, switchPr
       if (x) input.value = x.value.trim()
       const r = validateRule(input, items())
       if (!r) throw new Error('请核对内容及时间。新增待办不能再触发添加待办。')
+      checkPlan([], [r])
       return r
     }
     trigger.onchange = policy

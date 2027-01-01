@@ -1,4 +1,5 @@
 import { labels, matches, triggers, asTime, parseTime, validSwitches } from './conditions.js'
+import { installed } from './packs.js'
 import { slots } from './workspace.js'
 
 // The automatic choice is temporary. Only an explicit choice changes the
@@ -33,7 +34,7 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     },
   })
   const selectedRule = (ctx) =>
-    base.state.switches?.find((r) => matches(r.when, ctx, r.start, r.end))
+    installed('designer') && base.state.switches?.find((r) => matches(r.when, ctx, r.start, r.end))
   const token = (r) => r && [r.when, r.start, r.end, r.slot].join('/')
   function menu() {
     const rule = selectedRule(context())
@@ -83,6 +84,7 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
   // The editor always shows everything, including cards outside the current time
   // range. A preview uses the uncommitted form values. Never unmount live content.
   function visibility(forms, layout) {
+    if (!installed('designer')) return
     rulesOnPage = forms || {}
     boxes = layout
     const any = Object.values(rulesOnPage).some((form) => form.visibleWhen)
@@ -140,6 +142,7 @@ export function sceneWorkspace(base, { context, busy, apply, notify }) {
     }
   }
   function startScenes() {
+    if (!installed('designer')) return
     started = true
     evaluate()
     schedule()

@@ -144,6 +144,7 @@ async function run() {
     assert.equal(await $('img').count(), 0)
     assert.match(await $('h1').innerText(), /<img/)
     await page.reload()
+    await $('#plot').waitFor()
     assert.equal(await $('.proj').count(), 4)
     await $('#miniMusic .nowToggle').click()
     await $('#music-player').waitFor()

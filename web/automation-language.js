@@ -1,4 +1,4 @@
-import { validDay } from './moyi-data.js'
+import { validDay } from './dates.js'
 
 // The local interpreter returns a reviewable plan. Only installed utility slots
 // can be referenced by name. Aliases are compared literally, never as regexes.

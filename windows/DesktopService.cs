@@ -90,6 +90,7 @@ internal sealed class DesktopService : IDisposable
         return reply.Task;
     }
 
+    private const string Stale = "其他窗口已更新此数据。请重新加载后再编辑，已保留磁盘版本。";
     private static string Error(string id, string error) => JsonSerializer.Serialize(new { id, error });
     private static string Hint(string method) => method switch
     {
@@ -110,6 +111,8 @@ internal sealed class DesktopService : IDisposable
         "player.list" => "无法读取系统媒体会话，请检查 Windows 媒体支持。",
         "player.sample" => "无法唯一识别此播放器，请在系统媒体列表重新选择，或关闭同源的多余播放窗口。",
         "player.control" => "播放器未确认操作，请核对播放状态和所选媒体源。",
+        "packs.load" => "无法读取组件安装清单。已保留原文件，请检查版本与读取权限。",
+        "packs.save" => "组件安装清单未保存。请检查版本和本机写入权限，稍后再试。",
         "market.save" => "主题与扩展保存失败，请检查本机写入权限及空间。",
         "market.load" => "无法读取主题与扩展，已保留原文件。",
         "personal.save" => "个人组件保存失败，请检查版本、写入权限与空间。",
@@ -152,7 +155,7 @@ internal sealed class DesktopService : IDisposable
                 var writing = request.Method.EndsWith(".save", StringComparison.Ordinal);
                 if (key != null && writing && request.Page!.Outdated(key, revisions.GetValueOrDefault(key)))
                 {
-                    reply.SetResult(Error(request.Id, "其他窗口已更新此数据。请重新加载后再编辑，已保留磁盘版本。"));
+                    reply.SetResult(Error(request.Id, Stale));
                     continue;
                 }
                 object? result = request.Method switch
@@ -174,6 +177,8 @@ internal sealed class DesktopService : IDisposable
                     "downloads.sample" when local.Length > 0 => downloads.Sample(p.GetProperty("id").GetString()!),
                     "downloads.open" when local.Length > 0 => downloads.Open(p.GetProperty("id").GetString()!),
                     "downloads.forget" when local.Length > 0 => downloads.Forget(p.GetProperty("id").GetString()!),
+                    "packs.load" when local.Length > 0 => window.LoadPacks(),
+                    "packs.save" when local.Length > 0 => window.SavePacks(p),
                     "market.load" when local.Length > 0 => window.LoadMarket(),
                     "market.save" when local.Length > 0 => window.SaveMarket(p),
                     "personal.load" when local.Length > 0 => window.LoadPersonal(p),
@@ -199,6 +204,10 @@ internal sealed class DesktopService : IDisposable
                     request.Page!.Seen(key, current);
                 }
                 reply.SetResult(JsonSerializer.Serialize(new { request.Id, result }, DesktopRequest.Json));
+            }
+            catch (WindowSettings.PackConflict)
+            {
+                reply.SetResult(Error(request.Id, Stale));
             }
             catch (Exception)
             {

@@ -44,6 +44,7 @@ DesktopChecks.Run(site);
 DisplayChecks.Run(site);
 MultiScreenChecks.Run(site);
 ScreenSwitchChecks.Run(site);
+PackChecks.Run(site);
 MarketChecks.Run(site);
 PersonalChecks.Run(site);
 PortChecks.Run();

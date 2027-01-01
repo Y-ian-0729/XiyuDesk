@@ -1,6 +1,7 @@
 import { market } from './market-store.js'
 import { marketStorage } from './desktop.js'
 import { palettes, slots as profiles } from './workspace.js'
+import { installed as hasPack } from './packs.js'
 import { wallpaper } from './personalize.js'
 import { examples, validateExtension } from './extensions.js'
 import { createExtensionView } from './extension-view.js'
@@ -296,6 +297,8 @@ export function openMarket({ prefs, modal, dismiss, notify, apply, icon, esc, op
     )
   }
   async function changeTheme(theme, undo = false, fromBar = false) {
+    if (!undo && theme.wallpaper && !hasPack('wallpaper'))
+      throw Error('此主题包含自选壁纸，请先在组件中心安装「壁纸与海境」。')
     const proceed = () =>
       fromBar
         ? slot === prefs.state.active && !document.querySelector('#pop').children.length

@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { tutorConfig } from './tutor.js'
 import { createWorkbench } from './http.js'
 
 const live = process.argv.includes('--live')
@@ -26,16 +25,21 @@ const privateFolder = (name) =>
         ),
       }
     : null
+const tutor =
+  process.env.XIYU_TUTOR_API_KEY || process.env.DEEPSEEK_API_KEY
+    ? (await import('./tutor.js')).tutorConfig(process.env)
+    : null
 const links = privateFolder('links-v1')
 const app = createWorkbench({
   desktopToken,
   market: native,
   links,
-  tutor: tutorConfig(process.env) ?? (native ? { setupToken: syncToken } : null),
+  tutor: tutor ?? (native ? { setupToken: syncToken } : null),
   personal: native,
   studio: native,
   displays: native,
   crossScreen: native,
+  packs: native ? 'native' : 'web',
   resumeLinks:
     !!links && ['moyi', 'kmp'].some((kind) => existsSync(join(links.root, kind + '.state.json'))),
   marketUrl: process.env.XIYU_MARKET_URL,

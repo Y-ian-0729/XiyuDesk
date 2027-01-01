@@ -690,3 +690,80 @@ body.catalog-open #board-help .key-tip {
     margin-bottom: 8px;
   }
 }
+
+#widget-library .shelf-find {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: #0715289e;
+  border: 1px solid #addaff22;
+  color: #94b6ce;
+  margin: 10px 16px 0;
+  padding: 7px 12px;
+  border-radius: 10px;
+}
+.shelf-find input {
+  width: 100%;
+  background: transparent;
+  padding: 0;
+  border: none;
+  outline: 0;
+  color: #e2f5ff;
+  font-size: 13px;
+}
+.shelf-find input::placeholder {
+  color: #91a9be;
+}
+#widget-library .shelf-find:focus-within {
+  border-color: var(--sea);
+}
+.shelf-group {
+  color: #aac3da;
+  font-size: 12px;
+  margin: 3px 4px 8px;
+  letter-spacing: 0.05em;
+  font-weight: 500;
+}
+.shelf-group:not(:first-child) {
+  margin-top: 14px;
+}
+.shelf-items .shelf-entry small {
+  white-space: normal;
+}
+.shelf-kits {
+  display: flex;
+  gap: 8px;
+}
+#widget-library .shelf-foot .shelf-kits button {
+  justify-content: center;
+  padding: 8px 4px;
+  gap: 6px;
+}
+#widget-library .shelf-foot .shelf-kits button:first-child {
+  color: #ffce9f;
+  background: #ffbe760e;
+  border-color: #ffca8d33;
+}
+#widget-library .shelf-foot .shelf-kits button:last-child {
+  color: #aec7ff;
+  background: #91bcff0e;
+  border-color: #aec7ff33;
+}
+#widget-library .shelf-foot .shelf-kits button:hover:enabled {
+  background: #a3bdeb26;
+}
+#widget-library .shelf-items {
+  flex: 1;
+}
+@media (max-height: 615px) {
+  #widget-library .shelf-foot > div:last-child {
+    display: none;
+  }
+  #widget-library .shelf-foot button {
+    padding-block: 5px;
+    margin-bottom: 4px;
+  }
+  #widget-library .shelf-head {
+    padding-block: 6px;
+  }
+}

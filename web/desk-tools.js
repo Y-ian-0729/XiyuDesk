@@ -1,4 +1,13 @@
-import { localDay } from './moyi-data.js'
+function localDay(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return (
+    String(date.getFullYear()).padStart(4, '0') +
+    '-' +
+    pad(date.getMonth() + 1) +
+    '-' +
+    pad(date.getDate())
+  )
+}
 
 function schedule(content, planner, notify) {
   const dialog = document.createElement('dialog')
@@ -103,6 +112,8 @@ export function createNotes(node, icon, store, personal, planner, notify) {
    <button type="button" data-memo="task" title="将选中内容或整页便签添加为待办">${icon('list', 14)}待办</button>
    <button type="button" data-memo="diary" title="将选中内容或整页便签写入墨忆">${icon('pen', 14)}写日记</button>
    <button type="button" data-memo="card" title="将选中内容或整页便签整理为知识卡片">${icon('doc', 14)}存卡</button><output></output></div></div>`
+  if (!personal.writeDiary) node.querySelector('[data-memo=diary]').remove()
+  if (!personal.makeCard) node.querySelector('[data-memo=card]').remove()
   const get = (s) => node.querySelector(s),
     action = (name) => get('[data-note=' + name + ']')
   const text = get('textarea'),

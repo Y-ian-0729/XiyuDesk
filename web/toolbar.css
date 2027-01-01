@@ -190,3 +190,39 @@
   height: 7px;
   background: #ffbf86;
 }
+#mast #packs-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 18px;
+  color: var(--mint);
+  padding: 8px 11px;
+  border: 1px solid #68e1c933;
+  background: #56dfbd10;
+  font-size: 15px;
+  white-space: nowrap;
+}
+#mast #packs-open:hover {
+  background: #65ebc923;
+}
+#mast .brand:has(#packs-open) {
+  gap: 8px;
+}
+#mast .brand #links-open {
+  font-size: 0;
+  gap: 0;
+  padding: 7px;
+}
+body.plain-desk,
+body.plain-desk #desktop {
+  background-color: #0b1420;
+  background-image:
+    radial-gradient(ellipse at 13% 0, #11434942, transparent 50%),
+    radial-gradient(ellipse at 100% 100%, #263b6b3b, transparent 60%);
+}
+body.plain-desk #ambient {
+  display: none;
+}
+#desktop.without-dock #foot .demo {
+  margin-right: auto;
+}

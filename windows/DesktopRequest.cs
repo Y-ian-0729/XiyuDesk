@@ -58,7 +58,8 @@ internal sealed record DesktopRequest(string Id, string Method, JsonElement Para
             bool valid = method switch
             {
                 "sessions.connect" or "apps.list" or "dock.load" or "organize.preview" or "background.load" => Fields(args),
-                "workspace.load" or "widgets.load" or "system.sample" or "market.load" => Fields(args),
+                "workspace.load" or "widgets.load" or "system.sample" or "market.load" or "packs.load" => Fields(args),
+                "packs.save" => WindowSettings.PackBytes(args) != null,
                 "studio.load" or "player.list" or "downloads.pick" or "downloads.list" => Fields(args),
                 "display.current" => Fields(args),
                 "display.multi" => Fields(args, "enabled") &&

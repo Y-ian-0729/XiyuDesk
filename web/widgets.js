@@ -1,24 +1,26 @@
-import { createCountdown, createNotes } from './desk-tools.js'
 import { createPeek } from './peek.js'
-import { connectLibraries } from './links.js'
-import { personalTools, retryCard } from './personal.js'
-import { importTasks } from './task-import.js'
-import { market } from './market-store.js'
 import { palettes } from './workspace.js'
-import { createExtensionView } from './extension-view.js'
-import { openWidgetStore } from './widget-store.js'
 import { widgetStorage, sampleResources } from './desktop.js'
 import { publish } from './work-events.js'
-import { createPlanner } from './planner.js'
 import { optional } from './modules.js'
+import { installed, allowedCard, requirePack } from './packs.js'
 
+const loadStore = optional(() => import('./widget-store.js'))
+const loadAgenda = optional(
+  () => Promise.all([import('./planner.js'), import('./desk-tools.js')]),
+  'planner',
+)
+const loadTaskImport = optional(() => import('./task-import.js'))
+const loadPersonal = optional(() => import('./personal.js'))
+const loadLinks = optional(() => import('./links.js'), 'links')
+const loadExtension = optional(() => import('./extension-view.js'), 'extensions')
 const loadResources = optional(() => import('./resources.js'), 'resources')
 const loadWeather = optional(() => import('./weather.js'), 'weather')
 
 const extras = [
   ['calendar', '日历', '月视图 · 标记待办日期', 'calendar', '#78b8ff', 320, 320],
   ['tasks', '待办事项', '按优先级、日期或关键词查找', 'list', '#68e9cb', 320, 296],
-  ['notes', '便签', '跨页查找 · 转待办、日记和卡片', 'pen', '#ffcf80', 304, 216],
+  ['notes', '便签', '跨页查找 · 转为待办', 'pen', '#ffcf80', 304, 216],
   ['weather', '天气', '城市预报 · 可选联网', 'world', '#83dafa', 310, 230],
   ['resources', '系统资源', 'CPU · 内存 · 系统盘', 'activity', '#b5a5ff', 310, 234],
   ['countdown', '倒数日', '最多 8 个目标 · 距离与进度', 'clock', '#ffa4b3', 304, 216],
@@ -30,7 +32,27 @@ const extras = [
   ['kmpAsk', '划词讲解', '独立讲解 · 举例或出题', 'spark', '#75ead1', 320, 260],
 ]
 
-export function createUtilities({ root, icon, notify: toast, insertDraft, layout, software }) {
+function retryCard(node, retry) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.style.cssText = 'width:100%;height:100%;padding:8px'
+  button.textContent = '组件加载失败，点击重试'
+  const hint = document.createElement('small')
+  hint.textContent = '如仍无法加载，请先保存工作，再重新加载工作台。'
+  button.append(document.createElement('br'), hint)
+  button.onclick = retry
+  node.replaceChildren(button)
+}
+
+export function createUtilities({
+  root,
+  icon,
+  notify: toast,
+  insertDraft,
+  layout,
+  software,
+  market,
+}) {
   const notify = (text) => (peek.showing ? peek.hint(text) : toast(text))
   const container = root.querySelector('#utilities'),
     nodes = {}
@@ -62,22 +84,64 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
       extra: true,
     }
   }
-  const items = extras.map(card)
-  const personal = personalTools({
-    nodes,
-    icon,
-    notify,
-    insertDraft: (text) => {
-      const success = insertDraft(text)
-      if (success && peek.showing) {
-        peek.close()
-        document.getElementById('draft')?.focus()
+  const items = extras.filter(([id]) => allowedCard(id)).map(card)
+  const note = items.find((item) => item.id === 'notes')
+  if (note) {
+    if (installed('moyi')) note.desc += '、日记'
+    if (installed('kmp')) note.desc += '、知识卡'
+  }
+  const personalIds = items.filter((p) => /^(moyi|kmp)/.test(p.id)).map((p) => p.id)
+  let library
+  async function ensurePersonal() {
+    const { personalTools } = await loadPersonal()
+    if (!library) {
+      library = personalTools({
+        nodes,
+        icon,
+        notify,
+        retryCard,
+        insertDraft(text) {
+          const success = insertDraft(text)
+          if (success && peek.showing) {
+            peek.close()
+            document.getElementById('draft')?.focus()
+          }
+          return success
+        },
+      })
+      library.sync(enabled, editing)
+    }
+    return library
+  }
+  const invoke =
+    (kind, action) =>
+    async (...args) => {
+      if (!requirePack(kind)) return
+      try {
+        const lib = await ensurePersonal()
+        await lib[action](...args)
+      } catch {
+        notify('个人组件暂时无法打开，请保存工作后重新加载工作台。')
       }
-      return success
+    }
+  const personal = {
+    writeDiary: invoke('moyi', 'writeDiary'),
+    makeCard: invoke('kmp', 'makeCard'),
+    explain: invoke('kmp', 'explain'),
+    async access(kind) {
+      if (!['moyi', 'kmp'].includes(kind) || !installed(kind)) throw new Error('请先安装对应组件包')
+      return (await ensurePersonal()).access(kind)
     },
-  })
+  }
+  function syncPersonal() {
+    if (library) return library.sync(enabled, editing)
+    if (personalIds.some(enabled))
+      void ensurePersonal().catch(() => {
+        for (const id of personalIds) if (enabled(id)) retryCard(nodes[id], syncPersonal)
+      })
+  }
   function reconcile() {
-    const registry = market.state.extensions
+    const registry = installed('market') ? market?.state.extensions || {} : {}
     for (const [id, entry] of views)
       if (registry[id]?.id !== entry.manifest.id) {
         entry.controller?.destroy()
@@ -100,7 +164,7 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
         items.push(item)
         views.set(id, { manifest, item })
       }
-    const specs = software?.catalog() || []
+    const specs = installed('studio') ? software?.catalog() || [] : []
     for (const [id, view] of softwareViews) {
       if (specs.some((s) => s[0] === id && view.name === s[1] && view.desc === s[2])) continue
       view.node.remove()
@@ -138,6 +202,7 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
     })
   let loading,
     store,
+    agenda,
     planner,
     countdown,
     notes,
@@ -145,12 +210,16 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
     temporary,
     editing = false
   const enabled = (id) => active.has(id) || id === temporary
-  const syncResources = deferred('resources', loadResources, ({ createResources }) =>
-    createResources({ node: nodes.resources, icon, sample: sampleResources }),
-  )
-  const syncWeather = deferred('weather', loadWeather, ({ createWeather }) =>
-    createWeather({ node: nodes.weather, store, icon, notify }),
-  )
+  const syncResources =
+    nodes.resources &&
+    deferred('resources', loadResources, ({ createResources }) =>
+      createResources({ node: nodes.resources, icon, sample: sampleResources }),
+    )
+  const syncWeather =
+    nodes.weather &&
+    deferred('weather', loadWeather, ({ createWeather }) =>
+      createWeather({ node: nodes.weather, store, icon, notify }),
+    )
   function deferred(id, load, create) {
     let view, pending
     return async function sync() {
@@ -170,22 +239,42 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
       }
     }
   }
+  const agendaIds = ['tasks', 'calendar', 'notes', 'countdown'].filter(allowedCard)
+  const journal = installed('moyi') ? personal.writeDiary : undefined
+  const noteActions = {
+    writeDiary: journal,
+    makeCard: installed('kmp') ? personal.makeCard : undefined,
+  }
+  async function importTasks(...args) {
+    try {
+      const api = await loadTaskImport()
+      api.importTasks(...args)
+    } catch {
+      notify('导入工具无法打开，请保存工作后重新加载工作台。')
+    }
+  }
   function prepare(id) {
-    const ctx = { store, icon, notify }
+    const [{ createPlanner }, { createNotes, createCountdown }] = agenda
     if (['tasks', 'calendar', 'notes'].includes(id))
       planner ??= createPlanner({
         publish,
-        ...ctx,
+        store,
+        icon,
+        notify,
         calendar: nodes.calendar,
         tasks: nodes.tasks,
-        writeDiary: personal.writeDiary,
-        importTasks,
+        writeDiary: journal,
+        importTasks: journal ? importTasks : undefined,
       })
-    if (id === 'notes') notes ??= createNotes(nodes.notes, icon, store, personal, planner, notify)
+    if (id === 'notes')
+      notes ??= createNotes(nodes.notes, icon, store, noteActions, planner, notify)
     if (id === 'countdown') countdown ??= createCountdown(nodes.countdown, icon, store, notify)
   }
   async function configure({ id, text, date, priority }, source) {
-    await loadWidgets()
+    if (!agendaIds.includes(id) || id === 'calendar')
+      throw new Error('请安装日程组件并选择可写入的卡片')
+    const [, api] = await Promise.all([loadWidgets(), loadAgenda()])
+    agenda = api
     prepare(id)
     if (id === 'notes') notes.append(text)
     else if (id === 'countdown') countdown.add(text, date)
@@ -195,42 +284,67 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
     } else throw new Error('不支持此操作')
     if (!(await store.settled())) throw new Error('更改暂未写入本机，请检查空间')
   }
-  function update() {
-    personal.sync(enabled, editing)
-    software?.sync(softwareViews, enabled, editing)
-    for (const [id, entry] of views) {
-      if (enabled(id))
-        entry.controller ??= createExtensionView({
-          node: entry.item.node,
-          manifest: entry.manifest,
-          icon,
-          notify,
-        })
-      entry.controller?.setActive(enabled(id) && !editing)
+  async function syncExtension(id, entry) {
+    if (entry.controller) return entry.controller.setActive(enabled(id) && !editing)
+    if (!enabled(id) || entry.pending) return
+    entry.pending = true
+    try {
+      const { createExtensionView } = await loadExtension()
+      if (views.get(id) !== entry || !enabled(id)) return
+      entry.controller = createExtensionView({
+        node: entry.item.node,
+        manifest: entry.manifest,
+        icon,
+        notify,
+      })
+      entry.controller.setActive(!editing)
+    } catch {
+      if (views.get(id) === entry && enabled(id))
+        retryCard(entry.item.node, () => syncExtension(id, entry))
+    } finally {
+      entry.pending = false
     }
-    void syncResources()
+  }
+  async function syncAgenda() {
+    if (!agenda && !agendaIds.some(enabled)) return
+    try {
+      agenda ??= await loadAgenda()
+      for (const id of agendaIds) if (enabled(id)) prepare(id)
+      planner?.setActive(enabled('calendar'), enabled('tasks'))
+      countdown?.setActive(enabled('countdown'))
+    } catch {
+      for (const id of agendaIds) if (enabled(id)) retryCard(nodes[id], syncAgenda)
+    }
+  }
+  function update() {
+    syncPersonal()
+    if (installed('studio')) software?.sync(softwareViews, enabled, editing)
+    for (const [id, entry] of views) void syncExtension(id, entry)
+    void syncResources?.()
     if (!store) return
-    for (const id of ['tasks', 'calendar', 'notes', 'countdown']) if (enabled(id)) prepare(id)
-    void syncWeather()
-    planner?.setActive(enabled('calendar'), enabled('tasks'))
-    countdown?.setActive(enabled('countdown'))
+    if (agendaIds.length) void syncAgenda()
+    void syncWeather?.()
   }
   function loadWidgets() {
-    return (loading ??= openWidgetStore(widgetStorage, notify).then((data) => {
-      store = data
-      update()
-      return data
-    }))
+    return (loading ??= loadStore()
+      .then(({ openWidgetStore }) => openWidgetStore(widgetStorage, notify))
+      .then((data) => {
+        store = data
+        update()
+        return data
+      })
+      .catch((error) => {
+        loading = null
+        throw error
+      }))
   }
+  const storedIds = [...agendaIds, ...(nodes.weather ? ['weather'] : [])]
   function paint() {
-    for (const item of items) item.node.hidden = !(active.has(item.id) || item.id === temporary)
-    if (
-      !loading &&
-      ['calendar', 'tasks', 'notes', 'weather', 'countdown'].some(
-        (id) => active.has(id) || id === temporary,
-      )
-    )
-      loadWidgets()
+    for (const item of items) item.node.hidden = !enabled(item.id)
+    if (!loading && storedIds.some(enabled))
+      void loadWidgets().catch(() => {
+        for (const id of storedIds) if (enabled(id)) retryCard(nodes[id], paint)
+      })
     update()
   }
   const peek = createPeek({
@@ -244,10 +358,38 @@ export function createUtilities({ root, icon, notify: toast, insertDraft, layout
       paint()
     },
   })
-  const links = connectLibraries({ personal, loadWidgets, planner: () => planner, icon, notify })
+  // A Moyi transaction includes both journals and tasks. Never submit a missing
+  // agenda as an empty list, even when the user has previously linked it.
+  const canLink = installed('kmp') || (installed('moyi') && installed('agenda'))
+  let connection
+  async function syncLibraries(show = false) {
+    if (!canLink) {
+      if (show && installed('moyi')) {
+        notify('墨忆同步同时包含待办，请安装日程组件后继续。')
+        requirePack('agenda')
+      } else if (show) window.dispatchEvent(new Event('xiyu:open-packs'))
+      return
+    }
+    try {
+      const { connectLibraries } = await loadLinks()
+      connection ??= connectLibraries({
+        personal,
+        loadWidgets,
+        planner: () => planner,
+        icon,
+        notify,
+      })
+      if (show) connection.open()
+    } catch {
+      notify('数据同步暂时无法打开，请保存工作后重新加载工作台。')
+    }
+  }
+  if (canLink && document.querySelector('meta[name=xiyu-resume-links]')) void syncLibraries()
+  const links = { open: () => syncLibraries(true) }
   return {
     personal,
     links,
+    settled: async () => !store || (await store.settled()),
     configure,
     peek,
     get items() {
@@ -306,9 +448,13 @@ export function createCatalog(icon, page, toggle, close) {
    <div class="shelf-kits">
    <button type="button" data-set="moyi" title="墨忆速记、心情月历、时光回顾">${icon('pen', 16)}墨忆记录</button>
    <button type="button" data-set="kmp" title="知识卡盒、今日自测、划词讲解">${icon('spark', 16)}KMP 学习</button>
+   <button type="button" id="manage-packs" title="在组件中心安装或移除组件包">${icon('plus', 16)}组件中心</button>
    </div><div>只调整当前页面，移除组件会保留内容。</div></div>`
   const list = panel.querySelector('.shelf-items')
   const kit = panel.querySelector('[data-kit]')
+  if (!installed('agenda')) kit.remove()
+  for (const btn of panel.querySelectorAll('[data-set]'))
+    if (!installed(btn.dataset.set)) btn.remove()
   const group = ['calendar', 'tasks', 'notes']
   const sets = {
     moyi: ['moyiWrite', 'moyiMood', 'moyiReview'],
@@ -373,7 +519,12 @@ export function createCatalog(icon, page, toggle, close) {
        <em>${on ? icon('check', 16) : icon('plus', 16)}</em></button>`
           )
         })
-        .join('') || (query ? '<p>没有匹配的组件</p>' : '<p>本页还没有组件</p>')
+        .join('') ||
+      (query
+        ? '<p>没有匹配的组件</p>'
+        : scope === 'extra'
+          ? '<p>在下方的「组件中心」安装实用组件。</p>'
+          : '<p>本页还没有组件</p>')
     for (const button of panel.querySelectorAll('[data-set]'))
       button.disabled = sets[button.dataset.set].every((id) => boxes[id])
     kit.disabled = group.every((id) => boxes[id])
@@ -395,7 +546,10 @@ export function createCatalog(icon, page, toggle, close) {
     } else if (id) toggle([id])
     else if (button.dataset.set) toggle(sets[button.dataset.set].filter((id) => !boxes[id]))
     else if (button === kit) toggle(group.filter((id) => !boxes[id]))
-    else if (button.id === 'components-open') {
+    else if (button.id === 'manage-packs') {
+      close(true)
+      window.dispatchEvent(new Event('xiyu:open-packs'))
+    } else if (button.id === 'components-open') {
       close(true)
       window.dispatchEvent(new Event('xiyu:open-components'))
     } else close()
@@ -403,7 +557,7 @@ export function createCatalog(icon, page, toggle, close) {
   return {
     panel,
     update(catalog, values) {
-      items = catalog
+      items = catalog.filter((p) => allowedCard(p.id))
       boxes = values
       render()
     },

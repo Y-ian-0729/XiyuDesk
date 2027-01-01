@@ -1,5 +1,10 @@
+import { installed } from './packs.js'
+
 // Only an explicit click transfers a selection. Never inspect the clipboard or an input.
 export function selectionTools({ writeDiary, makeCard, explain }, icon) {
+  const diary = installed('moyi')
+  const cards = installed('kmp')
+  if (!diary && !cards) return
   const bar = document.createElement('div')
   bar.className = 'clip-tools'
   bar.setAttribute('role', 'group')
@@ -15,6 +20,9 @@ export function selectionTools({ writeDiary, makeCard, explain }, icon) {
     '<button data-pick="diary">' +
     icon('pen', 16) +
     '写日记</button>'
+  if (!diary) bar.querySelector('[data-pick=diary]').remove()
+  if (!cards)
+    for (const key of ['card', 'ask']) bar.querySelector('[data-pick=' + key + ']').remove()
   document.body.append(bar)
   const hide = () => (bar.hidden = true)
   const selection = () => {

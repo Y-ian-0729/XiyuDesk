@@ -294,6 +294,10 @@ internal sealed class DesktopOrganizer(string desktopPath, string stateDirectory
     internal static SafeFileHandle PinLocalData(string path, bool directory = false) =>
         Open(path, directory: directory, read: !directory);
 
+    // Keep the compare-and-replace operation atomic across desktop sessions
+    // that share the same local profile. Refuse a linked or redirected lock.
+    internal static SafeFileHandle LockLocalData(string path) => Open(path, exclusive: true);
+
     private static SafeFileHandle Open(string path, bool directory = false, bool moving = false,
         bool exclusive = false, bool read = false)
     {

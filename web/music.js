@@ -134,6 +134,7 @@ function setPlayback(mode) {
   audio.loop = mode === 'one'
 }
 
+export const musicPending = () => writing || dirty || storage === 'failed'
 export function configureMusic({ volume, playback }, change, report) {
   if (report) notify = report
   if (!booted) {

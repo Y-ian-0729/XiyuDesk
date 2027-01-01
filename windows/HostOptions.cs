@@ -137,6 +137,8 @@ internal sealed class ScreenSwitch
 internal sealed class WindowSettings(string directory)
 {
     private readonly string path = Path.Combine(directory, "window-v1.json");
+    private readonly string packs = Path.Combine(directory, "packs-v1.json");
+    internal const int PackLimit = 4096;
     private readonly string screens = Path.Combine(directory, "multiscreen-v1.json");
     private const int ScreenLimit = 8192;
     private readonly string background = Path.Combine(directory, "background-v1.json");
@@ -190,6 +192,102 @@ internal sealed class WindowSettings(string directory)
     {
         if (!value.Valid()) throw new InvalidDataException();
         SaveDocument(screens, JsonSerializer.SerializeToUtf8Bytes(value), ScreenLimit, validate: WellFormedScreens);
+    }
+
+    internal sealed record PackSnapshot(string? Value, bool Legacy);
+    internal sealed class PackConflict : IOException { }
+
+    // This list describes only optional, bundled functionality. Cross-screen
+    // workbenches remain controlled by their existing native confirmation.
+    private static bool ValidPacks(byte[] bytes)
+    {
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 2 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 2 ||
+            !root.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number ||
+            !v.TryGetInt32(out var number) || number != 1 ||
+            !root.TryGetProperty("installed", out var ids) || ids.ValueKind != JsonValueKind.Array ||
+            ids.GetArrayLength() > 13) return false;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var item in ids.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) return false;
+            var id = item.GetString();
+            if (id is not ("designer" or "studio" or "market" or "desktop" or "music" or "focus" or
+                "wallpaper" or "agenda" or "moyi" or "kmp" or "weather" or "resources" or "sessions") ||
+                !seen.Add(id)) return false;
+        }
+        return true;
+    }
+
+    internal static byte[]? PackBytes(JsonElement args)
+    {
+        static byte[]? Read(JsonElement value)
+        {
+            if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= PackLimit } text ||
+                Utf8.GetByteCount(text) > PackLimit) return null;
+            var bytes = Utf8.GetBytes(text);
+            return ValidPacks(bytes) ? bytes : null;
+        }
+        if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != 2 ||
+            !args.TryGetProperty("value", out var next) || !args.TryGetProperty("previous", out var prior) ||
+            (prior.ValueKind != JsonValueKind.Null && Read(prior) == null)) return null;
+        return Read(next);
+    }
+
+    private bool HasPriorSettings()
+    {
+        // Startup alone creates the WebView profile and empty media folders.
+        // Look only for known documents. Never ingest their private contents,
+        // walk subtrees or use the presence of an installed executable.
+        if (!ExistsForDocument(directory)) return false;
+        using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
+        static bool Present(string file)
+        {
+            var info = new FileInfo(file);
+            return info.Exists && (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Temporary |
+                FileAttributes.Offline | FileAttributes.Directory)) == 0 && info.Length > 0;
+        }
+        foreach (var entry in new[] { workspace, layout, widgets, market, studio, folders, path, screens, background,
+            Path.Combine(directory, "dock-v1.json"), Path.Combine(directory, "moyi-v1.json"), Path.Combine(directory, "kmp-v1.json") })
+            if (Present(entry)) return true;
+        foreach (var file in Directory.EnumerateFiles(directory, "display-*-v1.json"))
+        {
+            var name = Path.GetFileName(file);
+            if (name.Length == 80 && DisplayLayouts.ValidId(name[8..^8]) && Present(file)) return true;
+        }
+        bool Contains(string folder, params string[] files)
+        {
+            var child = Path.Combine(directory, folder);
+            if (!Directory.Exists(child) || File.GetAttributes(child).HasFlag(FileAttributes.ReparsePoint)) return false;
+            using var pin = DesktopOrganizer.PinLocalData(child, directory: true);
+            return files.Any(name => Present(Path.Combine(child, name)));
+        }
+        return Contains("media-v1", "music.json", "wall0.json", "wall1.json", "wall2.json") ||
+            Contains("links-v1", "moyi.state.json", "kmp.state.json") ||
+            Contains("Organizer", "organizer-v1.json");
+    }
+
+    internal PackSnapshot LoadPacks()
+    {
+        var value = ReadDocument(packs, PackLimit, validate: ValidPacks);
+        return new(value, value == null && HasPriorSettings());
+    }
+
+    internal bool SavePacks(JsonElement args)
+    {
+        var next = PackBytes(args) ?? throw new InvalidDataException();
+        var previous = args.GetProperty("previous").GetString();
+        Validate(packs);
+        Directory.CreateDirectory(directory);
+        using var parent = DesktopOrganizer.PinLocalData(directory, directory: true);
+        using var writer = DesktopOrganizer.LockLocalData(Path.Combine(directory, "packs-v1.lock"));
+        // PageRevision prevents stale writes within this process. Comparing
+        // the exact bytes also protects restored files and parallel sessions.
+        var current = ReadDocument(packs, PackLimit, validate: ValidPacks);
+        if (!string.Equals(previous, current, StringComparison.Ordinal)) throw new PackConflict();
+        WriteAtomic(packs, next, replace: current != null);
+        return true;
     }
 
     public static string? BackgroundMode(JsonElement args)

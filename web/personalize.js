@@ -1,5 +1,6 @@
 import { palettes, presets, slots, shareCode, readCode, shareLimit } from './workspace.js'
-import { mediaStore } from './media.js'
+import { installed } from './packs.js'
+let mediaStore
 import { scenePanel } from './scenes.js'
 
 // Photo files live in their own per-profile media slots. They never become
@@ -53,26 +54,34 @@ function showPhoto(slot) {
 
 export function restorePhotos(prefs, notify) {
   report = notify
-  ready ??= Promise.all(
-    slots.map(async (_, slot) => {
-      try {
-        const item = (await mediaStore.read('wall' + slot))?.files[0]
-        if (revisions[slot]) return
-        if (!item) return updatePhotoState(slot, 'empty')
-        const file = await mediaStore.file('wall' + slot, item.id)
-        if (revisions[slot]) return
-        photos.set(slot, { file, id: item.id })
-        if (prefs.state.active === slot) showPhoto(slot)
-        updatePhotoState(slot, 'saved')
-      } catch {
-        if (!revisions[slot]) updatePhotoState(slot, 'broken')
-      }
-    }),
-  )
+  ready ??= import('./media.js').then((module) => {
+    mediaStore = module.mediaStore
+    return Promise.all(
+      slots.map(async (_, slot) => {
+        try {
+          const item = (await mediaStore.read('wall' + slot))?.files[0]
+          if (revisions[slot]) return
+          if (!item) return updatePhotoState(slot, 'empty')
+          const file = await mediaStore.file('wall' + slot, item.id)
+          if (revisions[slot]) return
+          photos.set(slot, { file, id: item.id })
+          if (prefs.state.active === slot) showPhoto(slot)
+          updatePhotoState(slot, 'saved')
+        } catch {
+          if (!revisions[slot]) updatePhotoState(slot, 'broken')
+        }
+      }),
+    )
+  })
   return ready
 }
 
 function changePhoto(slot, record) {
+  if (!installed('wallpaper')) return
+  if (!mediaStore) {
+    void ready?.then(() => changePhoto(slot, record))
+    return
+  }
   const state = photoStates.get(slot)
   if (!record && !photos.has(slot) && (state === 'empty' || state === 'removing')) return
   const revision = ++revisions[slot]
@@ -162,12 +171,17 @@ export function applyAppearance(prefs) {
   body.style.setProperty('--secondary', secondary)
   body.style.setProperty('--shift', shift + 'deg')
   body.style.setProperty('--shade', active.shade / 100)
-  body.dataset.scene = active.scene
-  showPhoto(prefs.state.active)
+  body.dataset.scene = installed('wallpaper') ? active.scene : 'ink'
+  if (installed('wallpaper')) showPhoto(prefs.state.active)
   desk.dataset.layout = active.layout
   desk.dataset.dock = active.dockSize
   for (const flag of ['player', 'timer', 'cost', 'dense', 'largeText'])
-    desk.classList.toggle('pref-' + flag, active[flag])
+    desk.classList.toggle(
+      'pref-' + flag,
+      active[flag] &&
+        (flag !== 'timer' || installed('focus')) &&
+        (flag !== 'player' || installed('music')),
+    )
   document.getElementById('settings-open').title =
     '个性化 · ' + slots[prefs.state.active] + ' (Ctrl + ,)'
 }
@@ -258,7 +272,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
     ${prefs.state.bookmarks.length ? `<button id="cleanStars" class="cleanStars">清除保存在本机的 ${prefs.state.bookmarks.length} 个星标</button>` : ''}`
   }
   function transfer() {
-    return `<button class="btn cta" data-act="market">主题市场 · 分享整套桌面</button> <button type="button" class="btn" data-act="components">跨屏工作台</button><h3>分享当前方案</h3><p>简版代码只含内置组件与外观偏好。要包含扩展或自选壁纸，请使用主题市场。星标、常用指令、音乐、会话和账号信息均不会随方案分享。</p>
+    return `<button type="button" class="btn" data-act="packs">组件中心</button> <button class="btn cta" data-act="market">主题市场 · 分享整套桌面</button> <button type="button" class="btn" data-act="components">跨屏工作台</button><h3>分享当前方案</h3><p>简版代码只含内置组件与外观偏好。要包含扩展或自选壁纸，请使用主题市场。星标、常用指令、音乐、会话和账号信息均不会随方案分享。</p>
       <textarea aria-label="当前方案代码" readonly id="shareOut" spellcheck="false"></textarea>
       <button class="btn" id="copyStyle">${icon('copy', 17)}复制方案代码</button>
       <h3>导入方案</h3><p>点「应用」替换当前方案。关闭面板前，可撤销此方案最近一次导入，恢复导入前的设置。</p>
@@ -310,6 +324,26 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         .join('')}</nav>
       <div class="studioPage">${page === 'look' ? look() : page === 'tools' ? options() : page === 'scenes' ? '<div id="scene-settings"></div>' : transfer()}</div>
       <div class="row sb studioEnd"><button id="restoreProfile" class="row">${icon('reset', 17)}重置当前方案</button><button class="btn cta" data-act="close">完成</button></div>`
+    if (!installed('designer')) pane.querySelector('[data-studio-tab=scenes]')?.remove()
+    if (!installed('market')) pane.querySelector('[data-act=market]')?.remove()
+    if (!installed('music')) pane.querySelector('[data-switch=player]')?.remove()
+    if (!installed('focus')) {
+      pane.querySelector('[data-switch=timer]')?.remove()
+      const times = pane.querySelector('.times')
+      times?.previousElementSibling?.remove()
+      times?.remove()
+    }
+    if (!installed('desktop')) {
+      const dock = pane.querySelector('[data-setting=dockSize]')?.parentElement
+      dock?.previousElementSibling?.remove()
+      dock?.remove()
+    }
+    if (!installed('wallpaper')) {
+      for (const node of pane.querySelectorAll(
+        'h3:has(#choosePhoto),#localPhoto,.photoNote,.sceneList,.shadeField',
+      ))
+        node.remove()
+    }
     if (page === 'look') reflectPhoto()
     if (page === 'scenes') scenePanel(pane.querySelector('#scene-settings'), prefs, notify)
     if (page === 'code') {
@@ -350,7 +384,7 @@ export function customize({ prefs, modal, icon, apply, focus, notify, clearStars
         return
       }
       prefs.update({ [key]: f.valueAsNumber })
-      focus.configure(prefs.state.minutes, prefs.state.rest)
+      focus?.configure(prefs.state.minutes, prefs.state.rest)
     }
     if (f.matches('[data-shade]')) prefs.edit({ shade: f.valueAsNumber })
   }

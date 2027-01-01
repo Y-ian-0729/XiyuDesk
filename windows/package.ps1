@@ -87,6 +87,8 @@ try {
         'web/frame-geometry.js', 'web/frame-inspector.js', 'web/frame-inspector.css', 'web/widget-flow.css',
         'web/multi-geometry.js', 'web/layers.js', 'web/layers.css', 'web/display-layout.js',
         'web/conditions.js', 'web/scenes.js', 'web/scenes.css',
+        'web/dates.js', 'web/layer-panel.js', 'web/designer.css', 'web/packs.js', 'web/pack-center.js',
+        'web/pack-center.css', 'web/applications.js', 'web/session-pack.js',
         'web/modules.js', 'web/selection.js', 'web/components.js', 'web/components.css', 'web/transfer-component.js',
         'web/transfer-component.css', 'web/shared-cards.js', 'web/scene-link.js', 'web/screen-bundle.js', 'web/screen-bundle.css',
         'web/widget-sizes.js', 'web/extensions.js', 'web/extensions.css', 'web/extension-view.js',

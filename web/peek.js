@@ -154,6 +154,11 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
     focusBefore = document.activeElement
     const focus = focusBefore.closest('.utility-card')?.id.slice(7)
     const prior = byId(id) || byId(focus) || byId(selected) || items()[0]
+    if (!prior) {
+      focusBefore = null
+      window.dispatchEvent(new Event('xiyu:open-packs'))
+      return
+    }
     search.value = ''
     renderList()
     dialog.showModal()
@@ -266,6 +271,7 @@ export function createPeek({ container, icon, items, display, placed, layout }) 
     open,
     close,
     jump(id) {
+      if (!byId(id)) return false
       if (!dialog.open) open(id)
       else {
         search.value = ''

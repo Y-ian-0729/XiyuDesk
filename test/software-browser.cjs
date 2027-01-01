@@ -144,7 +144,7 @@ async function run() {
           },
         }
         const { createSoftware } = await import('./software.js')
-        const { createDesktop } = await import('./desktop.js')
+        const { createDesktop } = await import('./applications.js')
         const { subscribeWorkEvents } = await import('./work-events.js')
         const { validBinding } = await import('./studio-state.js')
         const esc = (s) =>

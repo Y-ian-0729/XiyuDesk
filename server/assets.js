@@ -16,6 +16,14 @@ const names = [
   'scenes.js',
   'scenes.css',
   'modules.js',
+  'dates.js',
+  'layer-panel.js',
+  'designer.css',
+  'packs.js',
+  'pack-center.js',
+  'pack-center.css',
+  'applications.js',
+  'session-pack.js',
   'selection.js',
   'components.js',
   'components.css',
@@ -127,6 +135,7 @@ export function routes(
   displays = false,
   crossScreen = false,
   resumeLinks = links,
+  packs = 'web',
 ) {
   if (desktopToken && !/^[0-9a-f]{64}$/.test(desktopToken)) throw new Error('Invalid desktop token')
   const media = !!(enableMedia && desktopToken)
@@ -142,6 +151,11 @@ export function routes(
     if (name === 'index.html') {
       buffer = readFileSync(source)
       const tags =
+        (packs === 'native' && desktopToken
+          ? '<meta name="xiyu-packs" content="native">'
+          : packs === 'web'
+            ? '<meta name="xiyu-packs" content="web">'
+            : '') +
         (crossScreen && desktopToken ? '<meta name="xiyu-cross-screen" content="1">' : '') +
         (resumeLinks && links && desktopToken
           ? '<meta name="xiyu-resume-links" content="1">'
