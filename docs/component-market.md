@@ -8,7 +8,7 @@
 
 ```text
 工作目录/
-  XiyuDesk-0.28.0-win-x64/
+  XiyuDesk-0.29.0-win-x64/
     XiyuDesk.exe
     install.cmd
   XiyuDesk-Market/
